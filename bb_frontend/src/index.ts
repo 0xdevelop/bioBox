@@ -286,6 +286,18 @@ structureSelect.addEventListener("change", () => {
 structureReset.addEventListener("click", () => {
   structureStage?.reset();
 });
+pageBusiness.addEventListener("click", (event) => {
+  const button = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>("[data-dock-toggle]");
+  if (button === null || button === undefined) {
+    return;
+  }
+  const dock = document.getElementById(button.getAttribute("data-dock-toggle") ?? "");
+  if (dock === null) {
+    return;
+  }
+  const collapsed = dock.classList.toggle("is-collapsed");
+  button.setAttribute("aria-expanded", collapsed ? "false" : "true");
+});
 
 void hydrateSession();
 window.addEventListener("popstate", () => {

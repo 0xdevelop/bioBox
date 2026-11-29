@@ -41,6 +41,7 @@ body {
   padding: 10px 12px;
   background: #0e1218;
   border-bottom: 1px solid var(--hair);
+  flex-shrink: 0;
 }
 
 .nav {
@@ -61,10 +62,31 @@ body {
   background: var(--panel);
 }
 
+html:has(#page-business:not([hidden])),
+body:has(#page-business:not([hidden])) {
+  height: 100%;
+  overflow: hidden;
+}
+
+#app-shell:has(#page-business:not([hidden])) {
+  height: 100dvh;
+  max-height: 100dvh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
 .app {
   min-height: calc(100svh - 52px);
-  display: grid;
-  grid-template-rows: minmax(52vh, 1fr) auto auto;
+}
+
+#page-business.app {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  height: auto;
+  overflow: hidden;
 }
 
 .stage {
@@ -72,6 +94,14 @@ body {
   min-height: 52vh;
   overflow: hidden;
   background: #05080f;
+}
+
+#page-business .stage {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
 }
 
 .stage canvas#flywheel {
@@ -131,11 +161,36 @@ body {
 
 .flow-rail-wrap {
   position: absolute;
-  z-index: 2;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  z-index: 3;
+  left: calc(min(380px, 36vw) + 24px);
+  right: calc(min(400px, 36vw) + 24px);
+  bottom: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
   pointer-events: none;
+}
+
+#page-business:has(#dock-work.is-collapsed) .flow-rail-wrap {
+  left: 16px;
+}
+
+#page-business:has(#dock-history.is-collapsed) .flow-rail-wrap {
+  right: 16px;
+}
+
+.flow-rail-wrap .dock-toggle,
+.flow-rail-wrap .dock-body {
+  pointer-events: auto;
+}
+
+.flow-rail-wrap .dock-body {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  background: color-mix(in srgb, #05080f 78%, transparent);
+  border: 1px solid var(--hair);
 }
 
 .flow-rail-wrap canvas {
@@ -151,6 +206,76 @@ body {
   bottom: 8px;
 }
 
+.flow-rail-wrap.is-collapsed .dock-body {
+  display: none;
+}
+
+.dock {
+  position: absolute;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  top: 64px;
+  bottom: 16px;
+  max-height: calc(100% - 80px);
+  pointer-events: none;
+}
+
+.dock-left {
+  left: 12px;
+  width: min(380px, 36vw);
+}
+
+.dock-right {
+  right: 12px;
+  width: min(400px, 36vw);
+  align-items: flex-end;
+}
+
+.dock .dock-toggle,
+.dock .dock-body {
+  pointer-events: auto;
+}
+
+.dock-toggle {
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  padding: 5px 10px;
+  background: color-mix(in srgb, #2a241c 90%, transparent);
+}
+
+.dock-body {
+  width: 100%;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: color-mix(in srgb, var(--panel) 86%, transparent);
+  border: 1px solid var(--hair);
+  backdrop-filter: blur(8px);
+}
+
+.dock.is-collapsed {
+  width: auto;
+  bottom: auto;
+  max-height: none;
+}
+
+.dock.is-collapsed .dock-body {
+  display: none;
+}
+
+#page-business .stage-hud {
+  left: 50%;
+  right: auto;
+  width: min(560px, calc(100% - 2 * min(400px, 36vw) - 48px));
+  transform: translateX(-50%);
+  justify-items: center;
+  text-align: center;
+  z-index: 2;
+}
+
 .work {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -158,6 +283,30 @@ body {
   padding: 12px;
   background: #0e1218;
   border-top: 1px solid var(--hair);
+}
+
+#page-business .work {
+  grid-template-columns: 1fr;
+  gap: 8px;
+  padding: 8px;
+  background: transparent;
+  border: 0;
+}
+
+#page-business .work .job,
+#page-business .history .job {
+  background: color-mix(in srgb, var(--panel) 70%, transparent);
+}
+
+#page-business .history {
+  padding: 8px;
+  background: transparent;
+  border: 0;
+}
+
+#page-business .history pre,
+#page-business .work pre {
+  min-height: 4em;
 }
 
 .file-name {

@@ -243,7 +243,17 @@ export function createStructureStage(host: HTMLElement, onError: (message: strin
   function resize() {
     if (disposed) return;
     const w = Math.max(host.clientWidth, 1), h = Math.max(host.clientHeight, 1);
-    renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    renderer.setPixelRatio(dpr);
+    renderer.setSize(w, h, true);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    host.dataset.stageWidth = String(w);
+    host.dataset.stageHeight = String(h);
+    host.dataset.bufferWidth = String(renderer.domElement.width);
+    host.dataset.bufferHeight = String(renderer.domElement.height);
+    host.dataset.pixelRatio = String(renderer.getPixelRatio());
+    host.dataset.cameraAspect = String(camera.aspect);
   }
   const observer = new ResizeObserver(resize); observer.observe(host); resize();
   function move(event: PointerEvent) {

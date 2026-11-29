@@ -37,36 +37,49 @@
               <button id="structure-reset" type="button">重置视角</button>
             </div>
           </div>
-          <div class="flow-rail-wrap">
-            <canvas id="flow-rail" width="1100" height="150" aria-label="真实任务流程轨道"></canvas>
-            <p class="flow-rail-caption" id="flow-rail-caption">流程轨道尚未绑定任务。</p>
+          <div class="flow-rail-wrap" id="dock-rail">
+            <button type="button" class="dock-toggle" data-dock-toggle="dock-rail" aria-expanded="true">流程轨道</button>
+            <div class="dock-body">
+              <canvas id="flow-rail" width="1100" height="150" aria-label="真实任务流程轨道"></canvas>
+              <p class="flow-rail-caption" id="flow-rail-caption">流程轨道尚未绑定任务。</p>
+            </div>
           </div>
         </section>
-        <section class="work">
-          <form class="job" id="protenix-form">
-            <h2>Protenix</h2>
-            <p class="file-name" id="protenix-file-name"></p>
-            <label>改选文件 <input name="file" type="file" /></label>
-            <button id="submit-protenix" type="submit">启动 Protenix</button>
-            <pre id="protenix-output"></pre>
-          </form>
-          <form class="job" id="pxdesign-form">
-            <h2>PXDesign</h2>
-            <p class="file-name" id="pxdesign-file-name"></p>
-            <label>选择输入文件 <input name="file" type="file" /></label>
-            <button id="submit-pxdesign" type="submit">启动 pxdesign</button>
-            <pre id="pxdesign-output"></pre>
-          </form>
-        </section>
-        <section class="history" id="task-history" aria-label="我的任务">
-          <div class="history-head">
-            <h2>我的任务</h2>
-            <button id="refresh-tasks" type="button">刷新</button>
+        <aside class="dock dock-left" id="dock-work">
+          <button type="button" class="dock-toggle" data-dock-toggle="dock-work" aria-expanded="true">提交</button>
+          <div class="dock-body" id="dock-work-body">
+            <section class="work">
+              <form class="job" id="protenix-form">
+                <h2>Protenix</h2>
+                <p class="file-name" id="protenix-file-name"></p>
+                <label>改选文件 <input name="file" type="file" /></label>
+                <button id="submit-protenix" type="submit">启动 Protenix</button>
+                <pre id="protenix-output"></pre>
+              </form>
+              <form class="job" id="pxdesign-form">
+                <h2>PXDesign</h2>
+                <p class="file-name" id="pxdesign-file-name"></p>
+                <label>选择输入文件 <input name="file" type="file" /></label>
+                <button id="submit-pxdesign" type="submit">启动 pxdesign</button>
+                <pre id="pxdesign-output"></pre>
+              </form>
+            </section>
           </div>
-          <p class="hint">只列出当前登录账号的任务，最多 50 条。</p>
-          <div id="task-list" class="task-list"></div>
-          <pre id="task-detail"></pre>
-        </section>
+        </aside>
+        <aside class="dock dock-right" id="dock-history">
+          <button type="button" class="dock-toggle" data-dock-toggle="dock-history" aria-expanded="true">任务</button>
+          <div class="dock-body">
+            <section class="history" id="task-history" aria-label="我的任务">
+              <div class="history-head">
+                <h2>我的任务</h2>
+                <button id="refresh-tasks" type="button">刷新</button>
+              </div>
+              <p class="hint">只列出当前登录账号的任务，最多 50 条。</p>
+              <div id="task-list" class="task-list"></div>
+              <pre id="task-detail"></pre>
+            </section>
+          </div>
+        </aside>
       </div>
       <div id="page-manage" class="manage" hidden>
         <h2>管理</h2>
