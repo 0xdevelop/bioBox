@@ -2,7 +2,8 @@ package bb_ability_resource
 
 import (
 	"context"
-	"errors"
+	"github.com/0xdevelop/bioBox/bb_ability/bb_ability_task"
+	"github.com/0xdevelop/bioBox/bb_ability/bb_ability_user"
 	"github.com/0xdevelop/bioBox/bb_api/bb_api_auth/bb_api_auth_common"
 	"github.com/0xdevelop/bioBox/bb_api/bb_api_auth/bb_api_auth_session"
 	"github.com/0xdevelop/bioBox/bb_api/bb_api_error_code"
@@ -10,6 +11,7 @@ import (
 	"github.com/0xdevelop/bioBox/bb_common/bb_app_path"
 	"github.com/0xdevelop/bioBox/bb_common/bb_resource"
 	"github.com/0xdevelop/bioBox/bb_config"
+	"github.com/0xdevelop/bioBox/bb_storage"
 	"sort"
 )
 
@@ -17,17 +19,40 @@ func controller() (bb_resource.Controller, error) {
 	root, err := bb_app_path.ExecutableDir()
 	return bb_resource.Controller{Root: root, Sets: bb_config.ConfiguredResourceSets()}, err
 }
+
+// requireAdminForPrepare：受理前 APIExecuter 已按在线身份检查 RequireAdmin。
+// Worker 的 context 没有在线会话，只有任务属主；这里按属主当前库内 role 复核，
+// 属主此时已被降权则拒绝，不信任受理时的快照。同步直调仍走在线身份。
+func requireAdminForPrepare(ctx context.Context) error {
+	info, ok := bb_ability_task.AsyncTaskInfoFromContext(ctx)
+	if !ok {
+		_, err := bb_api_auth_session.RequireAdmin(ctx)
+		return err
+	}
+	if info.UserID == nil || *info.UserID == "" {
+		return bb_api_error_code.ErrPermissionDenied
+	}
+	db, err := bb_storage.GormDB(ctx)
+	if err != nil {
+		return err
+	}
+	owner, err := bb_ability_user.FindByUserID(db, *info.UserID)
+	if err != nil || !bb_ability_user.IsAdmin(owner) {
+		return bb_api_error_code.ErrPermissionDenied
+	}
+	return nil
+}
 func Status(ctx context.Context, input interface{}) (interface{}, error) {
 	if _, err := bb_api_auth_session.RequireAdmin(ctx); err != nil {
 		return nil, err
 	}
 	p, ok := bb_api_auth_common.InputObject(input)
 	if !ok {
-		return nil, errors.New("resource arguments must be object")
+		return nil, bb_api_error_code.ErrInvalidArguments
 	}
 	id, ok := bb_api_auth_common.RequiredString(p, "set")
 	if !ok {
-		return nil, errors.New("resource set required")
+		return nil, bb_api_error_code.ErrInvalidArguments
 	}
 	c, err := controller()
 	if err != nil {
@@ -36,16 +61,16 @@ func Status(ctx context.Context, input interface{}) (interface{}, error) {
 	return c.Status(ctx, id)
 }
 func Prepare(ctx context.Context, input interface{}) (interface{}, error) {
-	if _, err := bb_api_auth_session.RequireAdmin(ctx); err != nil {
+	if err := requireAdminForPrepare(ctx); err != nil {
 		return nil, err
 	}
 	p, ok := bb_api_auth_common.InputObject(input)
 	if !ok {
-		return nil, errors.New("resource arguments must be object")
+		return nil, bb_api_error_code.ErrInvalidArguments
 	}
 	id, ok := bb_api_auth_common.RequiredString(p, "set")
 	if !ok {
-		return nil, errors.New("resource set required")
+		return nil, bb_api_error_code.ErrInvalidArguments
 	}
 	token, ok := bb_api_auth_common.RequiredString(p, "confirmation_token")
 	if !ok || len(token) != 64 {

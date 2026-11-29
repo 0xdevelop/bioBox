@@ -340,6 +340,12 @@ func TestResourceMethodsRequireAdminBeforeAccept(t *testing.T) {
 	if _, err := bb_ability_resource.Sets(memberCtx, map[string]interface{}{}); !errors.Is(err, bb_api_error_code.ErrPermissionDenied) {
 		t.Fatalf("non-admin resource.sets: %v", err)
 	}
+	if _, err := bb_ability_resource.Status(adminCtx, map[string]interface{}{}); !errors.Is(err, bb_api_error_code.ErrInvalidArguments) {
+		t.Fatalf("admin status missing set: %v", err)
+	}
+	if _, err := bb_ability_resource.Prepare(adminCtx, map[string]interface{}{}); !errors.Is(err, bb_api_error_code.ErrInvalidArguments) {
+		t.Fatalf("admin prepare missing set: %v", err)
+	}
 }
 
 func TestCheckReturnsDatabaseRole(t *testing.T) {
@@ -358,4 +364,70 @@ func TestCheckReturnsDatabaseRole(t *testing.T) {
 	if user.Role != bb_ability_user.RoleAdmin {
 		t.Fatalf("check user.role = %q", user.Role)
 	}
+}
+
+func TestAdminPrepareWorkerRechecksOwnerRole(t *testing.T) {
+	db := setupAdminDB(t)
+	register(t, db, "alice", "alice@example.com", "111111")
+	register(t, db, "bob", "bob@example.com", "222222")
+	bb_ability.LoadAbilityAPIMethods()
+	aliceCtx, aliceLogin := sessionCtx(t, "alice@example.com")
+	bob, err := bb_ability_user.FindByUserID(db, userIDByEmail(t, db, "bob@example.com"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	enqueue := func() string {
+		result, execErr := bb_api_executer.APIExecuter(
+			bb_api_auth_session.WithBearerToken(context.Background(), "Bearer "+aliceLogin["jwt_token"].(string)),
+			bb_api_executer.ToolsCallMethod,
+			map[string]interface{}{"name": "resource.prepare", "arguments": map[string]interface{}{
+				"set": "missing", "confirmation_token": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			}},
+			"",
+		)
+		if execErr != nil || result == nil || result.IsError {
+			t.Fatalf("admin prepare must be accepted: %#v %v", result, execErr)
+		}
+		var id string
+		if err := db.Table("async_tasks").Select("task_id").Order("id DESC").Limit(1).Scan(&id).Error; err != nil || id == "" {
+			t.Fatalf("accepted task: %q %v", id, err)
+		}
+		return id
+	}
+	workerErrorCode := func(id string) int {
+		if ok, execErr := bb_ability_task.ExecuteNextQueuedTask(context.Background()); execErr != nil || !ok {
+			t.Fatalf("worker: ok=%t err=%v", ok, execErr)
+		}
+		var code int
+		if err := db.Table("async_tasks").Select("error_code").Where("task_id = ?", id).Scan(&code).Error; err != nil {
+			t.Fatal(err)
+		}
+		return code
+	}
+	// Owner is still admin when the worker runs: the failure comes from the unknown set, not from permission.
+	if code := workerErrorCode(enqueue()); code == bb_api_error_code.ErrPermissionDenied.Code {
+		t.Fatalf("admin-owned prepare must not fail with permission denied in the worker, code=%d", code)
+	}
+	// Owner demoted between accept and execute: the worker re-reads the DB role and refuses.
+	if _, err := bb_ability_admin.AdminUserSetRole(aliceCtx, map[string]interface{}{"user_id": bob.UserID, "role": "admin"}); err != nil {
+		t.Fatal(err)
+	}
+	id := enqueue()
+	bobCtx, _ := sessionCtx(t, "bob@example.com")
+	alice := userIDByEmail(t, db, "alice@example.com")
+	if _, err := bb_ability_admin.AdminUserSetRole(bobCtx, map[string]interface{}{"user_id": alice, "role": "user"}); err != nil {
+		t.Fatal(err)
+	}
+	if code := workerErrorCode(id); code != bb_api_error_code.ErrPermissionDenied.Code {
+		t.Fatalf("demoted owner must be refused in the worker, code=%d", code)
+	}
+}
+
+func userIDByEmail(t *testing.T, db *gorm.DB, email string) string {
+	t.Helper()
+	var id string
+	if err := db.Table("users").Select("user_id").Where("bind_email = ?", email).Scan(&id).Error; err != nil || id == "" {
+		t.Fatalf("user id for %s: %q %v", email, id, err)
+	}
+	return id
 }

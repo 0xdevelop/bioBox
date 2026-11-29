@@ -4,7 +4,11 @@ import { canManage, clearVerifiedRole, rememberVerifiedRole } from "./access.ts"
 import { pxdesignDefaultFile, protenixDefaultFile } from "./generated_test_data.ts";
 import { mountFlywheel, type FlywheelLane } from "./flywheel.ts";
 import { pathForPage, routeFromPath, type AppPage } from "./routes.ts";
-import { planSubmit } from "./submit_args.ts";
+import { planSubmit, withOfficialRuntimeArgs } from "./submit_args.ts";
+import { flowHubsFromTask, type FlowExtras, type FlowHub } from "./flow_events.ts";
+import { mountFlowRail } from "./flow_rail.ts";
+import { parseStructureText, backboneLinks } from "./structure_parse.ts";
+import { createStructureStage, parseSecondaryRecords } from "./structure_stage.ts";
 import {
   artifactFileFromPayload,
   artifactsFromPayload,
@@ -49,6 +53,13 @@ const pxdesignFileName = document.querySelector<HTMLElement>("#pxdesign-file-nam
 const protenixOutput = document.querySelector<HTMLElement>("#protenix-output");
 const pxdesignOutput = document.querySelector<HTMLElement>("#pxdesign-output");
 const canvas = document.querySelector<HTMLCanvasElement>("#flywheel");
+const structureHost = document.querySelector<HTMLElement>("#structure-stage");
+const structureSelect = document.querySelector<HTMLSelectElement>("#structure-select");
+const structureControls = document.querySelector<HTMLElement>("#structure-controls");
+const structureReset = document.querySelector<HTMLButtonElement>("#structure-reset");
+const flowRail = document.querySelector<HTMLCanvasElement>("#flow-rail");
+const flowRailCaption = document.querySelector<HTMLElement>("#flow-rail-caption");
+const stageCaption = document.querySelector<HTMLElement>("#stage-caption");
 const taskList = document.querySelector<HTMLElement>("#task-list");
 const taskDetail = document.querySelector<HTMLElement>("#task-detail");
 const refreshTasks = document.querySelector<HTMLButtonElement>("#refresh-tasks");
@@ -85,6 +96,13 @@ if (
   protenixOutput === null ||
   pxdesignOutput === null ||
   canvas === null ||
+  structureHost === null ||
+  structureSelect === null ||
+  structureControls === null ||
+  structureReset === null ||
+  flowRail === null ||
+  flowRailCaption === null ||
+  stageCaption === null ||
   taskList === null ||
   taskDetail === null ||
   refreshTasks === null ||
@@ -106,10 +124,168 @@ if (
 
 bindDefaultFile(protenixForm, protenixFileName, protenixDefaultFile);
 bindDefaultFile(pxdesignForm, pxdesignFileName, pxdesignDefaultFile);
+
+type StageBinding = {
+  taskId: string;
+  taskValue: unknown;
+  extras: FlowExtras;
+  artifacts: ReturnType<typeof artifactsFromPayload>;
+};
+
+const stageBinding: StageBinding = { taskId: "", taskValue: null, extras: {}, artifacts: [] };
+let structureStage: ReturnType<typeof createStructureStage> | null = null;
+let currentHubs: FlowHub[] = flowHubsFromTask(null);
+
+function refreshFlow(): void {
+  currentHubs = flowHubsFromTask(stageBinding.taskValue, stageBinding.extras);
+  if (stageBinding.taskId === "") {
+    flowRailCaption.textContent = "流程轨道尚未绑定任务。";
+    return;
+  }
+  const lit = currentHubs.filter((hub) => hub.lit).map((hub) => hub.title).join(" → ");
+  flowRailCaption.textContent = `task_id ${stageBinding.taskId}：${lit || "已绑定，等待服务端状态"}。光点只在真实步骤点亮时移动，不是推理百分比。`;
+}
+
+function bindTaskToStage(taskId: string, value: unknown): void {
+  if (taskId !== stageBinding.taskId) {
+    clearStructure();
+    stageBinding.taskId = taskId;
+    stageBinding.extras = {};
+    stageBinding.artifacts = [];
+  }
+  stageBinding.taskValue = value;
+  refreshFlow();
+}
+
+function clearStructure(): void {
+  structureStage?.dispose();
+  structureStage = null;
+  structureHost.hidden = true;
+  structureHost.replaceChildren();
+  structureControls.hidden = true;
+  structureSelect.replaceChildren();
+  structureSelect.disabled = true;
+  stageBinding.extras.structureShown = false;
+  stageBinding.extras.structureNote = "";
+}
+
+function failStructure(message: string): void {
+  structureStage?.dispose();
+  structureStage = null;
+  structureHost.hidden = true;
+  stageCaption.textContent = message;
+}
+
+function ensureStructureStage(): ReturnType<typeof createStructureStage> | null {
+  if (structureStage) {
+    return structureStage;
+  }
+  structureHost.hidden = false;
+  structureStage = createStructureStage(structureHost, failStructure);
+  return structureStage;
+}
+
+function structurePaths(artifacts: ReturnType<typeof artifactsFromPayload>): string[] {
+  return artifacts
+    .filter((item) => item.kind === "cif" || item.kind === "pdb" || item.path.endsWith(".cif") || item.path.endsWith(".pdb"))
+    .map((item) => item.path);
+}
+
+async function showStructure(taskId: string, path: string): Promise<void> {
+  const outcome = await callTool("task.artifact", { task_id: taskId, path });
+  if (outcome.isError) {
+    stageCaption.textContent = "结构产物读取失败";
+    return;
+  }
+  const file = artifactFileFromPayload(outcome.value);
+  if (file === null) {
+    stageCaption.textContent = "产物内容无法解码，未绘制结构。";
+    return;
+  }
+  const bytes = decodeBase64Content(file.content);
+  const text = new TextDecoder().decode(bytes);
+  const atoms = parseStructureText(text);
+  if (atoms.length === 0) {
+    clearStructure();
+    stageBinding.extras.structureShown = false;
+    stageBinding.extras.structureNote = `${path} 没有原子记录`;
+    stageCaption.textContent = `${path} 没有原子记录，未用随机点冒充。`;
+    refreshFlow();
+    return;
+  }
+  const backbone = backboneLinks(atoms);
+  const indexes = new Map(atoms.map((atom, index) => [atom, index] as const));
+  const stage = ensureStructureStage();
+  if (stage === null) {
+    return;
+  }
+  stage.update({
+    atoms,
+    links: backbone.links.map(([a, b]) => [indexes.get(a) ?? -1, indexes.get(b) ?? -1]),
+    colors: atoms.map(() => "#5eead4"),
+    traceIndices: backbone.ca.map((atom) => indexes.get(atom) ?? -1),
+    label: `TASK ${taskId} / ${path}`,
+    rotating: true,
+    representation: "cartoon",
+    atomLayerEnabled: false,
+    colorMode: "ss",
+    secondaryRecords: parseSecondaryRecords(text),
+  });
+  structureControls.hidden = false;
+  stageBinding.extras.structureShown = true;
+  stageBinding.extras.structureNote = path;
+  stageCaption.textContent = `正在展示 ${path} 的真实坐标（${atoms.length} 个原子）。旋转/缩放只改变视角，不是折叠过程。`;
+  refreshFlow();
+}
+
+async function loadStageArtifacts(taskId: string, autoShow: boolean): Promise<void> {
+  const outcome = await callTool("task.artifacts", { task_id: taskId });
+  if (outcome.isError) {
+    return;
+  }
+  const artifacts = artifactsFromPayload(outcome.value);
+  stageBinding.artifacts = artifacts;
+  stageBinding.extras.artifactsListed = true;
+  const paths = structurePaths(artifacts);
+  structureSelect.replaceChildren();
+  if (paths.length === 0) {
+    const option = document.createElement("option");
+    option.value = "";
+    option.textContent = "没有 CIF/PDB 产物";
+    structureSelect.append(option);
+    structureSelect.disabled = true;
+    structureControls.hidden = false;
+    refreshFlow();
+    return;
+  }
+  for (const path of paths) {
+    const option = document.createElement("option");
+    option.value = path;
+    option.textContent = path;
+    structureSelect.append(option);
+  }
+  structureSelect.disabled = false;
+  structureControls.hidden = false;
+  refreshFlow();
+  if (autoShow) {
+    structureSelect.value = paths[0];
+    await showStructure(taskId, paths[0]);
+  }
+}
+
 mountFlywheel(canvas, (): FlywheelLane[] => [
   { name: "PROTENIX", lines: jobs.protenix.lines },
   { name: "PXDESIGN", lines: jobs.pxdesign.lines },
 ]);
+mountFlowRail(flowRail, () => currentHubs);
+structureSelect.addEventListener("change", () => {
+  if (stageBinding.taskId !== "" && structureSelect.value !== "") {
+    void showStructure(stageBinding.taskId, structureSelect.value);
+  }
+});
+structureReset.addEventListener("click", () => {
+  structureStage?.reset();
+});
 
 void hydrateSession();
 window.addEventListener("popstate", () => {
@@ -311,8 +487,14 @@ async function watchTask(job: JobView, output: HTMLElement, taskId: string, tick
     const text = outcome.isError ? JSON.stringify(redact(outcome.value), null, 2) : formatTask(outcome.value);
     output.textContent = text;
     job.lines = text.split("\n").slice(0, 8);
+    if (!outcome.isError) {
+      bindTaskToStage(taskId, outcome.value);
+    }
     if (outcome.isError || isTaskDone(outcome.value)) {
       void loadTaskList();
+      if (!outcome.isError && isTaskDone(outcome.value)) {
+        void loadStageArtifacts(taskId, true);
+      }
       return;
     }
     await new Promise((resolve) => {
@@ -352,7 +534,8 @@ async function submitJob(job: JobView, output: HTMLElement, file: File | null): 
       return;
     }
     job.lines = ["submitting", file.name];
-    const outcome = await callTool(job.method, args);
+    clearStructure();
+    const outcome = await callTool(job.method, withOfficialRuntimeArgs(args));
     if (job.ticket !== ticket) {
       return;
     }
@@ -469,6 +652,12 @@ async function inspectTask(taskId: string): Promise<void> {
     taskDetail.textContent = outcome.isError
       ? JSON.stringify(redact(outcome.value), null, 2)
       : formatTask(outcome.value);
+    if (!outcome.isError) {
+      bindTaskToStage(taskId, outcome.value);
+      if (isTaskDone(outcome.value)) {
+        void loadStageArtifacts(taskId, true);
+      }
+    }
   } catch (error: unknown) {
     if (handleAuthFailure(error)) {
       return;
@@ -517,6 +706,12 @@ async function loadArtifacts(taskId: string, row: HTMLElement): Promise<void> {
       list.append(empty);
       return;
     }
+    stageBinding.artifacts = artifacts;
+    if (stageBinding.taskId === taskId || stageBinding.taskId === "") {
+      stageBinding.taskId = taskId;
+      stageBinding.extras.artifactsListed = true;
+      refreshFlow();
+    }
     for (const artifact of artifacts) {
       const item = document.createElement("li");
       const button = document.createElement("button");
@@ -526,6 +721,21 @@ async function loadArtifacts(taskId: string, row: HTMLElement): Promise<void> {
         void downloadArtifact(taskId, artifact.path);
       });
       item.append(button);
+      if (artifact.kind === "cif" || artifact.kind === "pdb" || artifact.path.endsWith(".cif") || artifact.path.endsWith(".pdb")) {
+        const show = document.createElement("button");
+        show.type = "button";
+        show.textContent = "上舞台";
+        show.addEventListener("click", () => {
+          stageBinding.taskId = taskId;
+          stageBinding.extras.artifactsListed = true;
+          void (async () => {
+            await loadStageArtifacts(taskId, false);
+            structureSelect.value = artifact.path;
+            await showStructure(taskId, artifact.path);
+          })();
+        });
+        item.append(show);
+      }
       list.append(item);
     }
   } catch (error: unknown) {

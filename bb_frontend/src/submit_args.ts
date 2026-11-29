@@ -15,3 +15,11 @@ export function planSubmit(fileText: string): SubmitPlan {
   }
   return { kind: "path" };
 }
+
+// Official managed runtime requires an explicit use_msa=false. Do not invent other flags.
+export function withOfficialRuntimeArgs(args: Record<string, unknown>): Record<string, unknown> {
+  if (!Object.prototype.hasOwnProperty.call(args, "use_msa")) {
+    return { ...args, use_msa: false };
+  }
+  return args;
+}

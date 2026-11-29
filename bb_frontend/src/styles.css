@@ -64,22 +64,91 @@ body {
 .app {
   min-height: calc(100svh - 52px);
   display: grid;
-  grid-template-rows: minmax(280px, 1fr) auto auto;
+  grid-template-rows: minmax(52vh, 1fr) auto auto;
 }
 
 .stage {
   position: relative;
-  min-height: 280px;
+  min-height: 52vh;
   overflow: hidden;
-  background: var(--bg);
+  background: #05080f;
 }
 
-.stage canvas {
+.stage canvas#flywheel {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   display: block;
+}
+
+.structure-stage {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: #030a0e;
+}
+
+.structure-stage canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+.stage-hud {
+  position: absolute;
+  z-index: 2;
+  top: 10px;
+  left: 14px;
+  right: 14px;
+  display: grid;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.stage-caption,
+.flow-rail-caption {
+  margin: 0;
+  color: #9bb0c4;
+  font-size: 11px;
+  text-shadow: 0 1px 6px #000;
+}
+
+.structure-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  pointer-events: auto;
+}
+
+.structure-controls label {
+  margin: 0;
+  color: #d5e4f2;
+  font-size: 12px;
+}
+
+.flow-rail-wrap {
+  position: absolute;
+  z-index: 2;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  pointer-events: none;
+}
+
+.flow-rail-wrap canvas {
+  display: block;
+  width: 100%;
+  height: 150px;
+}
+
+.flow-rail-caption {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: 8px;
 }
 
 .work {

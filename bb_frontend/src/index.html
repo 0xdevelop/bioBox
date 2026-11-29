@@ -27,8 +27,20 @@
         <button id="logout-submit" type="button">退出</button>
       </header>
       <div id="page-business" class="app" hidden>
-        <section class="stage" id="stage" aria-label="任务转盘">
+        <section class="stage" id="stage" aria-label="业务舞台">
           <canvas id="flywheel"></canvas>
+          <div id="structure-stage" class="structure-stage" hidden></div>
+          <div class="stage-hud">
+            <p class="stage-caption" id="stage-caption">状态只来自服务端返回。飞轮是舞台气氛，不是计算进度。结构坐标只来自产物，旋转不是折叠过程。</p>
+            <div class="structure-controls" id="structure-controls" hidden>
+              <label>结构产物 <select id="structure-select" disabled></select></label>
+              <button id="structure-reset" type="button">重置视角</button>
+            </div>
+          </div>
+          <div class="flow-rail-wrap">
+            <canvas id="flow-rail" width="1100" height="150" aria-label="真实任务流程轨道"></canvas>
+            <p class="flow-rail-caption" id="flow-rail-caption">流程轨道尚未绑定任务。</p>
+          </div>
         </section>
         <section class="work">
           <form class="job" id="protenix-form">

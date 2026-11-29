@@ -23,5 +23,9 @@ echo "build frontend"
     TMPDIR="${bun_tmp_path}" \
     BUN_INSTALL_CACHE_DIR="${bun_cache_path}" \
     XDG_CACHE_HOME="${bun_cache_path}" \
+    bun install --frozen-lockfile --ignore-scripts
+    TMPDIR="${bun_tmp_path}" \
+    BUN_INSTALL_CACHE_DIR="${bun_cache_path}" \
+    XDG_CACHE_HOME="${bun_cache_path}" \
     bun run build
 )
