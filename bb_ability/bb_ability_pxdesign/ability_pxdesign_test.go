@@ -13,7 +13,7 @@ import (
 )
 
 func TestExecuteValidatesAndRejectsUnconfigured(t *testing.T) {
-	if _, err := Execute(context.Background(), map[string]interface{}{"dump_dir": "out"}); err != bb_api_error_code.ErrInvalidArguments {
+	if _, err := Execute(context.Background(), map[string]interface{}{"dump_dir": "out"}); !isInvalidArguments(err) {
 		t.Fatalf("missing input must be invalid arguments: %v", err)
 	}
 	if _, err := Execute(context.Background(), map[string]interface{}{"input": "in.yaml", "dump_dir": "out", "preset": "nope"}); err != bb_api_error_code.ErrInvalidArguments {
@@ -93,4 +93,9 @@ func dummyRun(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return abs
+}
+
+func isInvalidArguments(err error) bool {
+	coded, ok := bb_api_error_code.As(err)
+	return ok && coded.Code == bb_api_error_code.InvalidArguments
 }

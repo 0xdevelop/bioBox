@@ -20,7 +20,7 @@ import (
 )
 
 func TestExecuteValidatesAndRejectsUnconfigured(t *testing.T) {
-	if _, err := Execute(context.Background(), map[string]interface{}{"out_dir": "out"}); err != bb_api_error_code.ErrInvalidArguments {
+	if _, err := Execute(context.Background(), map[string]interface{}{"out_dir": "out"}); !isInvalidArguments(err) {
 		t.Fatalf("missing input must be invalid arguments: %v", err)
 	}
 	if _, err := Execute(context.Background(), map[string]interface{}{"input": "in.json", "out_dir": "out", "version": "v3"}); err != bb_api_error_code.ErrInvalidArguments {

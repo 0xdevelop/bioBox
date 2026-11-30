@@ -12,6 +12,13 @@
 
 在 `bb_ability/ability.go` 的 `LoadAbilityAPIMethods` 中显式加载，禁止 init/反射自动注册。
 
+## 参数式输入与 `protenix.input.validate`
+
+- `input_data` 是 Protenix 官方输入 JSON（对象或数组，每项一个作业）：`name`、`sequences[]`（每项恰一种：`proteinChain` / `dnaSequence` / `rnaSequence` / `ligand` / `ion`）、可选 `covalent_bonds`、`constraint`、`modelSeeds`、`assembly_id`。离子键名用上游的 `ion`：`{"ion": {"ion": "MG", "count": 1}}`。
+- `seeds`、`sample`、`step`、`cycle`、`dtype`、`use_msa`、`model_name`、`version` 是顶层 arguments（CLI 参数），不进 `input_data`。`use_msa` 缺省 false。
+- 文件只有配体：`FILE_bbfile:<file_id>`，格式 pdb/sdf/mol/mol2，只能引用自己上传的文件。不接受服务器路径，也不接受 `pairedMsaPath` / `unpairedMsaPath` / `templatesPath`。
+- `protenix.input.validate` 与 `protenix` 用同一 schema、同一 `ValidateInput`，同步、无副作用，返回 `{valid, normalized, summary}`。失败返回 `10003`，`error_msg` 以字段路径开头，例如 `input_data[0].sequences[0].proteinChain.sequence: invalid residue 'B' at 7`。
+- Worker 的 `input_preparation` 再跑一次同一函数，再把配体文件拷入 `<job>/input/files/`、改写为作业内绝对路径，写 `input/input.json`。
 
 ## 业务步进（Go 任务层持久化，非推理内部进度）
 

@@ -32,31 +32,42 @@ func LoadAPIMethods() {
 		Name:        MethodProtenix,
 		Description: "提交 Protenix 结构预测任务（对应 CLI：protenix-run pred）。官方受管 runtime 目前仅核准 v1 默认模型、显式 use_msa=false，且须可信完整资源清单已 ready；其余自动下载分支拒绝启动，不静默回退。版本/模型走 arguments。异步队列使用配置的主关系库（支持 SQLite）。version 缺省 v1，用于选择独立 runtime：v1 未单独配置时使用 cli_cfg.protenix.binary，v2 必须配置 cli_cfg.protenix.version_runtimes.v2.binary，不会回退到 v1。对应版本未配置时 Execute 拒绝启动进程。",
 		Async:       true,
-		InputSchema: bb_api_auth_common.InputSchema(
-			map[string]interface{}{
-				"version":            schemaWithDesc(bb_api_auth_common.EnumStringSchema("v1", "v2"), "产品版本（v1/v2），不是 URL 路径。缺省 v1。用于选择 cli_cfg.protenix.version_runtimes 中的独立 runtime；v1 未单独配置时回退到 cli_cfg.protenix.binary。v2 必须单独配置，不会使用 v1 的 binary，且还需要授权权重。不作为 CLI 开关传入。"),
-				"input":              schemaWithDesc(bb_api_auth_common.StringSchema("", 1, 4096), "兼容旧调用：输入 JSON 文件或目录路径。对应 CLI -i/--input。与 input_data 二选一，不可同时传入。"),
-				"input_data":         schemaWithDesc(map[string]interface{}{"type": []interface{}{"object", "array"}}, "标准 JSON 预测定义（对象或数组）。bioBox 会写入作业目录 input/input.json 再传给 protenix-run。与 input 二选一，不可同时传入。"),
-				"out_dir":            schemaWithDesc(bb_api_auth_common.StringSchema("", 1, 4096), "调用方给出的结果目录名；可选。调用方给出的结果目录名；缺省 output。实际写入隔离作业目录下的 output/，不直接改原输入。对应 CLI -o/--out_dir。"),
-				"model_name":         schemaWithDesc(bb_api_auth_common.StringSchema("", 1, 256), "模型检查点名。对应 CLI -n/--model_name，例如 protenix_base_default_v1.0.0。"),
-				"seeds":              schemaWithDesc(bb_api_auth_common.StringSchema("", 1, 256), "逗号分隔随机种子。对应 CLI -s/--seeds。"),
-				"cycle":              schemaWithDesc(integerSchema(), "Pairformer cycle 数。对应 CLI -c/--cycle。"),
-				"step":               schemaWithDesc(integerSchema(), "扩散步数。对应 CLI -p/--step。"),
-				"sample":             schemaWithDesc(integerSchema(), "样本数。对应 CLI -e/--sample。"),
-				"dtype":              schemaWithDesc(bb_api_auth_common.EnumStringSchema("bf16", "fp32"), "推理 dtype。对应 CLI -d/--dtype。"),
-				"use_msa":            schemaWithDesc(booleanSchema(), "是否使用 MSA。对应 CLI --use_msa。"),
-				"use_default_params": schemaWithDesc(booleanSchema(), "是否使用模型推荐默认参数。对应 CLI --use_default_params。"),
-			},
-		),
-		Execute: Execute,
+		InputSchema: inputSchema(),
+		Execute:     Execute,
 	})
+	bb_api_supported_methods.AddMethod(&bb_api_supported_methods.SupportedMethod{
+		Name:        MethodProtenixInputValidate,
+		Description: "同步校验 protenix 入参（与 protenix 同一 schema、同一校验函数），无副作用。通过返回 {valid:true, normalized, summary}；失败返回 10003，error_msg 以 JSON 指针定位，如 input_data[0].sequences[0].proteinChain.sequence: invalid residue 'B' at 7。",
+		InputSchema: inputSchema(),
+		Execute:     ValidateMethod,
+	})
+}
+
+// inputSchema 每次新建：注册表会给受保护方法注入 jwt_token，同一 map 不能被两个方法共用。
+func inputSchema() map[string]interface{} {
+	return bb_api_auth_common.InputSchema(
+		map[string]interface{}{
+			"version":            schemaWithDesc(bb_api_auth_common.EnumStringSchema("v1", "v2"), "产品版本（v1/v2），不是 URL 路径。缺省 v1。用于选择 cli_cfg.protenix.version_runtimes 中的独立 runtime；v1 未单独配置时回退到 cli_cfg.protenix.binary。v2 必须单独配置，不会使用 v1 的 binary，且还需要授权权重。不作为 CLI 开关传入。"),
+			"input":              schemaWithDesc(bb_api_auth_common.StringSchema("", 1, 4096), "兼容旧调用：输入 JSON 文件或目录路径。对应 CLI -i/--input。与 input_data 二选一，不可同时传入。"),
+			"input_data":         schemaWithDesc(map[string]interface{}{"type": []interface{}{"object", "array"}}, "Protenix 官方输入 JSON（对象或数组，每项一个作业：name、sequences[proteinChain/dnaSequence/rnaSequence/ligand/ion]、covalent_bonds?、constraint?）。配体文件写 FILE_bbfile:<file_id>（pdb/sdf/mol/mol2），不接受服务器路径。校验同 protenix.input.validate；写入作业目录 input/input.json 再传给 protenix-run。与 input 二选一。"),
+			"out_dir":            schemaWithDesc(bb_api_auth_common.StringSchema("", 1, 4096), "调用方给出的结果目录名；可选。调用方给出的结果目录名；缺省 output。实际写入隔离作业目录下的 output/，不直接改原输入。对应 CLI -o/--out_dir。"),
+			"model_name":         schemaWithDesc(bb_api_auth_common.StringSchema("", 1, 256), "模型检查点名。对应 CLI -n/--model_name，例如 protenix_base_default_v1.0.0。"),
+			"seeds":              schemaWithDesc(bb_api_auth_common.StringSchema("", 1, 256), "逗号分隔随机种子。对应 CLI -s/--seeds。"),
+			"cycle":              schemaWithDesc(integerSchema(), "Pairformer cycle 数。对应 CLI -c/--cycle。"),
+			"step":               schemaWithDesc(integerSchema(), "扩散步数。对应 CLI -p/--step。"),
+			"sample":             schemaWithDesc(integerSchema(), "样本数。对应 CLI -e/--sample。"),
+			"dtype":              schemaWithDesc(bb_api_auth_common.EnumStringSchema("bf16", "fp32"), "推理 dtype。对应 CLI -d/--dtype。"),
+			"use_msa":            schemaWithDesc(booleanSchema(), "是否使用 MSA。对应 CLI --use_msa。"),
+			"use_default_params": schemaWithDesc(booleanSchema(), "是否使用模型推荐默认参数。对应 CLI --use_default_params。"),
+		},
+	)
 }
 
 func Execute(ctx context.Context, input interface{}) (interface{}, error) {
 	if err := beginBusinessStep(ctx, StepInputPreparation, "校验参数、选择已配置 runtime 并暂存输入"); err != nil {
 		return nil, err
 	}
-	if err := validateProtenixArgs(input); err != nil {
+	if err := validateArguments(ctx, input); err != nil {
 		if reportErr := reportBusinessStatus(ctx, StatusPreparationFailed, "参数校验未通过"); reportErr != nil {
 			return nil, errors.Join(err, reportErr)
 		}
@@ -157,7 +168,17 @@ func buildProtenixSpec(ctx context.Context, input interface{}) (*bb_cli_proc.Spe
 		cliCfg.WorkRoot = "./data/cli_jobs"
 	}
 	taskID := executionTaskID(ctx)
-	jobDir, stagedInput, err := bb_cli_proc.SelectStagedInput(cliCfg.WorkRoot, taskID, params)
+	var jobDir, stagedInput string
+	if _, legacy := params["input"]; legacy {
+		jobDir, stagedInput, err = bb_cli_proc.SelectStagedInput(cliCfg.WorkRoot, taskID, params)
+	} else {
+		var jobs []interface{}
+		if jobs, _, err = ValidateInput(ctx, params); err == nil {
+			if jobDir, err = filepath.Abs(filepath.Join(cliCfg.WorkRoot, taskID)); err == nil {
+				stagedInput, err = stageInputData(ctx, jobDir, jobs)
+			}
+		}
+	}
 	if err != nil {
 		return nil, "", "", err
 	}
@@ -264,6 +285,17 @@ func executionPayload(jobDir, outDir string, result *bb_cli_proc.Result) map[str
 		payload["has_err"] = hasERR
 	}
 	return payload
+}
+
+// validateArguments：input_data 走 ValidateInput；旧 input 路径仍走旧检查（下一切片删除）。
+func validateArguments(ctx context.Context, input interface{}) error {
+	if params, ok := bb_api_auth_common.InputObject(input); ok {
+		if _, legacy := params["input"]; legacy {
+			return validateProtenixArgs(input)
+		}
+	}
+	_, _, err := ValidateInput(ctx, input)
+	return err
 }
 
 func validateProtenixArgs(input interface{}) error {

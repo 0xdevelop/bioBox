@@ -33,32 +33,43 @@ func LoadAPIMethods() {
 		Name:        MethodPXDesign,
 		Description: "官方受管 runtime 当前仅核准 preview + 显式 use_msa=false，须可信完整资源集合已 ready；extended/custom 自动下载分支拒绝启动。提交 PXDesign 设计流水线任务（对应 CLI：pxdesign-run pipeline）。preset 走 arguments。异步队列使用配置的主关系库（支持 SQLite）。未配置 cli_cfg.pxdesign.binary 时 Execute 拒绝启动进程。",
 		Async:       true,
-		InputSchema: bb_api_auth_common.InputSchema(
-			map[string]interface{}{
-				"input":       schemaWithDesc(bb_api_auth_common.StringSchema("", 1, 4096), "兼容旧调用：输入 YAML/JSON 文件路径。对应 CLI -i/--input。与 input_data 二选一，不可同时传入。"),
-				"input_data":  schemaWithDesc(map[string]interface{}{"type": "object"}, "标准 JSON 任务定义。bioBox 会写入作业目录 input/input.json 再传给 pxdesign-run。与 input 二选一，不可同时传入。"),
-				"attachments": schemaWithDesc(attachmentSchema(), "可选附件，落到作业目录 input/ 下，供任务定义中的相对路径引用。可为对象（相对路径 -> {content, encoding}）或数组（{path, content, encoding}）。encoding 为 utf8 或 base64。禁止绝对路径与 .. 穿越。"),
-				"dump_dir":    schemaWithDesc(bb_api_auth_common.StringSchema("", 1, 4096), "可选。调用方给出的结果目录名；缺省 output。实际写入隔离作业目录下的 output/。对应 CLI -o/--dump_dir。"),
-				"use_msa":     schemaWithDesc(map[string]interface{}{"type": "boolean"}, "是否使用 MSA；受管离线 preview 必须显式 false，未接管分支拒绝启动。"),
-				"preset":      schemaWithDesc(bb_api_auth_common.EnumStringSchema("preview", "extended", "custom"), "流水线预设。对应 CLI --preset。"),
-				"N_sample":    schemaWithDesc(integerSchema(), "扩散样本数。对应 CLI --N_sample。"),
-				"N_step":      schemaWithDesc(integerSchema(), "扩散步数。对应 CLI --N_step。"),
-				"N_max_runs":  schemaWithDesc(integerSchema(), "最大 design run 数。对应 CLI --N_max_runs。"),
-				"dtype":       schemaWithDesc(bb_api_auth_common.EnumStringSchema("fp32", "bf16"), "推理 dtype。对应 CLI --dtype。"),
-				"eta_max":     schemaWithDesc(numberSchema(), "eta 调度最大值。对应 CLI --eta_max。"),
-				"eta_min":     schemaWithDesc(numberSchema(), "eta 调度最小值。对应 CLI --eta_min。"),
-				"eta_type":    schemaWithDesc(bb_api_auth_common.StringSchema("", 1, 64), "eta 调度类型。对应 CLI --eta_type。"),
-			},
-		),
-		Execute: Execute,
+		InputSchema: inputSchema(),
+		Execute:     Execute,
 	})
+	bb_api_supported_methods.AddMethod(&bb_api_supported_methods.SupportedMethod{
+		Name:        MethodPXDesignInputValidate,
+		Description: "同步校验 pxdesign 入参（与 pxdesign 同一 schema、同一校验函数），无副作用。input_data 为上游面向用户的 YAML 结构：binder_length、task_name?、target{file: bbfile:<file_id>（pdb/cif）, chains{<链 ID>: \"all\" 或 {crop?, hotspots?}}}。通过返回 {valid:true, normalized, summary}；失败返回 10003，error_msg 以字段路径开头，如 input_data.target.chains.A.crop[0]: range must look like \"1-116\"。",
+		InputSchema: inputSchema(),
+		Execute:     ValidateMethod,
+	})
+}
+
+// inputSchema 每次新建：注册表会给受保护方法注入 jwt_token，同一 map 不能被两个方法共用。
+func inputSchema() map[string]interface{} {
+	return bb_api_auth_common.InputSchema(
+		map[string]interface{}{
+			"input":       schemaWithDesc(bb_api_auth_common.StringSchema("", 1, 4096), "兼容旧调用：输入 YAML/JSON 文件路径。对应 CLI -i/--input。与 input_data 二选一，不可同时传入。"),
+			"input_data":  schemaWithDesc(map[string]interface{}{"type": "object"}, "PXDesign 面向用户的输入（字段同上游 YAML）：binder_length（必填正整数）、task_name?、target.file（bbfile:<file_id>，pdb/cif）、target.chains（<链 ID>: \"all\" 或 {crop?: [\"1-116\"], hotspots?: [40, 99]}）。不接受 msa 与服务器路径。校验同 pxdesign.input.validate；结构文件拷入作业目录后写 input/input.yaml 再传给 pxdesign-run。与 input 二选一。"),
+			"attachments": schemaWithDesc(attachmentSchema(), "可选附件，落到作业目录 input/ 下，供任务定义中的相对路径引用。可为对象（相对路径 -> {content, encoding}）或数组（{path, content, encoding}）。encoding 为 utf8 或 base64。禁止绝对路径与 .. 穿越。"),
+			"dump_dir":    schemaWithDesc(bb_api_auth_common.StringSchema("", 1, 4096), "可选。调用方给出的结果目录名；缺省 output。实际写入隔离作业目录下的 output/。对应 CLI -o/--dump_dir。"),
+			"use_msa":     schemaWithDesc(map[string]interface{}{"type": "boolean"}, "是否使用 MSA；受管离线 preview 必须显式 false，未接管分支拒绝启动。"),
+			"preset":      schemaWithDesc(bb_api_auth_common.EnumStringSchema("preview", "extended", "custom"), "流水线预设。对应 CLI --preset。"),
+			"N_sample":    schemaWithDesc(integerSchema(), "扩散样本数。对应 CLI --N_sample。"),
+			"N_step":      schemaWithDesc(integerSchema(), "扩散步数。对应 CLI --N_step。"),
+			"N_max_runs":  schemaWithDesc(integerSchema(), "最大 design run 数。对应 CLI --N_max_runs。"),
+			"dtype":       schemaWithDesc(bb_api_auth_common.EnumStringSchema("fp32", "bf16"), "推理 dtype。对应 CLI --dtype。"),
+			"eta_max":     schemaWithDesc(numberSchema(), "eta 调度最大值。对应 CLI --eta_max。"),
+			"eta_min":     schemaWithDesc(numberSchema(), "eta 调度最小值。对应 CLI --eta_min。"),
+			"eta_type":    schemaWithDesc(bb_api_auth_common.StringSchema("", 1, 64), "eta 调度类型。对应 CLI --eta_type。"),
+		},
+	)
 }
 
 func Execute(ctx context.Context, input interface{}) (interface{}, error) {
 	if err := beginBusinessStep(ctx, StepInputPreparation, "校验参数、选择已配置 runtime 并暂存输入"); err != nil {
 		return nil, err
 	}
-	if err := validatePXDesignArgs(input); err != nil {
+	if err := validateArguments(ctx, input); err != nil {
 		if reportErr := reportBusinessStatus(ctx, StatusPreparationFailed, "参数校验未通过"); reportErr != nil {
 			return nil, errors.Join(err, reportErr)
 		}
@@ -154,7 +165,17 @@ func buildPXDesignSpec(ctx context.Context, input interface{}) (*bb_cli_proc.Spe
 		cliCfg.WorkRoot = "./data/cli_jobs"
 	}
 	taskID := executionTaskID(ctx)
-	jobDir, stagedInput, err := bb_cli_proc.SelectStagedInput(cliCfg.WorkRoot, taskID, params)
+	var jobDir, stagedInput string
+	if legacyInput(params) {
+		jobDir, stagedInput, err = bb_cli_proc.SelectStagedInput(cliCfg.WorkRoot, taskID, params)
+	} else {
+		var data map[string]interface{}
+		if data, _, err = ValidateInput(ctx, params); err == nil {
+			if jobDir, err = filepath.Abs(filepath.Join(cliCfg.WorkRoot, taskID)); err == nil {
+				stagedInput, err = stageInputData(ctx, jobDir, data)
+			}
+		}
+	}
 	if err != nil {
 		return nil, "", "", err
 	}
@@ -266,6 +287,21 @@ func executionPayload(jobDir, outDir string, result *bb_cli_proc.Result) map[str
 		payload["has_err"] = hasERR
 	}
 	return payload
+}
+
+// legacyInput：旧 input 路径与 attachments 仍走旧检查与暂存（下一切片删除）。
+func legacyInput(params map[string]interface{}) bool {
+	_, hasInput := params["input"]
+	_, hasAttachments := params["attachments"]
+	return hasInput || hasAttachments
+}
+
+func validateArguments(ctx context.Context, input interface{}) error {
+	if params, ok := bb_api_auth_common.InputObject(input); ok && legacyInput(params) {
+		return validatePXDesignArgs(input)
+	}
+	_, _, err := ValidateInput(ctx, input)
+	return err
 }
 
 func validatePXDesignArgs(input interface{}) error {

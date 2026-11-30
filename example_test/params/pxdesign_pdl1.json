@@ -1,0 +1,9 @@
+{
+  "input_data": {
+    "task_name": "pdl1_quick",
+    "binder_length": 80,
+    "target": {"file": "bbfile:<file_id>", "chains": {"A": {"crop": ["1-116"], "hotspots": [40, 99, 107]}}}
+  },
+  "preset": "preview",
+  "use_msa": false
+}

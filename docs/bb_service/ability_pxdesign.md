@@ -12,6 +12,19 @@
 
 在 `bb_ability/ability.go` 的 `LoadAbilityAPIMethods` 中显式加载，禁止 init/反射自动注册。
 
+## 参数式输入与 `pxdesign.input.validate`
+
+- `input_data` 字段与上游面向用户的 YAML 相同（上游 `README.md` “Input Configuration”、`examples/PDL1_quick_start.yaml`）：
+
+  ```json
+  {"task_name": "pdl1", "binder_length": 80,
+   "target": {"file": "bbfile:<file_id>", "chains": {"A": {"crop": ["1-116"], "hotspots": [40, 99, 107]}, "B": "all"}}}
+  ```
+
+- `binder_length` 必填正整数；`target.file` 必须是自己上传的 pdb/cif 的 `bbfile:<file_id>`；`target.chains` 非空，值为 `"all"` 或 `{crop?, hotspots?}`，`crop` 为 `"a-b"` 区间数组（或逗号分隔字符串）。受管 preview 运行 `use_msa=false`，不接受 `msa`。
+- `preset`、`N_sample`、`N_step`、`N_max_runs`、`dtype`、`eta_*`、`use_msa` 是顶层 arguments（CLI 参数）。
+- `pxdesign.input.validate` 与 `pxdesign` 用同一 schema、同一 `ValidateInput`，同步、无副作用，返回 `{valid, normalized, summary}`。失败返回 `10003`，`error_msg` 以字段路径开头。
+- Worker 再跑一次同一函数，把 target 拷入 `<job>/input/files/`，`target.file` 改为作业内绝对路径，写 `input/input.yaml`。上游只对 `.yaml` 走 `parse_yaml_to_json` 的字段解析与校验，`.json` 会被当作内部格式。
 
 ## 业务步进（Go 任务层持久化，非推理内部进度）
 

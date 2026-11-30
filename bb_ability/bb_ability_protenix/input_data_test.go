@@ -42,7 +42,9 @@ func TestExecuteInputDataWritesJobInputJSON(t *testing.T) {
 			},
 		},
 	}}
-	data := map[string]interface{}{"name": "ten_alanine", "sequences": []interface{}{"AAAAAAAAAA"}}
+	data := map[string]interface{}{"name": "ten_alanine", "sequences": []interface{}{
+		map[string]interface{}{"proteinChain": map[string]interface{}{"sequence": "AAAAAAAAAA", "count": 1}},
+	}}
 	value, err := Execute(context.Background(), map[string]interface{}{"input_data": data})
 	if err != nil {
 		t.Fatalf("execute input_data: %v", err)
