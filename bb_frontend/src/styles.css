@@ -582,20 +582,15 @@ html[data-scene-theme="light"] .scene-nucleus {
 
 .scene-title h1 {
   margin: 0;
-  font-size: clamp(22px, 2.4vw, 36px);
+  font-size: 32px;
   font-weight: 800;
   letter-spacing: 0.04em;
   color: #ecfff5;
   text-shadow: 0 0 18px rgba(52, 217, 150, 0.35);
-  white-space: nowrap;
-}
-
-@media (max-width: 1399px) {
-  .scene-title h1 {
-    white-space: normal;
-    font-size: clamp(18px, 2.8vw, 28px);
-    max-width: min(360px, 58vw);
-  }
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+  line-height: 1.15;
 }
 
 .scene-title p {

@@ -2,6 +2,7 @@ import { parseStructureText, backboneLinks } from "../structure_parse.ts";
 import { createStructureStage, parseSecondaryRecords, type StructureSnapshot } from "../structure_stage.ts";
 import { DEFAULT_CARTOON_STYLE } from "../structure_cartoon.ts";
 import { mountSceneStage, type StageHandle } from "./stage.ts";
+import { fitDomTextBox } from "./wrap_text.ts";
 import { scenePalette } from "./theme.ts";
 import type { SceneState, SceneThemeName } from "./types.ts";
 import { emptySceneState } from "./types.ts";
@@ -45,6 +46,27 @@ export function mountDispatchScene(
     layoutTimer = requestAnimationFrame(tickPlace);
   };
   tickPlace();
+  const titleEl = root.querySelector<HTMLElement>(".scene-title h1");
+  const sourceTitle = (titleEl?.textContent ?? "").replace(/\s+/g, " ").trim();
+  const fitTitle = () => {
+    if (titleEl === null || sourceTitle === "") {
+      return;
+    }
+    const brand = root.querySelector<HTMLElement>(".scene-brand");
+    const box = root.getBoundingClientRect();
+    const brandW = brand?.getBoundingClientRect().width ?? box.width;
+    const aspect = box.width / Math.max(1, box.height);
+    const maxFont = Math.min(36, Math.max(20, box.width * 0.022));
+    fitDomTextBox(titleEl, sourceTitle, Math.max(80, brandW), {
+      maxFont,
+      minFont: 16,
+      lineHeight: 1.15,
+      maxLines: aspect < 1.35 ? 3 : 2,
+    });
+  };
+  fitTitle();
+  const titleObs = new ResizeObserver(() => fitTitle());
+  titleObs.observe(root);
 
   const applyStructure = (text: string, label: string): { atomCount: number } => {
     const atoms = parseStructureText(text);
@@ -109,6 +131,7 @@ export function mountDispatchScene(
     fps: () => stage.fps(),
     dispose() {
       cancelAnimationFrame(layoutTimer);
+      titleObs.disconnect();
       stage.dispose();
       structure.dispose();
     },
