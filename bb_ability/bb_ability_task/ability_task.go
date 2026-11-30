@@ -143,7 +143,7 @@ func LoadAPIMethods() {
 }
 
 // AcceptAsyncTask 是 Async 方法的统一受理：写入持久化排队区并返回 task_id。
-// 只由 APIExecuter 调用（AGENTS 预留的一次性接入）；身份取门禁 context 快照，无身份任务属主为 NULL。
+// 由 APIExecuter（AGENTS 预留的一次性接入）与组合方法 flow.*（2026-11-30 用户同意的例外，入队前先跑同一校验）调用；身份取门禁 context 快照，无身份任务属主为 NULL。
 func AcceptAsyncTask(ctx context.Context, methodName string, abilityParams interface{}) (interface{}, error) {
 	inputJSON, err := json.Marshal(abilityParams)
 	if err != nil {

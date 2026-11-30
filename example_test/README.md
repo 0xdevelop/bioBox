@@ -43,3 +43,16 @@ sed "s/<file_id>/$FILE_ID/" params/pxdesign_pdl1.json > ../tmp/pxdesign_pdl1.jso
 预期：
 - 通过返回 `{"valid": true, "normalized": …, "summary": …}`，无副作用。
 - 失败返回 `10003`，`error_msg` 以字段路径开头，如 `input_data[0].sequences[0].proteinChain.sequence: invalid residue 'B' at 7`、`input_data.target.file: bbfile:<id>: file not found`。
+
+## 流程 3：组合接口提交与取结果（flow.*）
+
+```
+./bbcall.sh flow.protenix.predict @params/protenix_deca_ala.json        # 返回 task_id
+./bbcall.sh --proto mcp flow.pxdesign.design @../tmp/pxdesign_pdl1.json
+./bbcall.sh flow.task.result '{"task_id":"<task_id>"}'                  # 轮询直到 task.run_status=done
+```
+
+预期：
+- 提交即返回 `task_id`（`run_status: queued`）与 `steps`；任务 `method` 记基础方法名（`protenix` / `pxdesign`）。
+- 校验失败不入队，`error_msg` 以出错的基础方法名开头，如 `protenix.input.validate: …`、`file.get: file not found`、`pxdesign.input.validate: …`。
+- 任务 `done/success` 后 `flow.task.result` 返回 `artifacts` 与 `top_structure`（base64 CIF）。十丙氨酸约 1 分钟，PD-L1 preview 约 3 分钟（GB10）。

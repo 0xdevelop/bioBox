@@ -33,19 +33,19 @@ func LoadAPIMethods() {
 		Name:        MethodPXDesign,
 		Description: "官方受管 runtime 当前仅核准 preview + 显式 use_msa=false，须可信完整资源集合已 ready；extended/custom 自动下载分支拒绝启动。提交 PXDesign 设计流水线任务（对应 CLI：pxdesign-run pipeline）。preset 走 arguments。异步队列使用配置的主关系库（支持 SQLite）。未配置 cli_cfg.pxdesign.binary 时 Execute 拒绝启动进程。",
 		Async:       true,
-		InputSchema: inputSchema(),
+		InputSchema: InputSchema(),
 		Execute:     Execute,
 	})
 	bb_api_supported_methods.AddMethod(&bb_api_supported_methods.SupportedMethod{
 		Name:        MethodPXDesignInputValidate,
 		Description: "同步校验 pxdesign 入参（与 pxdesign 同一 schema、同一校验函数），无副作用。input_data 为上游面向用户的 YAML 结构：binder_length、task_name?、target{file: bbfile:<file_id>（pdb/cif）, chains{<链 ID>: \"all\" 或 {crop?, hotspots?}}}。通过返回 {valid:true, normalized, summary}；失败返回 10003，error_msg 以字段路径开头，如 input_data.target.chains.A.crop[0]: range must look like \"1-116\"。",
-		InputSchema: inputSchema(),
+		InputSchema: InputSchema(),
 		Execute:     ValidateMethod,
 	})
 }
 
-// inputSchema 每次新建：注册表会给受保护方法注入 jwt_token，同一 map 不能被两个方法共用。
-func inputSchema() map[string]interface{} {
+// InputSchema 每次新建（组合方法复用）：注册表会给受保护方法注入 jwt_token，同一 map 不能被两个方法共用。
+func InputSchema() map[string]interface{} {
 	return bb_api_auth_common.InputSchema(
 		map[string]interface{}{
 			"input":       schemaWithDesc(bb_api_auth_common.StringSchema("", 1, 4096), "兼容旧调用：输入 YAML/JSON 文件路径。对应 CLI -i/--input。与 input_data 二选一，不可同时传入。"),

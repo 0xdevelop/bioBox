@@ -1,4 +1,4 @@
-> 本文件由 `gen_api_docs.sh` 从方法注册表生成（v0.0.5，共 41 个方法），禁止手改；新增方法后重新执行生成。
+> 本文件由 `gen_api_docs.sh` 从方法注册表生成（v0.0.5，共 44 个方法），禁止手改；新增方法后重新执行生成。
 
 # 1. 统一调用方式
 
@@ -1952,6 +1952,282 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
       "type": "boolean"
     }
   },
+  "type": "object"
+}
+```
+
+# 14. Flow
+
+## 14.1. flow.protenix.predict
+
+【组合接口】内部步骤：protenix.input.validate → protenix。提交 Protenix 预测：先同步校验（与 protenix.input.validate 同一函数），通过后按 protenix 原样入队，返回 {task_id, run_status, summary, steps}。入参与 protenix 相同。
+
+`arguments` 传参举例（仅含必填字段）：
+
+```json
+{}
+```
+
+可选字段：`cycle`、`dtype`、`input_data`、`input`、`jwt_token`、`model_name`、`out_dir`、`sample`、`seeds`、`step`、`use_default_params`、`use_msa`、`version`。
+
+`arguments` JSON Schema（约束说明，非请求体；`required` 数组 = 必填字段清单）：
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "cycle": {
+      "description": "Pairformer cycle 数。对应 CLI -c/--cycle。",
+      "type": "integer"
+    },
+    "dtype": {
+      "description": "推理 dtype。对应 CLI -d/--dtype。",
+      "enum": [
+        "bf16",
+        "fp32"
+      ],
+      "type": "string"
+    },
+    "input": {
+      "description": "兼容旧调用：输入 JSON 文件或目录路径。对应 CLI -i/--input。与 input_data 二选一，不可同时传入。",
+      "maxLength": 4096,
+      "minLength": 1,
+      "type": "string"
+    },
+    "input_data": {
+      "description": "Protenix 官方输入 JSON（对象或数组，每项一个作业：name、sequences[proteinChain/dnaSequence/rnaSequence/ligand/ion]、covalent_bonds?、constraint?）。配体文件写 FILE_bbfile:\u003cfile_id\u003e（pdb/sdf/mol/mol2），不接受服务器路径。校验同 protenix.input.validate；写入作业目录 input/input.json 再传给 protenix-run。与 input 二选一。",
+      "type": [
+        "object",
+        "array"
+      ]
+    },
+    "jwt_token": {
+      "description": "一次只带一种凭证：自签 JWT，或 ptxk_ 前缀 API key（校验不同）。已带 Authorization: Bearer 时省略；显式传入优先于头。",
+      "maxLength": 8192,
+      "minLength": 1,
+      "type": "string"
+    },
+    "model_name": {
+      "description": "模型检查点名。对应 CLI -n/--model_name，例如 protenix_base_default_v1.0.0。",
+      "maxLength": 256,
+      "minLength": 1,
+      "type": "string"
+    },
+    "out_dir": {
+      "description": "调用方给出的结果目录名；可选。调用方给出的结果目录名；缺省 output。实际写入隔离作业目录下的 output/，不直接改原输入。对应 CLI -o/--out_dir。",
+      "maxLength": 4096,
+      "minLength": 1,
+      "type": "string"
+    },
+    "sample": {
+      "description": "样本数。对应 CLI -e/--sample。",
+      "type": "integer"
+    },
+    "seeds": {
+      "description": "逗号分隔随机种子。对应 CLI -s/--seeds。",
+      "maxLength": 256,
+      "minLength": 1,
+      "type": "string"
+    },
+    "step": {
+      "description": "扩散步数。对应 CLI -p/--step。",
+      "type": "integer"
+    },
+    "use_default_params": {
+      "description": "是否使用模型推荐默认参数。对应 CLI --use_default_params。",
+      "type": "boolean"
+    },
+    "use_msa": {
+      "description": "是否使用 MSA。对应 CLI --use_msa。",
+      "type": "boolean"
+    },
+    "version": {
+      "description": "产品版本（v1/v2），不是 URL 路径。缺省 v1。用于选择 cli_cfg.protenix.version_runtimes 中的独立 runtime；v1 未单独配置时回退到 cli_cfg.protenix.binary。v2 必须单独配置，不会使用 v1 的 binary，且还需要授权权重。不作为 CLI 开关传入。",
+      "enum": [
+        "v1",
+        "v2"
+      ],
+      "type": "string"
+    }
+  },
+  "type": "object"
+}
+```
+
+## 14.2. flow.pxdesign.design
+
+【组合接口】内部步骤：file.get → pxdesign.input.validate → pxdesign。提交 PXDesign 设计：先 file.get 核对 input_data.target.file 引用的文件，再同步校验（与 pxdesign.input.validate 同一函数），通过后按 pxdesign 原样入队，返回 {task_id, run_status, target, summary, steps}。入参与 pxdesign 相同。
+
+`arguments` 传参举例（仅含必填字段）：
+
+```json
+{}
+```
+
+可选字段：`N_max_runs`、`N_sample`、`N_step`、`attachments`、`dtype`、`dump_dir`、`eta_max`、`eta_min`、`eta_type`、`input_data`、`input`、`jwt_token`、`preset`、`use_msa`。
+
+`arguments` JSON Schema（约束说明，非请求体；`required` 数组 = 必填字段清单）：
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "N_max_runs": {
+      "description": "最大 design run 数。对应 CLI --N_max_runs。",
+      "type": "integer"
+    },
+    "N_sample": {
+      "description": "扩散样本数。对应 CLI --N_sample。",
+      "type": "integer"
+    },
+    "N_step": {
+      "description": "扩散步数。对应 CLI --N_step。",
+      "type": "integer"
+    },
+    "attachments": {
+      "description": "可选附件，落到作业目录 input/ 下，供任务定义中的相对路径引用。可为对象（相对路径 -\u003e {content, encoding}）或数组（{path, content, encoding}）。encoding 为 utf8 或 base64。禁止绝对路径与 .. 穿越。",
+      "oneOf": [
+        {
+          "additionalProperties": {
+            "properties": {
+              "content": {
+                "type": "string"
+              },
+              "encoding": {
+                "enum": [
+                  "utf8",
+                  "base64"
+                ],
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "type": "object"
+        },
+        {
+          "items": {
+            "properties": {
+              "content": {
+                "type": "string"
+              },
+              "encoding": {
+                "enum": [
+                  "utf8",
+                  "base64"
+                ],
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        }
+      ]
+    },
+    "dtype": {
+      "description": "推理 dtype。对应 CLI --dtype。",
+      "enum": [
+        "fp32",
+        "bf16"
+      ],
+      "type": "string"
+    },
+    "dump_dir": {
+      "description": "可选。调用方给出的结果目录名；缺省 output。实际写入隔离作业目录下的 output/。对应 CLI -o/--dump_dir。",
+      "maxLength": 4096,
+      "minLength": 1,
+      "type": "string"
+    },
+    "eta_max": {
+      "description": "eta 调度最大值。对应 CLI --eta_max。",
+      "type": "number"
+    },
+    "eta_min": {
+      "description": "eta 调度最小值。对应 CLI --eta_min。",
+      "type": "number"
+    },
+    "eta_type": {
+      "description": "eta 调度类型。对应 CLI --eta_type。",
+      "maxLength": 64,
+      "minLength": 1,
+      "type": "string"
+    },
+    "input": {
+      "description": "兼容旧调用：输入 YAML/JSON 文件路径。对应 CLI -i/--input。与 input_data 二选一，不可同时传入。",
+      "maxLength": 4096,
+      "minLength": 1,
+      "type": "string"
+    },
+    "input_data": {
+      "description": "PXDesign 面向用户的输入（字段同上游 YAML）：binder_length（必填正整数）、task_name?、target.file（bbfile:\u003cfile_id\u003e，pdb/cif）、target.chains（\u003c链 ID\u003e: \"all\" 或 {crop?: [\"1-116\"], hotspots?: [40, 99]}）。不接受 msa 与服务器路径。校验同 pxdesign.input.validate；结构文件拷入作业目录后写 input/input.yaml 再传给 pxdesign-run。与 input 二选一。",
+      "type": "object"
+    },
+    "jwt_token": {
+      "description": "一次只带一种凭证：自签 JWT，或 ptxk_ 前缀 API key（校验不同）。已带 Authorization: Bearer 时省略；显式传入优先于头。",
+      "maxLength": 8192,
+      "minLength": 1,
+      "type": "string"
+    },
+    "preset": {
+      "description": "流水线预设。对应 CLI --preset。",
+      "enum": [
+        "preview",
+        "extended",
+        "custom"
+      ],
+      "type": "string"
+    },
+    "use_msa": {
+      "description": "是否使用 MSA；受管离线 preview 必须显式 false，未接管分支拒绝启动。",
+      "type": "boolean"
+    }
+  },
+  "type": "object"
+}
+```
+
+## 14.3. flow.task.result
+
+【组合接口】内部步骤：task.get → task.artifacts → task.artifact。取任务结果（只读）：task.get；任务 done/success 时再 task.artifacts 列产物，并用 task.artifact 读取首选结构（PXDesign 取通过过滤的 rank_1，Protenix 取 sample_0）。未完成只返回 task，不算错误。返回 {task, artifacts?, top_structure?, steps}。
+
+`arguments` 传参举例（仅含必填字段）：
+
+```json
+{
+  "task_id": "<task_id>"
+}
+```
+
+可选字段：`jwt_token`。
+
+`arguments` JSON Schema（约束说明，非请求体；`required` 数组 = 必填字段清单）：
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "jwt_token": {
+      "description": "一次只带一种凭证：自签 JWT，或 ptxk_ 前缀 API key（校验不同）。已带 Authorization: Bearer 时省略；显式传入优先于头。",
+      "maxLength": 8192,
+      "minLength": 1,
+      "type": "string"
+    },
+    "task_id": {
+      "maxLength": 36,
+      "minLength": 36,
+      "type": "string"
+    }
+  },
+  "required": [
+    "task_id"
+  ],
   "type": "object"
 }
 ```

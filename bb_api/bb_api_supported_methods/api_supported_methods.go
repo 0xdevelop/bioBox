@@ -2,7 +2,10 @@
 // 方法注册表同时是 API 文档的唯一事实源：新增方法后执行根目录 gen_api_docs.sh 重新生成方法清单。
 package bb_api_supported_methods
 
-import "context"
+import (
+	"context"
+	"strings"
+)
 
 type SupportedMethod struct {
 	Name        string
@@ -18,7 +21,11 @@ type SupportedMethod struct {
 	// RequireAdmin 为 true 时，门禁通过后还须当前库内 role 为 admin；
 	// 在 Async 受理之前检查，避免非管理员把任务写入排队区。
 	RequireAdmin bool
-	Execute      func(context.Context, interface{}) (interface{}, error)
+	// Composite 非空即组合接口：按序列出内部步骤（已注册的基础方法名）。组合 Execute 直接调用
+	// 这些基础方法的同一批函数，失败消息以出错步骤的方法名开头；组合自身不得 Async。
+	// 注册时把“【组合接口】内部步骤：a → b”前置到 Description，方法文档与 MCP 工具描述据此可见。
+	Composite []string
+	Execute   func(context.Context, interface{}) (interface{}, error)
 }
 
 var currentSupportedMethods []*SupportedMethod
@@ -36,11 +43,27 @@ func AddMethod(method *SupportedMethod) {
 			panic("duplicate supported API method: " + method.Name)
 		}
 	}
+	describeComposite(method)
 	injectGateTokenSchema(method)
 	currentSupportedMethods = append(currentSupportedMethods, method)
 }
 
 // GateTokenArgument 是门禁凭证入参名；调用方带 HTTP Authorization: Bearer 头时可省略。
+func describeComposite(method *SupportedMethod) {
+	if len(method.Composite) == 0 {
+		return
+	}
+	if method.Async {
+		panic("composite API method must not be async: " + method.Name)
+	}
+	for _, step := range method.Composite {
+		if _, ok := Method(step); !ok {
+			panic("composite API method step is not registered: " + method.Name + " -> " + step)
+		}
+	}
+	method.Description = "【组合接口】内部步骤：" + strings.Join(method.Composite, " → ") + "。" + method.Description
+}
+
 const GateTokenArgument = "jwt_token"
 
 // jwtTokenSchema 是统一准入门禁的 wire 契约形状，与 AuthenticateRequest 的 1..8192 校验对齐。

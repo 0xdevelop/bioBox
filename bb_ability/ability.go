@@ -7,6 +7,7 @@ import (
 	"github.com/0xdevelop/bioBox/bb_ability/bb_ability_adapter_pxdesign"
 	"github.com/0xdevelop/bioBox/bb_ability/bb_ability_admin"
 	"github.com/0xdevelop/bioBox/bb_ability/bb_ability_file"
+	"github.com/0xdevelop/bioBox/bb_ability/bb_ability_flow"
 	"github.com/0xdevelop/bioBox/bb_ability/bb_ability_resource"
 
 	"github.com/0xdevelop/bioBox/bb_ability/bb_ability_protenix"
@@ -48,4 +49,6 @@ func LoadAbilityAPIMethods() {
 	bb_ability_adapter_pxdesign.Load()
 	bb_ability_protenix.LoadAPIMethods()
 	bb_ability_pxdesign.LoadAPIMethods()
+	// 组合接口的步骤须已注册，最后加载。
+	bb_ability_flow.LoadAPIMethods()
 }
