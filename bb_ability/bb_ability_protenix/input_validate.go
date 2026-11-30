@@ -21,6 +21,12 @@ const MethodProtenixInputValidate = "protenix.input.validate"
 // 业务参数键（顶层 arguments）。seeds/sample/step/cycle/dtype/use_msa/model_name 是 CLI 参数，不进 input_data。
 var argumentKeys = []string{"version", "input_data", "out_dir", "model_name", "seeds", "cycle", "step", "sample", "dtype", "use_msa", "use_default_params"}
 
+// removedArguments 是已删除的旧输入方式，给出明确迁移提示。
+var removedArguments = map[string]string{
+	"input":       "server paths are no longer accepted; pass input_data and reference uploaded files as bbfile:<file_id> (file.upload)",
+	"attachments": "inline attachments are no longer accepted; upload files with file.upload and reference them as bbfile:<file_id>",
+}
+
 var (
 	ccdCode      = regexp.MustCompile(`^CCD_[A-Za-z0-9]{1,5}(_[A-Za-z0-9]{1,5})*$`)
 	ionCode      = regexp.MustCompile(`^[A-Z][A-Z0-9]{0,2}$`)
@@ -44,6 +50,9 @@ func ValidateInput(ctx context.Context, input interface{}) ([]interface{}, map[s
 		return nil, nil, invalid("arguments must be an object")
 	}
 	for key := range params {
+		if removed, isRemoved := removedArguments[key]; isRemoved {
+			return nil, nil, invalid("%s: %s", key, removed)
+		}
 		if !contains(argumentKeys, key) {
 			return nil, nil, invalid("unknown argument %q", key)
 		}

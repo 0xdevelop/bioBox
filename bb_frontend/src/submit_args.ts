@@ -2,7 +2,7 @@ export type JobName = "protenix" | "pxdesign";
 
 export type SubmitPlan =
   | { kind: "input_data"; args: Record<string, unknown> }
-  | { kind: "path" };
+  | { kind: "invalid"; reason: string };
 
 export function planSubmit(fileText: string): SubmitPlan {
   try {
@@ -11,9 +11,9 @@ export function planSubmit(fileText: string): SubmitPlan {
       return { kind: "input_data", args: { input_data: data } };
     }
   } catch {
-    // YAML or invalid JSON keeps the /cli-input path compatibility.
+    // 服务器路径输入已删除：只接受 JSON 参数。
   }
-  return { kind: "path" };
+  return { kind: "invalid", reason: "输入必须是 JSON 对象或数组" };
 }
 
 // Official managed runtime requires an explicit use_msa=false. Do not invent other flags.

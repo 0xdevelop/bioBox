@@ -56,31 +56,6 @@ export function hasSession(): boolean {
   return bearerToken !== "";
 }
 
-export async function landCLIInput(suite: "protenix" | "pxdesign", file: File): Promise<string> {
-  const headers: Record<string, string> = {};
-  if (bearerToken !== "") {
-    headers.Authorization = `Bearer ${bearerToken}`;
-  }
-  const form = new FormData();
-  form.set("suite", suite);
-  form.set("file", file, file.name);
-  const response = await fetch("/cli-input", { method: "POST", headers, body: form });
-  if (response.status === 403) {
-    throw new Error("未登录");
-  }
-  const raw = await response.text();
-  let payload: { path?: string };
-  try {
-    payload = JSON.parse(raw) as { path?: string };
-  } catch {
-    throw new Error(`输入文件没有写入（HTTP ${response.status}）`);
-  }
-  if (response.status !== 200 || typeof payload.path !== "string" || payload.path === "") {
-    throw new Error(`输入文件没有写入（HTTP ${response.status}）`);
-  }
-  return payload.path;
-}
-
 export async function callTool(
   name: string,
   args: Record<string, unknown>,

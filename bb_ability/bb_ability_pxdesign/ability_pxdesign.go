@@ -48,19 +48,17 @@ func LoadAPIMethods() {
 func InputSchema() map[string]interface{} {
 	return bb_api_auth_common.InputSchema(
 		map[string]interface{}{
-			"input":       schemaWithDesc(bb_api_auth_common.StringSchema("", 1, 4096), "兼容旧调用：输入 YAML/JSON 文件路径。对应 CLI -i/--input。与 input_data 二选一，不可同时传入。"),
-			"input_data":  schemaWithDesc(map[string]interface{}{"type": "object"}, "PXDesign 面向用户的输入（字段同上游 YAML）：binder_length（必填正整数）、task_name?、target.file（bbfile:<file_id>，pdb/cif）、target.chains（<链 ID>: \"all\" 或 {crop?: [\"1-116\"], hotspots?: [40, 99]}）。不接受 msa 与服务器路径。校验同 pxdesign.input.validate；结构文件拷入作业目录后写 input/input.yaml 再传给 pxdesign-run。与 input 二选一。"),
-			"attachments": schemaWithDesc(attachmentSchema(), "可选附件，落到作业目录 input/ 下，供任务定义中的相对路径引用。可为对象（相对路径 -> {content, encoding}）或数组（{path, content, encoding}）。encoding 为 utf8 或 base64。禁止绝对路径与 .. 穿越。"),
-			"dump_dir":    schemaWithDesc(bb_api_auth_common.StringSchema("", 1, 4096), "可选。调用方给出的结果目录名；缺省 output。实际写入隔离作业目录下的 output/。对应 CLI -o/--dump_dir。"),
-			"use_msa":     schemaWithDesc(map[string]interface{}{"type": "boolean"}, "是否使用 MSA；受管离线 preview 必须显式 false，未接管分支拒绝启动。"),
-			"preset":      schemaWithDesc(bb_api_auth_common.EnumStringSchema("preview", "extended", "custom"), "流水线预设。对应 CLI --preset。"),
-			"N_sample":    schemaWithDesc(integerSchema(), "扩散样本数。对应 CLI --N_sample。"),
-			"N_step":      schemaWithDesc(integerSchema(), "扩散步数。对应 CLI --N_step。"),
-			"N_max_runs":  schemaWithDesc(integerSchema(), "最大 design run 数。对应 CLI --N_max_runs。"),
-			"dtype":       schemaWithDesc(bb_api_auth_common.EnumStringSchema("fp32", "bf16"), "推理 dtype。对应 CLI --dtype。"),
-			"eta_max":     schemaWithDesc(numberSchema(), "eta 调度最大值。对应 CLI --eta_max。"),
-			"eta_min":     schemaWithDesc(numberSchema(), "eta 调度最小值。对应 CLI --eta_min。"),
-			"eta_type":    schemaWithDesc(bb_api_auth_common.StringSchema("", 1, 64), "eta 调度类型。对应 CLI --eta_type。"),
+			"input_data": schemaWithDesc(map[string]interface{}{"type": "object"}, "PXDesign 面向用户的输入（字段同上游 YAML）：binder_length（必填正整数）、task_name?、target.file（bbfile:<file_id>，pdb/cif）、target.chains（<链 ID>: \"all\" 或 {crop?: [\"1-116\"], hotspots?: [40, 99]}）。不接受 msa 与服务器路径。校验同 pxdesign.input.validate；结构文件拷入作业目录后写 input/input.yaml 再传给 pxdesign-run。"),
+			"dump_dir":   schemaWithDesc(bb_api_auth_common.StringSchema("", 1, 4096), "可选。调用方给出的结果目录名；缺省 output。实际写入隔离作业目录下的 output/。对应 CLI -o/--dump_dir。"),
+			"use_msa":    schemaWithDesc(map[string]interface{}{"type": "boolean"}, "是否使用 MSA；受管离线 preview 必须显式 false，未接管分支拒绝启动。"),
+			"preset":     schemaWithDesc(bb_api_auth_common.EnumStringSchema("preview", "extended", "custom"), "流水线预设。对应 CLI --preset。"),
+			"N_sample":   schemaWithDesc(integerSchema(), "扩散样本数。对应 CLI --N_sample。"),
+			"N_step":     schemaWithDesc(integerSchema(), "扩散步数。对应 CLI --N_step。"),
+			"N_max_runs": schemaWithDesc(integerSchema(), "最大 design run 数。对应 CLI --N_max_runs。"),
+			"dtype":      schemaWithDesc(bb_api_auth_common.EnumStringSchema("fp32", "bf16"), "推理 dtype。对应 CLI --dtype。"),
+			"eta_max":    schemaWithDesc(numberSchema(), "eta 调度最大值。对应 CLI --eta_max。"),
+			"eta_min":    schemaWithDesc(numberSchema(), "eta 调度最小值。对应 CLI --eta_min。"),
+			"eta_type":   schemaWithDesc(bb_api_auth_common.StringSchema("", 1, 64), "eta 调度类型。对应 CLI --eta_type。"),
 		},
 	)
 }
@@ -166,28 +164,14 @@ func buildPXDesignSpec(ctx context.Context, input interface{}) (*bb_cli_proc.Spe
 	}
 	taskID := executionTaskID(ctx)
 	var jobDir, stagedInput string
-	if legacyInput(params) {
-		jobDir, stagedInput, err = bb_cli_proc.SelectStagedInput(cliCfg.WorkRoot, taskID, params)
-	} else {
-		var data map[string]interface{}
-		if data, _, err = ValidateInput(ctx, params); err == nil {
-			if jobDir, err = filepath.Abs(filepath.Join(cliCfg.WorkRoot, taskID)); err == nil {
-				stagedInput, err = stageInputData(ctx, jobDir, data)
-			}
+	var data map[string]interface{}
+	if data, _, err = ValidateInput(ctx, params); err == nil {
+		if jobDir, err = filepath.Abs(filepath.Join(cliCfg.WorkRoot, taskID)); err == nil {
+			stagedInput, err = stageInputData(ctx, jobDir, data)
 		}
 	}
 	if err != nil {
 		return nil, "", "", err
-	}
-	if inputPath, ok := bb_api_auth_common.RequiredString(params, "input"); ok {
-		if err = bb_cli_proc.StageRelativeSidecars(jobDir, inputPath, stagedInput); err != nil {
-			return nil, "", "", err
-		}
-	}
-	if attachments, ok := params["attachments"]; ok && attachments != nil {
-		if err = bb_cli_proc.StageAttachments(filepath.Join(jobDir, "input"), attachments); err != nil {
-			return nil, "", "", err
-		}
 	}
 	outDir := filepath.Join(jobDir, "output")
 	args := append([]string{"pipeline", "--input", stagedInput, "--dump_dir", outDir}, flags...)
@@ -289,69 +273,15 @@ func executionPayload(jobDir, outDir string, result *bb_cli_proc.Result) map[str
 	return payload
 }
 
-// legacyInput：旧 input 路径与 attachments 仍走旧检查与暂存（下一切片删除）。
-func legacyInput(params map[string]interface{}) bool {
-	_, hasInput := params["input"]
-	_, hasAttachments := params["attachments"]
-	return hasInput || hasAttachments
-}
-
+// validateArguments 是 Worker input_preparation 的校验：与 pxdesign.input.validate 同一 ValidateInput。
 func validateArguments(ctx context.Context, input interface{}) error {
-	if params, ok := bb_api_auth_common.InputObject(input); ok && legacyInput(params) {
-		return validatePXDesignArgs(input)
-	}
 	_, _, err := ValidateInput(ctx, input)
 	return err
-}
-
-func validatePXDesignArgs(input interface{}) error {
-	params, ok := bb_api_auth_common.InputObject(input)
-	if !ok {
-		return bb_api_error_code.ErrInvalidArguments
-	}
-	if err := bb_cli_proc.InputSourceError(params); err != nil {
-		return bb_api_error_code.ErrInvalidArguments
-	}
-	if raw, exists := params["input_data"]; exists && raw != nil {
-		if _, isObject := raw.(map[string]interface{}); !isObject {
-			return bb_api_error_code.ErrInvalidArguments
-		}
-	}
-	if preset, exists := params["preset"]; exists {
-		presetText, isString := preset.(string)
-		if !isString || (presetText != "preview" && presetText != "extended" && presetText != "custom") {
-			return bb_api_error_code.ErrInvalidArguments
-		}
-	}
-	if dtype, exists := params["dtype"]; exists {
-		dtypeText, isString := dtype.(string)
-		if !isString || (dtypeText != "fp32" && dtypeText != "bf16") {
-			return bb_api_error_code.ErrInvalidArguments
-		}
-	}
-	return nil
 }
 
 func schemaWithDesc(schema map[string]interface{}, description string) map[string]interface{} {
 	schema["description"] = description
 	return schema
-}
-
-func attachmentSchema() map[string]interface{} {
-	item := map[string]interface{}{
-		"type": "object",
-		"properties": map[string]interface{}{
-			"path":     map[string]interface{}{"type": "string"},
-			"content":  map[string]interface{}{"type": "string"},
-			"encoding": map[string]interface{}{"type": "string", "enum": []string{"utf8", "base64"}},
-		},
-	}
-	return map[string]interface{}{
-		"oneOf": []interface{}{
-			map[string]interface{}{"type": "object", "additionalProperties": item},
-			map[string]interface{}{"type": "array", "items": item},
-		},
-	}
 }
 
 func integerSchema() map[string]interface{} {

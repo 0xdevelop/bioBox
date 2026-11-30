@@ -23,6 +23,12 @@ const MethodPXDesignInputValidate = "pxdesign.input.validate"
 // 业务参数键（顶层 arguments）。preset/N_*/dtype/eta_*/use_msa 是 CLI 参数，不进 input_data。
 var argumentKeys = []string{"input_data", "dump_dir", "use_msa", "preset", "N_sample", "N_step", "N_max_runs", "dtype", "eta_max", "eta_min", "eta_type"}
 
+// removedArguments 是已删除的旧输入方式，给出明确迁移提示。
+var removedArguments = map[string]string{
+	"input":       "server paths are no longer accepted; pass input_data and reference uploaded files as bbfile:<file_id> (file.upload)",
+	"attachments": "inline attachments are no longer accepted; upload files with file.upload and reference them as bbfile:<file_id>",
+}
+
 var (
 	chainIDText = regexp.MustCompile(`^[A-Za-z0-9]{1,4}$`)
 	cropText    = regexp.MustCompile(`^(\d+)-(\d+)$`)
@@ -37,6 +43,9 @@ func ValidateInput(ctx context.Context, input interface{}) (map[string]interface
 		return nil, nil, invalid("arguments must be an object")
 	}
 	for key := range params {
+		if removed, isRemoved := removedArguments[key]; isRemoved {
+			return nil, nil, invalid("%s: %s", key, removed)
+		}
 		if !contains(argumentKeys, key) {
 			return nil, nil, invalid("unknown argument %q", key)
 		}

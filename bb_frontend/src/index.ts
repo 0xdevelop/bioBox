@@ -1,5 +1,5 @@
 import "./styles.css";
-import { callTool, clearSession, hasSession, landCLIInput, restoreSession, saveSession } from "./api.ts";
+import { callTool, clearSession, hasSession, restoreSession, saveSession } from "./api.ts";
 import { canManage, clearVerifiedRole, rememberVerifiedRole } from "./access.ts";
 import { pxdesignDefaultFile, protenixDefaultFile } from "./generated_test_data.ts";
 import { mountFlywheel, type FlywheelLane } from "./flywheel.ts";
@@ -532,16 +532,13 @@ async function submitJob(job: JobView, output: HTMLElement, file: File | null): 
     job.lines = ["reading input"];
     const fileText = await file.text();
     const plan = planSubmit(fileText);
-    const args: Record<string, unknown> = {};
-    if (plan.kind === "input_data") {
-      Object.assign(args, plan.args);
-      output.textContent = file.name;
-    } else {
-      output.textContent = "写入输入文件";
-      const inputPath = await landCLIInput(job.method, file);
-      args.input = inputPath;
-      output.textContent = inputPath;
+    if (plan.kind === "invalid") {
+      output.textContent = plan.reason;
+      job.lines = [plan.reason];
+      return;
     }
+    const args: Record<string, unknown> = { ...plan.args };
+    output.textContent = file.name;
     if (job.ticket !== ticket) {
       return;
     }

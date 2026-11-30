@@ -48,8 +48,7 @@ func InputSchema() map[string]interface{} {
 	return bb_api_auth_common.InputSchema(
 		map[string]interface{}{
 			"version":            schemaWithDesc(bb_api_auth_common.EnumStringSchema("v1", "v2"), "产品版本（v1/v2），不是 URL 路径。缺省 v1。用于选择 cli_cfg.protenix.version_runtimes 中的独立 runtime；v1 未单独配置时回退到 cli_cfg.protenix.binary。v2 必须单独配置，不会使用 v1 的 binary，且还需要授权权重。不作为 CLI 开关传入。"),
-			"input":              schemaWithDesc(bb_api_auth_common.StringSchema("", 1, 4096), "兼容旧调用：输入 JSON 文件或目录路径。对应 CLI -i/--input。与 input_data 二选一，不可同时传入。"),
-			"input_data":         schemaWithDesc(map[string]interface{}{"type": []interface{}{"object", "array"}}, "Protenix 官方输入 JSON（对象或数组，每项一个作业：name、sequences[proteinChain/dnaSequence/rnaSequence/ligand/ion]、covalent_bonds?、constraint?）。配体文件写 FILE_bbfile:<file_id>（pdb/sdf/mol/mol2），不接受服务器路径。校验同 protenix.input.validate；写入作业目录 input/input.json 再传给 protenix-run。与 input 二选一。"),
+			"input_data":         schemaWithDesc(map[string]interface{}{"type": []interface{}{"object", "array"}}, "Protenix 官方输入 JSON（对象或数组，每项一个作业：name、sequences[proteinChain/dnaSequence/rnaSequence/ligand/ion]、covalent_bonds?、constraint?）。配体文件写 FILE_bbfile:<file_id>（pdb/sdf/mol/mol2），不接受服务器路径。校验同 protenix.input.validate；写入作业目录 input/input.json 再传给 protenix-run。"),
 			"out_dir":            schemaWithDesc(bb_api_auth_common.StringSchema("", 1, 4096), "调用方给出的结果目录名；可选。调用方给出的结果目录名；缺省 output。实际写入隔离作业目录下的 output/，不直接改原输入。对应 CLI -o/--out_dir。"),
 			"model_name":         schemaWithDesc(bb_api_auth_common.StringSchema("", 1, 256), "模型检查点名。对应 CLI -n/--model_name，例如 protenix_base_default_v1.0.0。"),
 			"seeds":              schemaWithDesc(bb_api_auth_common.StringSchema("", 1, 256), "逗号分隔随机种子。对应 CLI -s/--seeds。"),
@@ -169,14 +168,10 @@ func buildProtenixSpec(ctx context.Context, input interface{}) (*bb_cli_proc.Spe
 	}
 	taskID := executionTaskID(ctx)
 	var jobDir, stagedInput string
-	if _, legacy := params["input"]; legacy {
-		jobDir, stagedInput, err = bb_cli_proc.SelectStagedInput(cliCfg.WorkRoot, taskID, params)
-	} else {
-		var jobs []interface{}
-		if jobs, _, err = ValidateInput(ctx, params); err == nil {
-			if jobDir, err = filepath.Abs(filepath.Join(cliCfg.WorkRoot, taskID)); err == nil {
-				stagedInput, err = stageInputData(ctx, jobDir, jobs)
-			}
+	var jobs []interface{}
+	if jobs, _, err = ValidateInput(ctx, params); err == nil {
+		if jobDir, err = filepath.Abs(filepath.Join(cliCfg.WorkRoot, taskID)); err == nil {
+			stagedInput, err = stageInputData(ctx, jobDir, jobs)
 		}
 	}
 	if err != nil {
@@ -287,38 +282,10 @@ func executionPayload(jobDir, outDir string, result *bb_cli_proc.Result) map[str
 	return payload
 }
 
-// validateArguments：input_data 走 ValidateInput；旧 input 路径仍走旧检查（下一切片删除）。
+// validateArguments 是 Worker input_preparation 的校验：与 protenix.input.validate 同一 ValidateInput。
 func validateArguments(ctx context.Context, input interface{}) error {
-	if params, ok := bb_api_auth_common.InputObject(input); ok {
-		if _, legacy := params["input"]; legacy {
-			return validateProtenixArgs(input)
-		}
-	}
 	_, _, err := ValidateInput(ctx, input)
 	return err
-}
-
-func validateProtenixArgs(input interface{}) error {
-	params, ok := bb_api_auth_common.InputObject(input)
-	if !ok {
-		return bb_api_error_code.ErrInvalidArguments
-	}
-	if err := bb_cli_proc.InputSourceError(params); err != nil {
-		return bb_api_error_code.ErrInvalidArguments
-	}
-	if version, exists := params["version"]; exists {
-		versionText, isString := version.(string)
-		if !isString || (versionText != "v1" && versionText != "v2") {
-			return bb_api_error_code.ErrInvalidArguments
-		}
-	}
-	if dtype, exists := params["dtype"]; exists {
-		dtypeText, isString := dtype.(string)
-		if !isString || (dtypeText != "bf16" && dtypeText != "fp32") {
-			return bb_api_error_code.ErrInvalidArguments
-		}
-	}
-	return nil
 }
 
 func schemaWithDesc(schema map[string]interface{}, description string) map[string]interface{} {

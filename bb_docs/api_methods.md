@@ -1490,7 +1490,7 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 {}
 ```
 
-可选字段：`cycle`、`dtype`、`input_data`、`input`、`jwt_token`、`model_name`、`out_dir`、`sample`、`seeds`、`step`、`use_default_params`、`use_msa`、`version`。
+可选字段：`cycle`、`dtype`、`input_data`、`jwt_token`、`model_name`、`out_dir`、`sample`、`seeds`、`step`、`use_default_params`、`use_msa`、`version`。
 
 `arguments` JSON Schema（约束说明，非请求体；`required` 数组 = 必填字段清单）：
 
@@ -1510,14 +1510,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
       ],
       "type": "string"
     },
-    "input": {
-      "description": "兼容旧调用：输入 JSON 文件或目录路径。对应 CLI -i/--input。与 input_data 二选一，不可同时传入。",
-      "maxLength": 4096,
-      "minLength": 1,
-      "type": "string"
-    },
     "input_data": {
-      "description": "Protenix 官方输入 JSON（对象或数组，每项一个作业：name、sequences[proteinChain/dnaSequence/rnaSequence/ligand/ion]、covalent_bonds?、constraint?）。配体文件写 FILE_bbfile:\u003cfile_id\u003e（pdb/sdf/mol/mol2），不接受服务器路径。校验同 protenix.input.validate；写入作业目录 input/input.json 再传给 protenix-run。与 input 二选一。",
+      "description": "Protenix 官方输入 JSON（对象或数组，每项一个作业：name、sequences[proteinChain/dnaSequence/rnaSequence/ligand/ion]、covalent_bonds?、constraint?）。配体文件写 FILE_bbfile:\u003cfile_id\u003e（pdb/sdf/mol/mol2），不接受服务器路径。校验同 protenix.input.validate；写入作业目录 input/input.json 再传给 protenix-run。",
       "type": [
         "object",
         "array"
@@ -1588,7 +1582,7 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 {}
 ```
 
-可选字段：`cycle`、`dtype`、`input_data`、`input`、`jwt_token`、`model_name`、`out_dir`、`sample`、`seeds`、`step`、`use_default_params`、`use_msa`、`version`。
+可选字段：`cycle`、`dtype`、`input_data`、`jwt_token`、`model_name`、`out_dir`、`sample`、`seeds`、`step`、`use_default_params`、`use_msa`、`version`。
 
 `arguments` JSON Schema（约束说明，非请求体；`required` 数组 = 必填字段清单）：
 
@@ -1608,14 +1602,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
       ],
       "type": "string"
     },
-    "input": {
-      "description": "兼容旧调用：输入 JSON 文件或目录路径。对应 CLI -i/--input。与 input_data 二选一，不可同时传入。",
-      "maxLength": 4096,
-      "minLength": 1,
-      "type": "string"
-    },
     "input_data": {
-      "description": "Protenix 官方输入 JSON（对象或数组，每项一个作业：name、sequences[proteinChain/dnaSequence/rnaSequence/ligand/ion]、covalent_bonds?、constraint?）。配体文件写 FILE_bbfile:\u003cfile_id\u003e（pdb/sdf/mol/mol2），不接受服务器路径。校验同 protenix.input.validate；写入作业目录 input/input.json 再传给 protenix-run。与 input 二选一。",
+      "description": "Protenix 官方输入 JSON（对象或数组，每项一个作业：name、sequences[proteinChain/dnaSequence/rnaSequence/ligand/ion]、covalent_bonds?、constraint?）。配体文件写 FILE_bbfile:\u003cfile_id\u003e（pdb/sdf/mol/mol2），不接受服务器路径。校验同 protenix.input.validate；写入作业目录 input/input.json 再传给 protenix-run。",
       "type": [
         "object",
         "array"
@@ -1686,7 +1674,7 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 {}
 ```
 
-可选字段：`N_max_runs`、`N_sample`、`N_step`、`attachments`、`dtype`、`dump_dir`、`eta_max`、`eta_min`、`eta_type`、`input_data`、`input`、`jwt_token`、`preset`、`use_msa`。
+可选字段：`N_max_runs`、`N_sample`、`N_step`、`dtype`、`dump_dir`、`eta_max`、`eta_min`、`eta_type`、`input_data`、`jwt_token`、`preset`、`use_msa`。
 
 `arguments` JSON Schema（约束说明，非请求体；`required` 数组 = 必填字段清单）：
 
@@ -1705,53 +1693,6 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
     "N_step": {
       "description": "扩散步数。对应 CLI --N_step。",
       "type": "integer"
-    },
-    "attachments": {
-      "description": "可选附件，落到作业目录 input/ 下，供任务定义中的相对路径引用。可为对象（相对路径 -\u003e {content, encoding}）或数组（{path, content, encoding}）。encoding 为 utf8 或 base64。禁止绝对路径与 .. 穿越。",
-      "oneOf": [
-        {
-          "additionalProperties": {
-            "properties": {
-              "content": {
-                "type": "string"
-              },
-              "encoding": {
-                "enum": [
-                  "utf8",
-                  "base64"
-                ],
-                "type": "string"
-              },
-              "path": {
-                "type": "string"
-              }
-            },
-            "type": "object"
-          },
-          "type": "object"
-        },
-        {
-          "items": {
-            "properties": {
-              "content": {
-                "type": "string"
-              },
-              "encoding": {
-                "enum": [
-                  "utf8",
-                  "base64"
-                ],
-                "type": "string"
-              },
-              "path": {
-                "type": "string"
-              }
-            },
-            "type": "object"
-          },
-          "type": "array"
-        }
-      ]
     },
     "dtype": {
       "description": "推理 dtype。对应 CLI --dtype。",
@@ -1781,14 +1722,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
       "minLength": 1,
       "type": "string"
     },
-    "input": {
-      "description": "兼容旧调用：输入 YAML/JSON 文件路径。对应 CLI -i/--input。与 input_data 二选一，不可同时传入。",
-      "maxLength": 4096,
-      "minLength": 1,
-      "type": "string"
-    },
     "input_data": {
-      "description": "PXDesign 面向用户的输入（字段同上游 YAML）：binder_length（必填正整数）、task_name?、target.file（bbfile:\u003cfile_id\u003e，pdb/cif）、target.chains（\u003c链 ID\u003e: \"all\" 或 {crop?: [\"1-116\"], hotspots?: [40, 99]}）。不接受 msa 与服务器路径。校验同 pxdesign.input.validate；结构文件拷入作业目录后写 input/input.yaml 再传给 pxdesign-run。与 input 二选一。",
+      "description": "PXDesign 面向用户的输入（字段同上游 YAML）：binder_length（必填正整数）、task_name?、target.file（bbfile:\u003cfile_id\u003e，pdb/cif）、target.chains（\u003c链 ID\u003e: \"all\" 或 {crop?: [\"1-116\"], hotspots?: [40, 99]}）。不接受 msa 与服务器路径。校验同 pxdesign.input.validate；结构文件拷入作业目录后写 input/input.yaml 再传给 pxdesign-run。",
       "type": "object"
     },
     "jwt_token": {
@@ -1827,7 +1762,7 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 {}
 ```
 
-可选字段：`N_max_runs`、`N_sample`、`N_step`、`attachments`、`dtype`、`dump_dir`、`eta_max`、`eta_min`、`eta_type`、`input_data`、`input`、`jwt_token`、`preset`、`use_msa`。
+可选字段：`N_max_runs`、`N_sample`、`N_step`、`dtype`、`dump_dir`、`eta_max`、`eta_min`、`eta_type`、`input_data`、`jwt_token`、`preset`、`use_msa`。
 
 `arguments` JSON Schema（约束说明，非请求体；`required` 数组 = 必填字段清单）：
 
@@ -1846,53 +1781,6 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
     "N_step": {
       "description": "扩散步数。对应 CLI --N_step。",
       "type": "integer"
-    },
-    "attachments": {
-      "description": "可选附件，落到作业目录 input/ 下，供任务定义中的相对路径引用。可为对象（相对路径 -\u003e {content, encoding}）或数组（{path, content, encoding}）。encoding 为 utf8 或 base64。禁止绝对路径与 .. 穿越。",
-      "oneOf": [
-        {
-          "additionalProperties": {
-            "properties": {
-              "content": {
-                "type": "string"
-              },
-              "encoding": {
-                "enum": [
-                  "utf8",
-                  "base64"
-                ],
-                "type": "string"
-              },
-              "path": {
-                "type": "string"
-              }
-            },
-            "type": "object"
-          },
-          "type": "object"
-        },
-        {
-          "items": {
-            "properties": {
-              "content": {
-                "type": "string"
-              },
-              "encoding": {
-                "enum": [
-                  "utf8",
-                  "base64"
-                ],
-                "type": "string"
-              },
-              "path": {
-                "type": "string"
-              }
-            },
-            "type": "object"
-          },
-          "type": "array"
-        }
-      ]
     },
     "dtype": {
       "description": "推理 dtype。对应 CLI --dtype。",
@@ -1922,14 +1810,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
       "minLength": 1,
       "type": "string"
     },
-    "input": {
-      "description": "兼容旧调用：输入 YAML/JSON 文件路径。对应 CLI -i/--input。与 input_data 二选一，不可同时传入。",
-      "maxLength": 4096,
-      "minLength": 1,
-      "type": "string"
-    },
     "input_data": {
-      "description": "PXDesign 面向用户的输入（字段同上游 YAML）：binder_length（必填正整数）、task_name?、target.file（bbfile:\u003cfile_id\u003e，pdb/cif）、target.chains（\u003c链 ID\u003e: \"all\" 或 {crop?: [\"1-116\"], hotspots?: [40, 99]}）。不接受 msa 与服务器路径。校验同 pxdesign.input.validate；结构文件拷入作业目录后写 input/input.yaml 再传给 pxdesign-run。与 input 二选一。",
+      "description": "PXDesign 面向用户的输入（字段同上游 YAML）：binder_length（必填正整数）、task_name?、target.file（bbfile:\u003cfile_id\u003e，pdb/cif）、target.chains（\u003c链 ID\u003e: \"all\" 或 {crop?: [\"1-116\"], hotspots?: [40, 99]}）。不接受 msa 与服务器路径。校验同 pxdesign.input.validate；结构文件拷入作业目录后写 input/input.yaml 再传给 pxdesign-run。",
       "type": "object"
     },
     "jwt_token": {
@@ -1968,7 +1850,7 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 {}
 ```
 
-可选字段：`cycle`、`dtype`、`input_data`、`input`、`jwt_token`、`model_name`、`out_dir`、`sample`、`seeds`、`step`、`use_default_params`、`use_msa`、`version`。
+可选字段：`cycle`、`dtype`、`input_data`、`jwt_token`、`model_name`、`out_dir`、`sample`、`seeds`、`step`、`use_default_params`、`use_msa`、`version`。
 
 `arguments` JSON Schema（约束说明，非请求体；`required` 数组 = 必填字段清单）：
 
@@ -1988,14 +1870,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
       ],
       "type": "string"
     },
-    "input": {
-      "description": "兼容旧调用：输入 JSON 文件或目录路径。对应 CLI -i/--input。与 input_data 二选一，不可同时传入。",
-      "maxLength": 4096,
-      "minLength": 1,
-      "type": "string"
-    },
     "input_data": {
-      "description": "Protenix 官方输入 JSON（对象或数组，每项一个作业：name、sequences[proteinChain/dnaSequence/rnaSequence/ligand/ion]、covalent_bonds?、constraint?）。配体文件写 FILE_bbfile:\u003cfile_id\u003e（pdb/sdf/mol/mol2），不接受服务器路径。校验同 protenix.input.validate；写入作业目录 input/input.json 再传给 protenix-run。与 input 二选一。",
+      "description": "Protenix 官方输入 JSON（对象或数组，每项一个作业：name、sequences[proteinChain/dnaSequence/rnaSequence/ligand/ion]、covalent_bonds?、constraint?）。配体文件写 FILE_bbfile:\u003cfile_id\u003e（pdb/sdf/mol/mol2），不接受服务器路径。校验同 protenix.input.validate；写入作业目录 input/input.json 再传给 protenix-run。",
       "type": [
         "object",
         "array"
@@ -2064,7 +1940,7 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 {}
 ```
 
-可选字段：`N_max_runs`、`N_sample`、`N_step`、`attachments`、`dtype`、`dump_dir`、`eta_max`、`eta_min`、`eta_type`、`input_data`、`input`、`jwt_token`、`preset`、`use_msa`。
+可选字段：`N_max_runs`、`N_sample`、`N_step`、`dtype`、`dump_dir`、`eta_max`、`eta_min`、`eta_type`、`input_data`、`jwt_token`、`preset`、`use_msa`。
 
 `arguments` JSON Schema（约束说明，非请求体；`required` 数组 = 必填字段清单）：
 
@@ -2083,53 +1959,6 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
     "N_step": {
       "description": "扩散步数。对应 CLI --N_step。",
       "type": "integer"
-    },
-    "attachments": {
-      "description": "可选附件，落到作业目录 input/ 下，供任务定义中的相对路径引用。可为对象（相对路径 -\u003e {content, encoding}）或数组（{path, content, encoding}）。encoding 为 utf8 或 base64。禁止绝对路径与 .. 穿越。",
-      "oneOf": [
-        {
-          "additionalProperties": {
-            "properties": {
-              "content": {
-                "type": "string"
-              },
-              "encoding": {
-                "enum": [
-                  "utf8",
-                  "base64"
-                ],
-                "type": "string"
-              },
-              "path": {
-                "type": "string"
-              }
-            },
-            "type": "object"
-          },
-          "type": "object"
-        },
-        {
-          "items": {
-            "properties": {
-              "content": {
-                "type": "string"
-              },
-              "encoding": {
-                "enum": [
-                  "utf8",
-                  "base64"
-                ],
-                "type": "string"
-              },
-              "path": {
-                "type": "string"
-              }
-            },
-            "type": "object"
-          },
-          "type": "array"
-        }
-      ]
     },
     "dtype": {
       "description": "推理 dtype。对应 CLI --dtype。",
@@ -2159,14 +1988,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
       "minLength": 1,
       "type": "string"
     },
-    "input": {
-      "description": "兼容旧调用：输入 YAML/JSON 文件路径。对应 CLI -i/--input。与 input_data 二选一，不可同时传入。",
-      "maxLength": 4096,
-      "minLength": 1,
-      "type": "string"
-    },
     "input_data": {
-      "description": "PXDesign 面向用户的输入（字段同上游 YAML）：binder_length（必填正整数）、task_name?、target.file（bbfile:\u003cfile_id\u003e，pdb/cif）、target.chains（\u003c链 ID\u003e: \"all\" 或 {crop?: [\"1-116\"], hotspots?: [40, 99]}）。不接受 msa 与服务器路径。校验同 pxdesign.input.validate；结构文件拷入作业目录后写 input/input.yaml 再传给 pxdesign-run。与 input 二选一。",
+      "description": "PXDesign 面向用户的输入（字段同上游 YAML）：binder_length（必填正整数）、task_name?、target.file（bbfile:\u003cfile_id\u003e，pdb/cif）、target.chains（\u003c链 ID\u003e: \"all\" 或 {crop?: [\"1-116\"], hotspots?: [40, 99]}）。不接受 msa 与服务器路径。校验同 pxdesign.input.validate；结构文件拷入作业目录后写 input/input.yaml 再传给 pxdesign-run。",
       "type": "object"
     },
     "jwt_token": {

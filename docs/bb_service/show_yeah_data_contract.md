@@ -7,8 +7,10 @@
 所有协议复用 `tools/call`，功能由 `params.name` 选择，版本只在 arguments，不放 URL/path/name。当前实测 JSON-RPC HTTP `POST /`，`Authorization: Bearer <ptxk_api_key>`。端口/监听地址来自服务器配置，不能把开发端口写成协议定义。
 
 ```json
-{"jsonrpc":"2.0","id":"submit-1","method":"tools/call","params":{"name":"protenix","arguments":{"version":"v1","input":"<服务器上输入文件路径>","out_dir":"out","model_name":"protenix_base_default_v1.0.0","use_msa":false,"seeds":"101","cycle":1,"step":2,"sample":1,"use_default_params":false}}}
+{"jsonrpc":"2.0","id":"submit-1","method":"tools/call","params":{"name":"protenix","arguments":{"version":"v1","input_data":{"name":"deca_alanine","sequences":[{"proteinChain":{"sequence":"AAAAAAAAAA","count":1}}]},"out_dir":"out","model_name":"protenix_base_default_v1.0.0","use_msa":false,"seeds":"101","cycle":1,"step":2,"sample":1,"use_default_params":false}}}
 ```
+
+结构等文件先用 `file.upload` 上传，再在 `input_data` 中写 `bbfile:<file_id>`；不再接受服务器路径 `input`。
 
 服务返回 MCP CallToolResult：检查 `isError` 后 JSON.parse `content[0].text`，得到 `{task_id,run_status:"queued"}`。这是已落 SQLite 的受理结果，不是结构完成。
 

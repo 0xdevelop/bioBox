@@ -7,24 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/0xdevelop/bioBox/bb_api/bb_api_error_code"
 	"github.com/0xdevelop/bioBox/bb_config"
 )
-
-func TestValidateInputDataAndPathChoice(t *testing.T) {
-	if err := validateProtenixArgs(map[string]interface{}{}); err != bb_api_error_code.ErrInvalidArguments {
-		t.Fatalf("missing both: %v", err)
-	}
-	if err := validateProtenixArgs(map[string]interface{}{"input": "in.json", "input_data": map[string]interface{}{"name": "x"}}); err != bb_api_error_code.ErrInvalidArguments {
-		t.Fatalf("both present: %v", err)
-	}
-	if err := validateProtenixArgs(map[string]interface{}{"input_data": map[string]interface{}{"name": "x"}}); err != nil {
-		t.Fatalf("input_data only should pass, out_dir optional: %v", err)
-	}
-	if err := validateProtenixArgs(map[string]interface{}{"input": "in.json"}); err != nil {
-		t.Fatalf("legacy input path should pass: %v", err)
-	}
-}
 
 func TestExecuteInputDataWritesJobInputJSON(t *testing.T) {
 	work := t.TempDir()

@@ -29,7 +29,7 @@ func TestValidateInputRejectsWithFieldPath(t *testing.T) {
 		{map[string]interface{}{"input_data": map[string]interface{}{"binder_length": 80, "name": "x"}}, `input_data: unknown field "name"`},
 		{map[string]interface{}{"input_data": map[string]interface{}{"binder_length": 80}, "preset": "fast"}, "preset: must be preview, extended or custom"},
 		{map[string]interface{}{"input_data": map[string]interface{}{"binder_length": 80}, "N_sample": 0}, "N_sample: must be a positive integer"},
-		{map[string]interface{}{"input_data": map[string]interface{}{"binder_length": 80}, "attachments": []interface{}{}}, `unknown argument "attachments"`},
+		{map[string]interface{}{"input_data": map[string]interface{}{"binder_length": 80}, "attachments": []interface{}{}}, "attachments: inline attachments are no longer accepted"},
 	}
 	for _, c := range cases {
 		_, _, err := ValidateInput(context.Background(), c.args)

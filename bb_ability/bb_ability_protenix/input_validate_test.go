@@ -86,7 +86,7 @@ func TestValidateInputRejectsWithJSONPointer(t *testing.T) {
 		{map[string]interface{}{"input_data": job(map[string]interface{}{"dnaSequence": map[string]interface{}{"sequence": "ACGU", "count": 1}})}, "input_data[0].sequences[0].dnaSequence.sequence: invalid residue 'U' at 4"},
 		{map[string]interface{}{"input_data": job(protein("AAA")), "seeds": "1;2"}, "seeds: must be comma-separated"},
 		{map[string]interface{}{"input_data": job(protein("AAA")), "sample": 0}, "sample: must be a positive integer"},
-		{map[string]interface{}{"input_data": job(protein("AAA")), "attachments": []interface{}{}}, `unknown argument "attachments"`},
+		{map[string]interface{}{"input_data": job(protein("AAA")), "attachments": []interface{}{}}, "attachments: inline attachments are no longer accepted"},
 	}
 	for _, c := range cases {
 		_, _, err := ValidateInput(context.Background(), c.args)

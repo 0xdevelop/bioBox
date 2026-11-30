@@ -77,6 +77,7 @@ func TestFrontendHTTPAndShutdown(t *testing.T) {
 		{method: "GET", path: "/admin", empty: true},
 		{method: "POST", path: "/", empty: true},
 		{method: "POST", path: "/manage", empty: true},
+		{method: "POST", path: "/cli-input", empty: true},
 	} {
 		t.Run(testCase.method+testCase.path, func(t *testing.T) {
 			request, err := http.NewRequest(testCase.method, "http://"+server.Addr+testCase.path, nil)

@@ -132,8 +132,8 @@
             <input id="model" value="protenix_base_default_v1.0.0">
           </div>
         </div>
-        <label for="input-path">服务器上的输入路径（不是本机文件选择器）</label>
-        <input id="input-path" placeholder="/path/on/server/input.json">
+        <label for="input-data">input_data（JSON；结构文件先 file.upload，再写 bbfile:&lt;file_id&gt;）</label>
+        <textarea id="input-data" rows="4">{"name": "deca_alanine", "sequences": [{"proteinChain": {"sequence": "AAAAAAAAAA", "count": 1}}]}</textarea>
         <div class="row">
           <div><label for="out-dir">out_dir / dump_dir</label><input id="out-dir" value="out"></div>
           <div><label for="seeds">seeds</label><input id="seeds" value="101"></div>
@@ -1215,14 +1215,15 @@
       let extra = {};
       const raw = $("extra-json").value.trim();
       if (raw) extra = JSON.parse(raw);
-      const input = $("input-path").value.trim();
-      if (!input) throw new Error("请填写服务器上的输入路径");
+      const inputText = $("input-data").value.trim();
+      if (!inputText) throw new Error("请填写 input_data");
+      const input_data = JSON.parse(inputText);
       const version = $("version").value.trim();
       $("version-warn").hidden = version === "v1" || version === "";
       if (method === "protenix") {
         return Object.assign({
           version: version || "v1",
-          input,
+          input_data,
           out_dir: $("out-dir").value.trim() || "out",
           model_name: $("model").value.trim(),
           seeds: $("seeds").value.trim(),
@@ -1231,7 +1232,7 @@
         }, extra);
       }
       return Object.assign({
-        input,
+        input_data,
         dump_dir: $("out-dir").value.trim() || "out",
         preset: $("model").value.trim() || "preview",
         N_sample: Number($("cycle").value || 1),

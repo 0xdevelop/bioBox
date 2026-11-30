@@ -46,9 +46,11 @@ func TestFlowDebugProxyRunsTaskFlowOverLiveProtocols(t *testing.T) {
 
 	stopPolicy := bb_policy.PolicyServicesStart()
 	t.Cleanup(stopPolicy)
-	input := writeProxyFixtureFile(t, root, "quick.json", "ok\n")
 	accepted := fixture.call(t, "jsonrpc", "protenix", map[string]interface{}{
-		"input": input, "out_dir": "out", "version": "v1",
+		"input_data": map[string]interface{}{"name": "deca", "sequences": []interface{}{
+			map[string]interface{}{"proteinChain": map[string]interface{}{"sequence": "AAAAAAAAAA", "count": 1}},
+		}},
+		"out_dir": "out", "version": "v1",
 	}, true, false)
 	taskID, _ := accepted["task_id"].(string)
 	if taskID == "" || accepted["run_status"] != "queued" {
@@ -102,17 +104,20 @@ func TestFlowDebugProxyRunsPxdesignTaskFlowOverLiveProtocols(t *testing.T) {
 
 	stopPolicy := bb_policy.PolicyServicesStart()
 	t.Cleanup(stopPolicy)
-	input := writeProxyFixtureFile(t, root, "task.yaml", "name: pxdesign-http-fixture\n")
-	fixture.call(t, "jsonrpc", "pxdesign", map[string]interface{}{
-		"input": input, "dump_dir": "out", "preset": "preview",
-	}, false, true)
-	fixture.call(t, "jsonrpc", "pxdesign", map[string]interface{}{
-		"input": input, "dump_dir": "out", "preset": "preview",
-	}, true, true, withCredential("ptxk_invalid"))
-
-	accepted := fixture.call(t, "jsonrpc", "pxdesign", map[string]interface{}{
-		"input": input, "dump_dir": "out", "preset": "preview",
+	pdb := "ATOM      1  N   ALA A   1      11.104   6.134  -6.504  1.00  0.00           N\nEND\n"
+	uploaded := fixture.call(t, "jsonrpc", "file.upload", map[string]interface{}{
+		"name": "target.pdb", "content": base64.StdEncoding.EncodeToString([]byte(pdb)),
 	}, true, false)
+	design := map[string]interface{}{
+		"input_data": map[string]interface{}{"binder_length": 60, "target": map[string]interface{}{
+			"file": uploaded["ref"], "chains": map[string]interface{}{"A": "all"},
+		}},
+		"dump_dir": "out", "preset": "preview",
+	}
+	fixture.call(t, "jsonrpc", "pxdesign", design, false, true)
+	fixture.call(t, "jsonrpc", "pxdesign", design, true, true, withCredential("ptxk_invalid"))
+
+	accepted := fixture.call(t, "jsonrpc", "pxdesign", design, true, false)
 	taskID, _ := accepted["task_id"].(string)
 	if taskID == "" || accepted["run_status"] != "queued" {
 		t.Fatal("pxdesign short-script task was not durably accepted")

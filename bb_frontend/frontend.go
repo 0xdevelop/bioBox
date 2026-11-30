@@ -90,10 +90,6 @@ func frontendHandler(webFS fs.FS) (http.Handler, error) {
 			http.ServeContent(writer, request, "index.html", time.Time{}, bytes.NewReader(index))
 			return
 		}
-		if request.Method == http.MethodPost && path.Clean(request.URL.Path) == "/cli-input" {
-			receiveCLIInput(writer, request)
-			return
-		}
 		static.ServeHTTP(writer, request)
 	}), nil
 }

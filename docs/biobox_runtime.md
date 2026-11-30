@@ -98,7 +98,7 @@ Worker 不常驻。
 ### Protenix
 
 方法名 `protenix`。
-必填 `input` 和 `out_dir`。
+必填 `input_data`（官方输入 JSON，见 `docs/bb_service/ability_protenix.md`）；`out_dir` 可选。
 `version` 只允许 v1 或 v2，缺省 v1，不进入 CLI 参数。
 `dtype` 只允许 bf16 或 fp32。
 参数不对记 `preparation_failed`，不组命令。
@@ -119,7 +119,7 @@ v2 自己写了 resources 就用那一组，没写则沿用上级 resources。
 ### pxdesign
 
 方法名 `pxdesign`。
-必填 `input` 和 `dump_dir`。
+必填 `input_data`（上游面向用户的 YAML 字段，见 `docs/bb_service/ability_pxdesign.md`）；`dump_dir` 可选。
 preset 只允许 preview、extended、custom。
 dtype 只允许 fp32、bf16。
 没有 `version_runtimes`。
@@ -147,9 +147,10 @@ binary 为空返回 `pxdesign CLI binary is not configured`，
 
 ### 符合才调用
 
-检查通过后才 `StageInput`，
-拷到 `work_root/<task_id>/input/`。
-拒绝符号链接。
+检查通过后才暂存输入：
+`input_data` 写到 `work_root/<task_id>/input/`，
+`bbfile:` 引用的已上传文件拷到 `input/files/`。
+不接受服务器路径。
 真实输出目录是作业目录下的 `output/`。
 Protenix 的 `out_dir`、pxdesign 的 `dump_dir`
 只做必填校验，不拿去当 CLI 的输出路径。
@@ -209,7 +210,7 @@ show_yeah 不是这个 frontend。
 缺省开。显式 false 不监听，embed 仍在二进制里。
 内嵌页面按当前页面主机名和实例配置的 MCP 端口发送 `tools/call`。在页面登录后，后续调用通过 Bearer 携带会话凭证。
 
-两个表单各自接受输入文件。JSON 输入优先作为 `input_data` 经 MCP 直接提交；无法解析为 JSON 时才走兼容的 `/cli-input` 落盘路径。每个表单都有自己的任务状态和输出区。登录后业务页为 `/` 或 `/business`（含本账号任务列表、取消与产物），管理页为 `/manage`（仅 admin 可见入口，可管理用户、全站任务、会话和资源准备）。`resource.status` / `resource.prepare` 仅 admin 可调用。
+两个表单只提交参数（`input_data`），结构文件经 `file.upload` 上传后以 `bbfile:<file_id>` 引用。每个表单都有自己的任务状态和输出区。登录后业务页为 `/` 或 `/business`（含本账号任务列表、取消与产物），管理页为 `/manage`（仅 admin 可见入口，可管理用户、全站任务、会话和资源准备）。`resource.status` / `resource.prepare` 仅 admin 可调用。
 
 受理返回 `task_id` 之后，
 该条每 2 秒调用 `task.get`，
