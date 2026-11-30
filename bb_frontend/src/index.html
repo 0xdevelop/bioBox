@@ -49,18 +49,44 @@
           <button type="button" class="dock-toggle" data-dock-toggle="dock-work" aria-expanded="true">提交</button>
           <div class="dock-body" id="dock-work-body">
             <section class="work">
-              <form class="job" id="protenix-form">
-                <h2>Protenix</h2>
-                <p class="file-name" id="protenix-file-name"></p>
-                <label>改选文件 <input name="file" type="file" /></label>
-                <button id="submit-protenix" type="submit">启动 Protenix</button>
+              <form class="job" id="protenix-form" novalidate>
+                <h2>Protenix 结构预测</h2>
+                <label>任务名 <input name="name" value="deca_alanine" /></label>
+                <fieldset class="rows">
+                  <legend>实体（sequences）</legend>
+                  <div id="protenix-entities" class="row-list"></div>
+                  <div class="task-actions">
+                    <button id="protenix-add-entity" type="button">添加实体</button>
+                    <button id="protenix-example" type="button">填入示例：十丙氨酸</button>
+                  </div>
+                </fieldset>
+                <div class="field-grid">
+                  <label>seeds <input name="seeds" value="101" placeholder="101 或 101,102" /></label>
+                  <label>sample <input name="sample" type="number" min="1" step="1" value="1" /></label>
+                </div>
+                <label class="check"><input name="use_msa" type="checkbox" /> use_msa（默认关闭）</label>
+                <button id="submit-protenix" type="submit">提交 flow.protenix.predict</button>
                 <pre id="protenix-output"></pre>
               </form>
-              <form class="job" id="pxdesign-form">
-                <h2>PXDesign</h2>
+              <form class="job" id="pxdesign-form" novalidate>
+                <h2>PXDesign 结合体设计</h2>
+                <label>目标结构（PDB/CIF，提交时经 file.upload 上传） <input name="target" type="file" accept=".pdb,.cif" /></label>
                 <p class="file-name" id="pxdesign-file-name"></p>
-                <label>选择输入文件 <input name="file" type="file" /></label>
-                <button id="submit-pxdesign" type="submit">启动 pxdesign</button>
+                <div class="field-grid">
+                  <label>task_name <input name="task_name" value="pdl1_quick" /></label>
+                  <label>binder_length <input name="binder_length" type="number" min="1" step="1" value="80" /></label>
+                </div>
+                <fieldset class="rows">
+                  <legend>目标链（crop、hotspots 都留空表示整链 all）</legend>
+                  <div id="pxdesign-chains" class="row-list"></div>
+                  <div class="task-actions">
+                    <button id="pxdesign-add-chain" type="button">添加链</button>
+                    <button id="pxdesign-example" type="button">填入示例：PD-L1 / 5o45</button>
+                  </div>
+                </fieldset>
+                <p class="hint">preset 固定 preview（当前受管 runtime 只核准该预设）。</p>
+                <label class="check"><input name="use_msa" type="checkbox" /> use_msa（默认关闭）</label>
+                <button id="submit-pxdesign" type="submit">提交 flow.pxdesign.design</button>
                 <pre id="pxdesign-output"></pre>
               </form>
             </section>

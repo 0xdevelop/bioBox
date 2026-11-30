@@ -9,7 +9,11 @@
 
 # 1. 前端定位与边界
 
-`bb_frontend` 是带登录的业务界面，embed 在程序里。未登录时只有登录页，登录成功后才进入业务页。业务页为 `/` 或 `/business`，可提交并跟踪本账号的 Protenix / PXDesign 任务、查看历史、取消未完成任务、取回产物；管理页为 `/manage`，仅服务端确认的 admin 可见入口，可管理用户角色、全站任务、会话与资源准备。非 admin 入口隐藏，直接访问会提示权限不足。17170 测试台不是本界面的一部分。登录沿用 `auth.login.email`。内嵌页面用浏览器访问 bioBox 的主机名和本实例启用的 MCP 端口发送 `POST /` 的 `tools/call`。独立构建时可在 `bb_frontend/package.json` 的 `mcp` 明确指定服务地址。业务页只提交参数（`input_data`），不提交服务器路径；结构文件经 `file.upload` 上传后以 `bbfile:<file_id>` 引用。服务在调用方未给旗标时补上受管 runtime 要求的 `--use_msa false`，pxdesign 再补 `--preset preview`。本机 `cli_cfg` 的 host 为空时，由已配置的二进制在本机执行。
+`bb_frontend` 是带登录的业务界面，embed 在程序里。未登录时只有登录页，登录成功后才进入业务页。业务页为 `/` 或 `/business`，可提交并跟踪本账号的 Protenix / PXDesign 任务、查看历史、取消未完成任务、取回产物；管理页为 `/manage`，仅服务端确认的 admin 可见入口，可管理用户角色、全站任务、会话与资源准备。非 admin 入口隐藏，直接访问会提示权限不足。17170 测试台不是本界面的一部分。登录沿用 `auth.login.email`。内嵌页面用浏览器访问 bioBox 的主机名和本实例启用的 MCP 端口发送 `POST /` 的 `tools/call`。独立构建时可在 `bb_frontend/package.json` 的 `mcp` 明确指定服务地址。业务页输入区是参数表单，不收整份输入 JSON/YAML，也不提交服务器路径：
+
+- Protenix：任务名、实体行（蛋白链 / DNA / RNA / 配体 / 离子，含数量）、seeds、sample、use_msa（默认关），可一键填入十丙氨酸示例；提交 `flow.protenix.predict`。
+- PXDesign：选择目标结构 PDB/CIF，提交时先 `file.upload` 取 `bbfile:<file_id>`（同一文件只传一次）；再填 task_name、binder_length、目标链（链 ID、crop、hotspots，后两者留空即整链 `all`）、use_msa；preset 固定 `preview`；可一键填入 PD-L1 / 5o45 示例参数；提交 `flow.pxdesign.design`。
+- 参数校验以服务端为准，失败信息以失败的基础方法名开头原样显示；受理后用 `task.get` 轮询，完成后取产物进结构舞台。本机 `cli_cfg` 的 host 为空时，由已配置的二进制在本机执行。
 
 # 2. 配置与启动
 
@@ -36,7 +40,7 @@ GoLand 共享 Run/Debug 配置（Run kind = Package，编译整个主包）和�
 ./gen_test_ui.sh && ./gen_frontend.sh && go run .
 ```
 
-共享配置里，`bb_test_ui/web` 仍是 `NpmBeforeRunTask`（`package-manager: bun`，脚本 `build`）。`bb_frontend` 在 Go 编译前先跑 Shell Script 配置 `gen-frontend`，命令是 `bash ./gen_frontend.sh`：先注入测试数据，再 `bun run build`。GoLand 的构建输出位于启动前任务控制台；服务启动日志中的 `Frontend Run On` 仅在 `frontend_cfg.enabled` 时出现。
+共享配置里，`bb_test_ui/web` 仍是 `NpmBeforeRunTask`（`package-manager: bun`，脚本 `build`）。`bb_frontend` 在 Go 编译前先跑 Shell Script 配置 `gen-frontend`，命令是 `bash ./gen_frontend.sh`（安装依赖并 `bun run build`，不再注入测试数据文件）。GoLand 的构建输出位于启动前任务控制台；服务启动日志中的 `Frontend Run On` 仅在 `frontend_cfg.enabled` 时出现。
 
 2026-11-03 用户要求参考 Cursor 会话 `cc85014d-c5c3-4ed9-9859-7e9ed65e99eb` 回灌通用能力：沿用二进制嵌入、配置控制和页面地址日志；测试台监听字段直接归现有 `bb_config.TestUIConfig`。该会话原话为「在之前的 config 基础上增加字段不就行了」。
 
@@ -46,4 +50,4 @@ GoLand 共享 Run/Debug 配置（Run kind = Package，编译整个主包）和�
 - [x] ✅ ACCEPTED — 配置关闭、非法配置、端口冲突、HTTP 资源访问和监听关闭回归通过；ego lite 实测页面渲染、根路径刷新、JS/CSS 加载及源码路径空响应通过。
 - [x] ✅ ACCEPTED — 本地 SQLite 环境中，原 GoLand 配置完成主进程启动、前端地址日志和正常退出验收；退出码为 0，全部监听端口释放。MySQL/PostgreSQL/Redis 的真实业务验收不在此结论内。
 - [x] ✅ ACCEPTED — Mac 回环地址和 Spark 局域网 HTTP 地址均经浏览器实测。页面向各自实例的 MCP 端口发送请求，公共 `test` 返回 `isError=false`，无效账号登录返回业务错误。
-- [ ] 🟡 DONE — 两个计算按钮和 `task.get` 轮询已实现，带身份提交任务直至取得产物的 Web 流程待验收。
+- [x] ✅ ACCEPTED — 业务页改为参数表单：Spark 无头 Chrome 在 1440×900 与 1000×700 真实点击，十丙氨酸经 `flow.protenix.predict`、PD-L1（5o45.cif 先 `file.upload`）经 `flow.pxdesign.design` 均至 done/success 且结构上舞台；Network 只有页面静态资源与 MCP `POST :17169/`，无 `/cli-input`。17170 调试台仍独立。

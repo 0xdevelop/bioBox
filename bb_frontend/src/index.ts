@@ -1,10 +1,23 @@
 import "./styles.css";
 import { callTool, clearSession, hasSession, restoreSession, saveSession } from "./api.ts";
 import { canManage, clearVerifiedRole, rememberVerifiedRole } from "./access.ts";
-import { pxdesignDefaultFile, protenixDefaultFile } from "./generated_test_data.ts";
 import { mountFlywheel, type FlywheelLane } from "./flywheel.ts";
 import { pathForPage, routeFromPath, type AppPage } from "./routes.ts";
-import { planSubmit, withOfficialRuntimeArgs } from "./submit_args.ts";
+import {
+  buildProtenixArgs,
+  buildPXDesignArgs,
+  bytesToBase64,
+  decaAlanineExample,
+  entityKinds,
+  pdl1Example,
+  structureFileAllowed,
+  type BuildResult,
+  type ChainRow,
+  type EntityKind,
+  type EntityRow,
+  type ProtenixForm,
+  type PXDesignForm,
+} from "./job_forms.ts";
 import { flowHubsFromTask, type FlowExtras, type FlowHub } from "./flow_events.ts";
 import { mountFlowRail } from "./flow_rail.ts";
 import { parseStructureText, backboneLinks } from "./structure_parse.ts";
@@ -19,10 +32,9 @@ import {
 } from "./tasks.ts";
 import { asRecord, isTaskDone, taskFromPayload } from "./task_view.ts";
 
-type DefaultFile = { name: string; text: string };
 type JobName = "protenix" | "pxdesign";
 type JobView = {
-  method: JobName;
+  method: string;
   lines: string[];
   taskId: string;
   abort: AbortController | null;
@@ -30,8 +42,8 @@ type JobView = {
 };
 
 const jobs: Record<JobName, JobView> = {
-  protenix: { method: "protenix", lines: ["idle"], taskId: "", abort: null, ticket: 0 },
-  pxdesign: { method: "pxdesign", lines: ["idle"], taskId: "", abort: null, ticket: 0 },
+  protenix: { method: "flow.protenix.predict", lines: ["idle"], taskId: "", abort: null, ticket: 0 },
+  pxdesign: { method: "flow.pxdesign.design", lines: ["idle"], taskId: "", abort: null, ticket: 0 },
 };
 
 const loginScreen = document.querySelector<HTMLElement>("#login-screen");
@@ -48,7 +60,12 @@ const loginState = document.querySelector<HTMLElement>("#login-state");
 const logoutButton = document.querySelector<HTMLButtonElement>("#logout-submit");
 const protenixForm = document.querySelector<HTMLFormElement>("#protenix-form");
 const pxdesignForm = document.querySelector<HTMLFormElement>("#pxdesign-form");
-const protenixFileName = document.querySelector<HTMLElement>("#protenix-file-name");
+const protenixEntities = document.querySelector<HTMLElement>("#protenix-entities");
+const protenixAddEntity = document.querySelector<HTMLButtonElement>("#protenix-add-entity");
+const protenixExample = document.querySelector<HTMLButtonElement>("#protenix-example");
+const pxdesignChains = document.querySelector<HTMLElement>("#pxdesign-chains");
+const pxdesignAddChain = document.querySelector<HTMLButtonElement>("#pxdesign-add-chain");
+const pxdesignExample = document.querySelector<HTMLButtonElement>("#pxdesign-example");
 const pxdesignFileName = document.querySelector<HTMLElement>("#pxdesign-file-name");
 const protenixOutput = document.querySelector<HTMLElement>("#protenix-output");
 const pxdesignOutput = document.querySelector<HTMLElement>("#pxdesign-output");
@@ -91,7 +108,12 @@ if (
   logoutButton === null ||
   protenixForm === null ||
   pxdesignForm === null ||
-  protenixFileName === null ||
+  protenixEntities === null ||
+  protenixAddEntity === null ||
+  protenixExample === null ||
+  pxdesignChains === null ||
+  pxdesignAddChain === null ||
+  pxdesignExample === null ||
   pxdesignFileName === null ||
   protenixOutput === null ||
   pxdesignOutput === null ||
@@ -122,8 +144,8 @@ if (
   throw new Error("frontend controls are missing");
 }
 
-bindDefaultFile(protenixForm, protenixFileName, protenixDefaultFile);
-bindDefaultFile(pxdesignForm, pxdesignFileName, pxdesignDefaultFile);
+fillProtenixForm(decaAlanineExample);
+fillPXDesignForm(pdl1Example);
 
 type StageBinding = {
   taskId: string;
@@ -394,25 +416,173 @@ function addDefinition(list: HTMLElement, title: string, value: string): void {
   list.append(dt, dd);
 }
 
-function bindDefaultFile(form: HTMLFormElement, label: HTMLElement, fallback: DefaultFile): void {
-  label.textContent = fallback.name;
-  const field = form.elements.namedItem("file");
-  if (!(field instanceof HTMLInputElement)) {
-    return;
+// ---- 参数表单（只管表单值与提交参数；结构舞台、流程轨道不在此处） ----
+
+function rowInput(name: string, value: string, placeholder: string, label: string): HTMLInputElement {
+  const input = document.createElement("input");
+  input.name = name;
+  input.value = value;
+  input.placeholder = placeholder;
+  input.setAttribute("aria-label", label);
+  return input;
+}
+
+function removeButton(row: HTMLElement): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = "删除";
+  button.addEventListener("click", () => row.remove());
+  return button;
+}
+
+function addEntityRow(entity: EntityRow): void {
+  const row = document.createElement("div");
+  row.className = "form-row entity-row";
+  const kind = document.createElement("select");
+  kind.name = "kind";
+  kind.setAttribute("aria-label", "实体类型");
+  for (const option of entityKinds) {
+    kind.append(new Option(option.label, option.kind, false, option.kind === entity.kind));
   }
-  field.required = fallback.name === "";
-  field.addEventListener("change", () => {
-    label.textContent = field.files?.[0]?.name || fallback.name;
+  const value = rowInput("value", entity.value, "", "序列或代码");
+  const syncPlaceholder = () => {
+    value.placeholder = entityKinds.find((option) => option.kind === kind.value)?.placeholder ?? "";
+  };
+  kind.addEventListener("change", syncPlaceholder);
+  syncPlaceholder();
+  const count = rowInput("count", String(entity.count), "1", "数量");
+  count.type = "number";
+  count.min = "1";
+  count.step = "1";
+  row.append(kind, value, count, removeButton(row));
+  protenixEntities.append(row);
+}
+
+function fillProtenixForm(form: ProtenixForm): void {
+  setField(protenixForm, "name", form.name);
+  setField(protenixForm, "seeds", form.seeds);
+  setField(protenixForm, "sample", String(form.sample));
+  setChecked(protenixForm, "use_msa", form.useMSA);
+  protenixEntities.replaceChildren();
+  for (const entity of form.entities) {
+    addEntityRow(entity);
+  }
+}
+
+function fillPXDesignForm(form: PXDesignForm): void {
+  setField(pxdesignForm, "task_name", form.taskName);
+  setField(pxdesignForm, "binder_length", String(form.binderLength));
+  setChecked(pxdesignForm, "use_msa", form.useMSA);
+  pxdesignChains.replaceChildren();
+  for (const chain of form.chains) {
+    addChainRow(chain);
+  }
+}
+
+function addChainRow(chain: ChainRow): void {
+  const row = document.createElement("div");
+  row.className = "form-row chain-row";
+  row.append(
+    rowInput("id", chain.id, "A", "链 ID"),
+    rowInput("crop", chain.crop, "crop，如 1-116", "crop 残基范围"),
+    rowInput("hotspots", chain.hotspots, "hotspots，如 40,99,107", "hotspots 残基号"),
+    removeButton(row),
+  );
+  pxdesignChains.append(row);
+}
+
+function setField(form: HTMLFormElement, name: string, value: string): void {
+  const field = form.elements.namedItem(name);
+  if (field instanceof HTMLInputElement) {
+    field.value = value;
+  }
+}
+
+function setChecked(form: HTMLFormElement, name: string, checked: boolean): void {
+  const field = form.elements.namedItem(name);
+  if (field instanceof HTMLInputElement) {
+    field.checked = checked;
+  }
+}
+
+function checkedValue(form: HTMLFormElement, name: string): boolean {
+  const field = form.elements.namedItem(name);
+  return field instanceof HTMLInputElement && field.checked;
+}
+
+function rowValue(row: Element, name: string): string {
+  const field = row.querySelector<HTMLInputElement | HTMLSelectElement>(`[name="${name}"]`);
+  return field?.value.trim() ?? "";
+}
+
+function readProtenixForm(): BuildResult {
+  const entities = Array.from(protenixEntities.querySelectorAll(".entity-row")).map((row) => ({
+    kind: rowValue(row, "kind") as EntityKind,
+    value: rowValue(row, "value"),
+    count: Number(rowValue(row, "count") || "1"),
+  }));
+  return buildProtenixArgs({
+    name: textValue(protenixForm, "name"),
+    entities,
+    seeds: textValue(protenixForm, "seeds"),
+    sample: Number(textValue(protenixForm, "sample") || "1"),
+    useMSA: checkedValue(protenixForm, "use_msa"),
   });
 }
 
-function chosenFile(form: HTMLFormElement, fallback: DefaultFile): File | null {
-  const field = form.elements.namedItem("file");
-  const picked = field instanceof HTMLInputElement ? field.files?.[0] : undefined;
-  if (picked) {
-    return picked;
+// 同一文件只上传一次；换文件后重新上传。
+let uploadedTarget: { key: string; ref: string; label: string } | null = null;
+
+function targetFile(): File | null {
+  const field = pxdesignForm.elements.namedItem("target");
+  return field instanceof HTMLInputElement ? field.files?.[0] ?? null : null;
+}
+
+async function uploadTarget(file: File): Promise<string> {
+  const key = `${file.name}:${file.size}:${file.lastModified}`;
+  if (uploadedTarget?.key === key) {
+    return uploadedTarget.ref;
   }
-  return fallback.name ? new File([fallback.text], fallback.name, { type: "application/json" }) : null;
+  const content = bytesToBase64(new Uint8Array(await file.arrayBuffer()));
+  const outcome = await callTool("file.upload", { name: file.name, content });
+  if (outcome.isError) {
+    const text = typeof outcome.value === "string" ? outcome.value : JSON.stringify(redact(outcome.value));
+    throw new Error(`file.upload: ${text}`);
+  }
+  const ref = asRecord(outcome.value)?.ref;
+  if (typeof ref !== "string" || ref === "") {
+    throw new Error("file.upload 没有返回 ref");
+  }
+  uploadedTarget = { key, ref, label: `${file.name} → ${ref}` };
+  pxdesignFileName.textContent = uploadedTarget.label;
+  return ref;
+}
+
+async function readPXDesignForm(): Promise<BuildResult> {
+  const file = targetFile();
+  if (file === null) {
+    return { ok: false, reason: "请选择目标结构文件（PDB/CIF）" };
+  }
+  if (!structureFileAllowed(file.name)) {
+    return { ok: false, reason: "目标结构只接受 .pdb 或 .cif" };
+  }
+  const chains = Array.from(pxdesignChains.querySelectorAll(".chain-row")).map((row) => ({
+    id: rowValue(row, "id"),
+    crop: rowValue(row, "crop"),
+    hotspots: rowValue(row, "hotspots"),
+  }));
+  const draft = {
+    taskName: textValue(pxdesignForm, "task_name"),
+    binderLength: Number(textValue(pxdesignForm, "binder_length")),
+    targetRef: "pending",
+    chains,
+    useMSA: checkedValue(pxdesignForm, "use_msa"),
+  };
+  const precheck = buildPXDesignArgs(draft);
+  if (!precheck.ok) {
+    return precheck;
+  }
+  return buildPXDesignArgs({ ...draft, targetRef: await uploadTarget(file) });
 }
 
 function textValue(form: HTMLFormElement, name: string): string {
@@ -519,32 +689,26 @@ async function watchTask(job: JobView, output: HTMLElement, taskId: string, tick
   }
 }
 
-async function submitJob(job: JobView, output: HTMLElement, file: File | null): Promise<void> {
-  if (file === null) {
-    output.textContent = "请选择输入文件";
-    return;
-  }
+async function submitJob(job: JobView, output: HTMLElement, read: () => BuildResult | Promise<BuildResult>): Promise<void> {
   job.abort?.abort();
   const ticket = job.ticket + 1;
   job.ticket = ticket;
   try {
-    output.textContent = "读取输入";
-    job.lines = ["reading input"];
-    const fileText = await file.text();
-    const plan = planSubmit(fileText);
-    if (plan.kind === "invalid") {
+    output.textContent = "读取表单";
+    job.lines = ["reading form"];
+    const plan = await read();
+    if (job.ticket !== ticket) {
+      return;
+    }
+    if (!plan.ok) {
       output.textContent = plan.reason;
       job.lines = [plan.reason];
       return;
     }
-    const args: Record<string, unknown> = { ...plan.args };
-    output.textContent = file.name;
-    if (job.ticket !== ticket) {
-      return;
-    }
-    job.lines = ["submitting", file.name];
+    output.textContent = `提交 ${job.method}`;
+    job.lines = ["submitting", job.method];
     clearStructure();
-    const outcome = await callTool(job.method, withOfficialRuntimeArgs(args));
+    const outcome = await callTool(job.method, plan.args);
     if (job.ticket !== ticket) {
       return;
     }
@@ -853,12 +1017,23 @@ refreshTasks.addEventListener("click", () => {
 
 protenixForm.addEventListener("submit", (event) => {
   event.preventDefault();
-  void submitJob(jobs.protenix, protenixOutput, chosenFile(protenixForm, protenixDefaultFile));
+  void submitJob(jobs.protenix, protenixOutput, readProtenixForm);
+});
+
+protenixAddEntity.addEventListener("click", () => addEntityRow({ kind: "proteinChain", value: "", count: 1 }));
+protenixExample.addEventListener("click", () => fillProtenixForm(decaAlanineExample));
+pxdesignAddChain.addEventListener("click", () => addChainRow({ id: "", crop: "", hotspots: "" }));
+pxdesignExample.addEventListener("click", () => fillPXDesignForm(pdl1Example));
+pxdesignForm.addEventListener("change", (event) => {
+  if (event.target instanceof HTMLInputElement && event.target.name === "target") {
+    const file = targetFile();
+    pxdesignFileName.textContent = file === null ? "" : `${file.name}（提交时上传）`;
+  }
 });
 
 pxdesignForm.addEventListener("submit", (event) => {
   event.preventDefault();
-  void submitJob(jobs.pxdesign, pxdesignOutput, chosenFile(pxdesignForm, pxdesignDefaultFile));
+  void submitJob(jobs.pxdesign, pxdesignOutput, readPXDesignForm);
 });
 
 

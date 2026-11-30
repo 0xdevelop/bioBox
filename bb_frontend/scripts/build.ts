@@ -6,8 +6,6 @@ const frontendDist = join(frontendDir, "dist");
 const frontendPackage = await Bun.file(join(frontendDir, "package.json")).json();
 const mcpURL = frontendPackage.mcp.trim();
 
-await Bun.$`go run gen_frontend_test_data.go`.cwd(join(frontendDir, ".."));
-
 await rm(frontendDist, { recursive: true, force: true });
 await mkdir(frontendDist, { recursive: true });
 

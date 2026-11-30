@@ -490,3 +490,52 @@ pre,
     grid-template-columns: 1fr;
   }
 }
+
+/* 参数表单 */
+.rows {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 8px;
+  border: 1px solid var(--hair);
+  min-width: 0;
+}
+
+.rows legend {
+  font-size: 11px;
+  color: var(--mute);
+  padding: 0 4px;
+}
+
+.row-list {
+  display: grid;
+  gap: 6px;
+}
+
+.form-row {
+  display: grid;
+  gap: 4px;
+  align-items: end;
+}
+
+.entity-row {
+  grid-template-columns: 5.5em minmax(0, 1fr) 3.5em auto;
+}
+
+.chain-row {
+  grid-template-columns: 3em minmax(0, 1fr) minmax(0, 1fr) auto;
+}
+
+.form-row input,
+.form-row select,
+.field-grid input {
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.field-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
