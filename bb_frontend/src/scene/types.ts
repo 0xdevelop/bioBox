@@ -1,4 +1,5 @@
 export type SceneThemeName = "dark" | "light";
+export type SceneMode = "idle" | "queued" | "running" | "done";
 
 export type SceneHubKind = "ok" | "wait" | "err" | "";
 
@@ -9,21 +10,37 @@ export type SceneSource = {
   detail: string;
 };
 
+export type SceneHistoryLine = {
+  taskId: string;
+  method: string;
+  label: string;
+  runStatus: string;
+  processStatus: string;
+  hubId: string;
+  kind: SceneHubKind;
+  current: boolean;
+};
+
 export type SceneHub = {
   id: string;
   title: string;
   lit: boolean;
   kind: SceneHubKind;
   detail: string;
+  hint: string;
 };
 
 export type SceneSpectrumItem = {
   id: string;
+  taskId: string;
   path: string;
   label: string;
   kind: string;
   scoreText: string;
   scores: Record<string, number>;
+  size: number;
+  weight: number;
+  current: boolean;
 };
 
 export type SceneTaskSummary = {
@@ -34,6 +51,8 @@ export type SceneTaskSummary = {
   progress: number | null;
   progressMessage: string;
   createdAt: string;
+  startedAt: string;
+  completedAt: string;
   errorMessage: string;
   errorCode: number;
 };
@@ -45,14 +64,29 @@ export type SceneStructure = {
   secondaryText: string;
 };
 
+export type SceneMetrics = {
+  tasks: number;
+  running: number;
+  queued: number;
+  done: number;
+  failed: number;
+  currentId: string;
+  currentMethod: string;
+  currentStatus: string;
+  elapsed: string;
+  lastCompletedAt: string;
+};
+
 export type SceneState = {
   theme: SceneThemeName;
   idle: boolean;
+  mode: SceneMode;
   title: string;
   subtitle: string;
   caption: string;
-  metrics: { tasks: number; running: number; queued: number; done: number; failed: number };
+  metrics: SceneMetrics;
   sources: SceneSource[];
+  history: SceneHistoryLine[];
   hubs: SceneHub[];
   bandLines: string[];
   logLines: string[];
@@ -64,14 +98,21 @@ export type SceneState = {
   resourceNote: string;
 };
 
+export const emptyMetrics = (): SceneMetrics => ({
+  tasks: 0, running: 0, queued: 0, done: 0, failed: 0,
+  currentId: "", currentMethod: "", currentStatus: "", elapsed: "", lastCompletedAt: "",
+});
+
 export const emptySceneState = (theme: SceneThemeName = "dark"): SceneState => ({
   theme,
   idle: true,
+  mode: "idle",
   title: "bioBox / FOLD DISPATCH",
   subtitle: "折叠调度中心",
-  caption: "IDLE · 场景氛围不是任务进度。状态只来自服务端返回。",
-  metrics: { tasks: 0, running: 0, queued: 0, done: 0, failed: 0 },
+  caption: "",
+  metrics: emptyMetrics(),
   sources: [],
+  history: [],
   hubs: [],
   bandLines: ["IDLE"],
   logLines: [],

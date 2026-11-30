@@ -1,5 +1,6 @@
 import { parseStructureText, backboneLinks } from "../structure_parse.ts";
 import { createStructureStage, parseSecondaryRecords, type StructureSnapshot } from "../structure_stage.ts";
+import { DEFAULT_CARTOON_STYLE } from "../structure_cartoon.ts";
 import { mountSceneStage, type StageHandle } from "./stage.ts";
 import { scenePalette } from "./theme.ts";
 import type { SceneState, SceneThemeName } from "./types.ts";
@@ -19,7 +20,7 @@ export function mountDispatchScene(
   root: HTMLElement,
   nucleus: HTMLElement,
   canvas: HTMLCanvasElement,
-  hooks: { onSelectSpectrum?: (path: string) => void; onError?: (message: string) => void },
+  hooks: { onSelectSpectrum?: (path: string, taskId: string) => void; onError?: (message: string) => void },
 ): DispatchScene {
   let current = emptySceneState("dark");
   const stage: StageHandle = mountSceneStage(canvas, () => current);
@@ -91,6 +92,7 @@ export function mountDispatchScene(
       nucleus.classList.toggle("is-empty", empty);
       structure.setVisible(!empty);
       document.documentElement.dataset.sceneTheme = state.theme;
+      root.dataset.mode = state.mode;
     },
     state: () => current,
     showStructure: applyStructure,
@@ -115,11 +117,24 @@ export function mountDispatchScene(
 
 function createNucleus(host: HTMLElement, theme: SceneThemeName, onError: (message: string) => void) {
   const palette = scenePalette(theme);
+  const thick = {
+    ...DEFAULT_CARTOON_STYLE,
+    coilRadius: 0.85,
+    helixWidth: 3.1,
+    helixThickness: 0.95,
+    strandWidth: 3.1,
+    strandThickness: 1.05,
+    arrowWidth: 4.4,
+  };
   return createStructureStage(host, onError, {
     bloom: true,
     decorations: false,
     background: palette.dark ? "#030a0e" : "#eeede8",
     alpha: false,
-    cameraDistance: 24,
+    cameraDistance: 22,
+    displayFill: 0.78,
+    cartoonStyle: thick,
+    bloomStrength: 1.15,
+    ribbonEmissive: palette.dark ? "#145c42" : "#1a6b4e",
   });
 }

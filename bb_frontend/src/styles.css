@@ -564,14 +564,19 @@ html[data-scene-theme="light"] .scene-nucleus {
 .scene-hud {
   position: absolute;
   z-index: 3;
-  top: 12px;
+  top: 10px;
   left: 16px;
-  right: 16px;
+  right: 12px;
   display: grid;
-  grid-template-columns: minmax(280px, 1fr) auto;
+  grid-template-columns: minmax(0, min(420px, 28vw)) auto;
   gap: 16px;
   align-items: start;
   pointer-events: none;
+}
+
+.scene-brand {
+  min-width: 0;
+  max-width: min(420px, 28vw);
 }
 
 .scene-title h1 {
@@ -605,12 +610,13 @@ html[data-scene-theme="light"] .scene-title p {
   flex-wrap: wrap;
   gap: 10px 20px;
   pointer-events: none;
-  max-width: 520px;
+  max-width: 100%;
+  gap: 8px 14px;
 }
 
 .scene-metrics div {
   display: grid;
-  gap: 2px;
+  gap: 1px;
 }
 
 .scene-metrics dt {
@@ -622,9 +628,16 @@ html[data-scene-theme="light"] .scene-title p {
 
 .scene-metrics dd {
   margin: 0;
-  font-size: 18px;
-  font-weight: 700;
+  font-size: clamp(16px, 1.7vw, 24px);
+  font-weight: 800;
   color: #3dffa6;
+  line-height: 1;
+}
+
+.scene-metrics dd.metric-wide {
+  font-size: clamp(11px, 1.05vw, 13px);
+  font-weight: 600;
+  letter-spacing: 0.04em;
 }
 
 html[data-scene-theme="light"] .scene-metrics dd {
@@ -657,16 +670,7 @@ html[data-scene-theme="light"] #page-business.scene-app button {
 }
 
 .scene-caption {
-  position: absolute;
-  z-index: 3;
-  left: 18px;
-  bottom: 10px;
-  margin: 0;
-  font-size: 11px;
-  letter-spacing: 0.08em;
-  color: #8fb9a6;
-  pointer-events: none;
-  text-shadow: 0 1px 8px #000;
+  display: none;
 }
 
 .scene-fps {
@@ -684,12 +688,14 @@ html[data-scene-theme="light"] #page-business.scene-app button {
   flex: 0 0 180px;
   height: 180px;
   display: grid;
-  grid-template-columns: 1.4fr 1.1fr 1.1fr 0.9fr;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.1fr) minmax(0, 1.1fr) minmax(0, 0.9fr);
   gap: 0;
   border-top: 1px solid #163328;
-  background: color-mix(in srgb, #07110d 88%, transparent);
+  background: color-mix(in srgb, #07110d 92%, transparent);
   backdrop-filter: blur(8px);
   min-height: 0;
+  overflow-x: hidden;
+  overflow-y: hidden;
 }
 
 html[data-scene-theme="light"] .instrument-dock {
@@ -700,8 +706,9 @@ html[data-scene-theme="light"] .instrument-dock {
 .instrument-dock .inst {
   min-width: 0;
   min-height: 0;
-  overflow: auto;
-  padding: 8px 10px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 6px 8px;
   border-right: 1px solid #163328;
 }
 
@@ -727,22 +734,22 @@ html[data-scene-theme="light"] .instrument-dock h3 {
 }
 
 .instrument-dock .hint {
-  margin: 2px 0 6px;
-  font-size: 10px;
-  color: #6f8f80;
+  display: none;
 }
 
 #instrument-forms {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
 }
 
 #page-business.scene-app .job {
-  padding: 6px 8px;
-  gap: 4px;
+  padding: 2px 0;
+  gap: 2px;
   background: transparent;
-  border: 1px solid #163328;
+  border: 0;
 }
 
 #page-business.scene-app label {
@@ -752,12 +759,26 @@ html[data-scene-theme="light"] .instrument-dock h3 {
 }
 
 #page-business.scene-app pre {
-  min-height: 2.4em;
-  max-height: 72px;
-  overflow: auto;
+  min-height: 0;
+  max-height: 86px;
+  overflow-x: hidden;
+  overflow-y: auto;
   font-size: 10px;
   color: inherit;
   background: transparent;
+}
+
+#page-business.scene-app {
+  overflow: hidden;
+}
+
+#instrument-forms input,
+#instrument-forms button {
+  max-width: 100%;
+}
+
+#page-business.scene-app .task-row {
+  overflow: hidden;
 }
 
 #page-business.scene-app .history-head {

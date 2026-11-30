@@ -1,5 +1,6 @@
 import { asRecord, isTaskDone, taskFromPayload } from "../task_view.ts";
 import type { SceneHub, SceneHubKind } from "./types.ts";
+import { formatClock } from "./clock.ts";
 
 const stepTitle: Record<string, string> = {
   accepted: "排队",
@@ -39,6 +40,8 @@ type RawStep = {
   runStatus: string;
   statuses: string[];
   message: string;
+  startedAt: string;
+  completedAt: string;
 };
 
 function readSteps(task: Record<string, unknown> | null): RawStep[] {
@@ -65,6 +68,8 @@ function readSteps(task: Record<string, unknown> | null): RawStep[] {
       runStatus: typeof row.run_status === "string" ? row.run_status : "",
       statuses,
       message: typeof row.message === "string" ? row.message : "",
+      startedAt: typeof row.started_at === "string" ? row.started_at : "",
+      completedAt: typeof row.completed_at === "string" ? row.completed_at : "",
     });
   }
   return rows;
@@ -100,7 +105,7 @@ export function hubsFromTask(value: unknown): SceneHub[] {
   const processStatus = typeof task?.process_status === "string" ? task.process_status : "";
   const taskId = typeof task?.task_id === "string" ? task.task_id : "";
   if (task === null || (taskId === "" && runStatus === "" && rows.length === 0)) {
-    return [];
+    return unlitHubs();
   }
   const done = isTaskDone(value);
   const failed = done && (processStatus === "failed" || processStatus === "system_error" || processStatus === "cancelled" || (typeof task.error_code === "number" && task.error_code !== 0));
@@ -124,14 +129,16 @@ export function hubsFromTask(value: unknown): SceneHub[] {
       title: "排队",
       lit: accepted,
       kind: kindFor(accepted, queuedNow, false),
-      detail: queuedNow ? "run_status queued" : (taskId !== "" ? `task_id ${taskId}` : ""),
+      detail: queuedNow ? "queued" : (statusTime(hasStep(rows, "accepted")) || (taskId !== "" ? shortId(taskId) : "")),
+      hint: queuedNow ? "run_status queued" : "",
     },
     {
       id: "arguments_validated",
       title: "参数校验",
       lit: validated || prepFailed,
       kind: kindFor(validated || prepFailed, false, prepFailed && !validated),
-      detail: hasStatus(rows, "arguments_validated") ? "arguments_validated" : "",
+      detail: hasStatus(rows, "arguments_validated") ? "arguments_validated" : (prepFailed ? "preparation_failed" : ""),
+      hint: "",
     },
     {
       id: "input_staged",
@@ -139,31 +146,91 @@ export function hubsFromTask(value: unknown): SceneHub[] {
       lit: staged || prepFailed,
       kind: kindFor(staged || prepFailed, false, prepFailed && !staged),
       detail: hasStatus(rows, "input_staged") ? "input_staged" : (prepFailed ? "preparation_failed" : ""),
+      hint: prepFailed ? messageOf(rows, "input_preparation") : "",
     },
     {
       id: "cli_execution",
       title: "推理",
       lit: inferStarted || inferErr,
       kind: kindFor(inferStarted || inferErr, inferWait || (runStatus === "running" && !done && inferStarted), inferErr),
-      detail: inferRow?.message || (runStatus === "running" ? "run_status running" : ""),
+      detail: inferCode(inferRow, runStatus),
+      hint: inferRow?.message || "",
     },
     {
       id: "artifact_collection",
       title: "产物整理",
       lit: collectLit,
       kind: kindFor(collectLit, false, hasStatus(rows, "inspection_failed") || hasStatus(rows, "err_artifacts_found") || hasStatus(rows, "no_cif_files")),
-      detail: collect?.message || collect?.statuses.map(titleForStatus).join(" · ") || "",
+      detail: collect?.statuses[collect.statuses.length - 1] || "",
+      hint: collect?.message || "",
     },
     {
       id: "finished",
       title: "完成",
       lit: finished,
       kind: kindFor(finished, false, failed),
-      detail: finished ? `${runStatus} ${processStatus}`.trim() : "",
+      detail: finished ? `${runStatus}${processStatus !== "" ? " " + processStatus : ""}`.trim() : "",
+      hint: "",
     },
   ];
   if (claimed && runStatus === "running" && !inferStarted) {
     hubs[0].kind = hubs[0].lit ? "ok" : "";
   }
   return hubs;
+}
+
+export const HUB_ORDER = ["accepted", "arguments_validated", "input_staged", "cli_execution", "artifact_collection", "finished"] as const;
+
+export function unlitHubs(): SceneHub[] {
+  const titles = ["排队", "参数校验", "输入落盘", "推理", "产物整理", "完成"];
+  return HUB_ORDER.map((id, i) => ({ id, title: titles[i], lit: false, kind: "" as const, detail: "", hint: "" }));
+}
+
+export function shortId(taskId: string): string {
+  return taskId.length > 8 ? taskId.slice(0, 8) : taskId;
+}
+
+export function lastHubIdFromTask(value: unknown): string {
+  let last = "";
+  for (const hub of hubsFromTask(value)) {
+    if (hub.lit) {
+      last = hub.id;
+    }
+  }
+  return last;
+}
+
+export function lastHubIdFromSummary(runStatus: string, processStatus = ""): { hubId: string; kind: SceneHubKind } {
+  if (runStatus === "queued") {
+    return { hubId: "accepted", kind: "wait" };
+  }
+  if (runStatus === "done") {
+    const failed = processStatus === "failed" || processStatus === "system_error" || processStatus === "cancelled";
+    return { hubId: "finished", kind: failed ? "err" : "ok" };
+  }
+  if (runStatus === "running") {
+    return { hubId: "", kind: "wait" };
+  }
+  return { hubId: "", kind: "" };
+}
+
+function statusTime(row: RawStep | undefined): string {
+  if (row === undefined) {
+    return "";
+  }
+  return formatClock(row.completedAt || row.startedAt);
+}
+
+function messageOf(rows: RawStep[], step: string): string {
+  return hasStep(rows, step)?.message ?? "";
+}
+
+function inferCode(row: RawStep | undefined, runStatus: string): string {
+  if (row && row.statuses.length > 0) {
+    return row.statuses[row.statuses.length - 1];
+  }
+  if (runStatus === "running") {
+    return "running";
+  }
+  return "";
 }

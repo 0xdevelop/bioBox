@@ -46,7 +46,7 @@
               <button type="button" id="scene-reset" hidden>重置视角</button>
             </div>
           </header>
-          <p id="scene-caption" class="scene-caption"></p>
+          <p id="scene-caption" class="scene-caption" hidden></p>
           <p id="scene-fps" class="scene-fps" hidden>FPS —</p>
         </div>
         <div id="instrument-dock" class="instrument-dock">
@@ -74,18 +74,15 @@
               <h2>任务流</h2>
               <button id="refresh-tasks" type="button">刷新</button>
             </div>
-            <p class="hint">只列出当前登录账号的任务，最多 50 条。</p>
             <div id="task-list" class="task-list"></div>
             <pre id="task-detail"></pre>
           </section>
           <section class="inst inst-log">
             <h2>运行日志</h2>
-            <p class="hint">来自 task.artifact 的 run.log 尾部，没有则留空。</p>
             <pre id="instrument-log"></pre>
           </section>
           <section class="inst inst-resource">
             <h2>资源</h2>
-            <p class="hint">只显示已查询到的真实状态，无 GPU 假数据。</p>
             <pre id="instrument-resource">未查询</pre>
           </section>
         </div>

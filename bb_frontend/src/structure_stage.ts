@@ -6,7 +6,8 @@ import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import {
   assignSecondary, buildCartoonGeometry, collectResidues, parseSecondaryRecords, secondaryCounts, splitSegments,
-  type CartoonBreak, type CartoonResidue, type SecondaryRecords, type SecondarySource, type SecondaryType,
+  type CartoonBreak, type CartoonResidue, type SecondaryRecords, type SecondarySource, type SecondaryType, type CartoonStyle,
+  DEFAULT_CARTOON_STYLE,
 } from "./structure_cartoon";
 
 export { parseSecondaryRecords };
@@ -74,6 +75,10 @@ export type StructureStageOptions = {
   background?: string | null;
   alpha?: boolean;
   cameraDistance?: number;
+  displayFill?: number;
+  cartoonStyle?: CartoonStyle;
+  bloomStrength?: number;
+  ribbonEmissive?: string;
 };
 
 export function createStructureStage(host: HTMLElement, onError: (message: string) => void, options: StructureStageOptions = {}) {
@@ -96,7 +101,7 @@ export function createStructureStage(host: HTMLElement, onError: (message: strin
   host.replaceChildren(renderer.domElement);
   const bloom = options.bloom === true;
   const composer = bloom ? new EffectComposer(renderer) : null;
-  const bloomPass = bloom ? new UnrealBloomPass(new THREE.Vector2(1, 1), 0.55, 0.35, 0.82) : null;
+  const bloomPass = bloom ? new UnrealBloomPass(new THREE.Vector2(1, 1), options.bloomStrength ?? 0.55, 0.45, 0.62) : null;
   if (composer && bloomPass) {
     composer.addPass(new RenderPass(scene, camera));
     composer.addPass(bloomPass);
@@ -182,7 +187,15 @@ export function createStructureStage(host: HTMLElement, onError: (message: strin
   }
   function update(next: StructureSnapshot): CartoonSummary {
     clear();
-    const { center, scale } = displayTransform(next.atoms);
+    const transform = displayTransform(next.atoms);
+    const center = transform.center;
+    let scale = transform.scale;
+    if (typeof options.displayFill === "number" && options.displayFill > 0) {
+      const dist = camera.position.length();
+      const half = dist * Math.tan((camera.fov * Math.PI) / 360);
+      const originalRadius = 13 / transform.scale;
+      scale = (options.displayFill * half) / originalRadius;
+    }
     if (next.links.some(([i, j]) => !next.atoms[i] || !next.atoms[j] || i === j)) throw new Error("无效 Cα 连接索引");
     snapshot = next; rotating = next.rotating;
     const representation: StructureRepresentation = next.representation || "cartoon";
@@ -245,14 +258,14 @@ export function createStructureStage(host: HTMLElement, onError: (message: strin
     }
     if (representation === "cartoon") {
       const residueColor = (r: number) => colorMode === "ss" ? new THREE.Color(SECONDARY_COLORS[assignment.ss[r]]) : atomColor(residues[r].caIndex);
-      for (const data of buildCartoonGeometry(residues, segments, assignment.ss, toDisplay, scale, residueColor)) {
+      for (const data of buildCartoonGeometry(residues, segments, assignment.ss, toDisplay, scale, residueColor, options.cartoonStyle ?? DEFAULT_CARTOON_STYLE)) {
         const geometry = new THREE.BufferGeometry();
         geometry.setAttribute("position", new THREE.BufferAttribute(data.positions, 3));
         geometry.setAttribute("color", new THREE.BufferAttribute(data.colors, 3));
         geometry.setIndex(new THREE.BufferAttribute(data.indices, 1));
         geometry.computeVertexNormals(); geometry.computeBoundingSphere();
-        const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.38, metalness: 0.12,
-          emissive: new THREE.Color("#06231a"), side: THREE.DoubleSide }));
+        const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.32, metalness: 0.08,
+          emissive: new THREE.Color(options.ribbonEmissive ?? "#06231a"), emissiveIntensity: options.ribbonEmissive ? 0.65 : 0.25, side: THREE.DoubleSide }));
         mesh.userData = { residueBySample: data.residueBySample, ringSize: data.ringSize };
         molecule.add(mesh); ribbons.push(mesh);
       }

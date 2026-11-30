@@ -1,5 +1,7 @@
 import { asRecord, taskFromPayload } from "../task_view.ts";
-import type { SceneSource } from "./types.ts";
+import type { SceneHistoryLine, SceneHubKind, SceneSource, SceneTaskSummary } from "./types.ts";
+import { lastHubIdFromSummary, shortId } from "./hubs.ts";
+import { bandToken } from "./clock.ts";
 
 function parseRecord(value: unknown): Record<string, unknown> | null {
   const rec = asRecord(value);
@@ -90,37 +92,68 @@ export function sourcesFromTask(value: unknown): SceneSource[] {
 
 export function bandLinesFromTask(value: unknown, extras: { logTail?: string[]; sequence?: string; useMsa?: boolean | null }): string[] {
   const task = taskFromPayload(value);
-  const lines: string[] = [];
   if (task === null) {
     return ["IDLE"];
   }
+  const run = typeof task.run_status === "string" ? task.run_status : "";
+  const keys: string[] = [];
   const method = typeof task.method === "string" ? task.method : "";
   const taskId = typeof task.task_id === "string" ? task.task_id : "";
-  const run = typeof task.run_status === "string" ? task.run_status : "";
   const proc = typeof task.process_status === "string" ? task.process_status : "";
   if (method !== "") {
-    lines.push(method.toUpperCase());
+    keys.push(method.toUpperCase());
   }
   if (taskId !== "") {
-    lines.push(`task ${taskId}`);
+    keys.push(shortId(taskId));
   }
   if (run !== "") {
-    lines.push(`run_status ${run}${proc !== "" ? ` / ${proc}` : ""}`);
-  }
-  if (typeof task.progress === "number") {
-    lines.push(`progress ${task.progress}`);
+    keys.push(proc !== "" ? `${run}/${proc}` : run);
   }
   if (typeof extras.useMsa === "boolean") {
-    lines.push(`use_msa ${extras.useMsa}`);
+    keys.push(`use_msa ${extras.useMsa}`);
   }
   if (extras.sequence) {
-    lines.push(extras.sequence);
+    keys.push(bandToken(extras.sequence, 24));
   }
-  for (const line of extras.logTail ?? []) {
-    const text = line.trim();
-    if (text !== "") {
-      lines.push(text.slice(0, 140));
+  const logs = (extras.logTail ?? []).map((line) => bandToken(line, 32)).filter((line) => line !== "");
+  // Running: fill the band with live log tail. Done: keep short keys plus a few log/file names, no full paths.
+  const lines = run === "running" || run === "queued" ? [...keys, ...logs] : [...keys, ...logs.slice(-8)];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const line of lines) {
+    const token = bandToken(line, 32);
+    if (token === "" || seen.has(token)) {
+      continue;
     }
+    seen.add(token);
+    out.push(token);
   }
-  return lines.length > 0 ? lines : ["IDLE"];
+  return out.length > 0 ? out : ["IDLE"];
+}
+
+export function historyLinesFromTasks(
+  tasks: SceneTaskSummary[],
+  currentId: string,
+  lastHubByTaskId: Record<string, string> = {},
+): SceneHistoryLine[] {
+  return tasks.map((task) => {
+    const fromGet = lastHubByTaskId[task.taskId];
+    const inferred = lastHubIdFromSummary(task.runStatus, task.processStatus);
+    const hubId = fromGet && fromGet !== "" ? fromGet : inferred.hubId;
+    let kind: SceneHubKind = inferred.kind;
+    if (fromGet && fromGet !== "" && task.runStatus === "running") {
+      kind = "wait";
+    }
+    const label = [task.method !== "" ? task.method : "task", shortId(task.taskId)].filter(Boolean).join(" ");
+    return {
+      taskId: task.taskId,
+      method: task.method,
+      label,
+      runStatus: task.runStatus,
+      processStatus: task.processStatus,
+      hubId,
+      kind,
+      current: currentId !== "" && task.taskId === currentId,
+    };
+  });
 }

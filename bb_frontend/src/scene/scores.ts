@@ -59,18 +59,45 @@ export function confidencePathForSample(artifacts: ArtifactInfo[], cifPath: stri
   return hit?.path ?? null;
 }
 
-export function spectrumFromArtifacts(artifacts: ArtifactInfo[], scoresByPath: Record<string, Record<string, number>>): SceneSpectrumItem[] {
+export function weightFromScoresOrSize(scores: Record<string, number>, size: number, maxSize: number): number {
+  if (typeof scores.plddt === "number" && Number.isFinite(scores.plddt)) {
+    return Math.min(1, Math.max(0.12, scores.plddt / 100));
+  }
+  if (typeof scores.ptm === "number" && Number.isFinite(scores.ptm)) {
+    return Math.min(1, Math.max(0.12, scores.ptm));
+  }
+  if (typeof scores.ranking_score === "number" && Number.isFinite(scores.ranking_score)) {
+    return Math.min(1, Math.max(0.12, scores.ranking_score));
+  }
+  if (maxSize > 0 && size > 0) {
+    return 0.16 + 0.84 * (size / maxSize);
+  }
+  return 0.22;
+}
+
+export function spectrumFromArtifacts(
+  artifacts: ArtifactInfo[],
+  scoresByPath: Record<string, Record<string, number>> = {},
+  taskId = "",
+  current = false,
+): SceneSpectrumItem[] {
+  const maxSize = artifacts.reduce((max, item) => Math.max(max, item.size || 0), 0);
   return artifacts
-    .filter((item) => item.kind === "cif" || item.kind === "pdb" || item.path.endsWith(".cif") || item.path.endsWith(".pdb"))
+    .filter((item) => item.path !== "")
     .map((item) => {
-      const scores = scoresByPath[item.path] ?? {};
+      const scores = scoresByPath[item.path] ?? scoresByPath[`${taskId}::${item.path}`] ?? {};
+      const kind = item.kind || (item.path.endsWith(".pdb") ? "pdb" : item.path.endsWith(".cif") ? "cif" : item.path.endsWith(".json") ? "json" : item.path.endsWith(".log") ? "log" : "");
       return {
-        id: item.path,
+        id: taskId !== "" ? `${taskId}::${item.path}` : item.path,
+        taskId,
         path: item.path,
         label: sampleLabel(item.path),
-        kind: item.kind || (item.path.endsWith(".pdb") ? "pdb" : "cif"),
+        kind,
         scoreText: formatScores(scores),
         scores,
+        size: item.size || 0,
+        weight: weightFromScoresOrSize(scores, item.size || 0, maxSize),
+        current,
       };
     });
 }

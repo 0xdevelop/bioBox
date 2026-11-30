@@ -4,7 +4,8 @@ import { canManage, clearVerifiedRole, rememberVerifiedRole } from "./access.ts"
 import { pxdesignDefaultFile, protenixDefaultFile } from "./generated_test_data.ts";
 import { pathForPage, routeFromPath, type AppPage } from "./routes.ts";
 import { planSubmit, withOfficialRuntimeArgs } from "./submit_args.ts";
-import { buildSceneState } from "./scene/from_task.ts";
+import { buildSceneState, type HistoryBundle } from "./scene/from_task.ts";
+import { lastHubIdFromTask } from "./scene/hubs.ts";
 import { mountDispatchScene } from "./scene/mount.ts";
 import { confidencePathForSample, logTailFromText, scoresFromConfidence } from "./scene/scores.ts";
 import type { SceneThemeName } from "./scene/types.ts";
@@ -142,6 +143,8 @@ type StageBinding = {
   listedTasks: Record<string, unknown>[];
   resourceNote: string;
   inputHint: unknown;
+  historyByTask: Record<string, ReturnType<typeof artifactsFromPayload>>;
+  lastHubByTaskId: Record<string, string>;
 };
 
 const stageBinding: StageBinding = {
@@ -156,12 +159,14 @@ const stageBinding: StageBinding = {
   listedTasks: [],
   resourceNote: "未查询",
   inputHint: null,
+  historyByTask: {},
+  lastHubByTaskId: {},
 };
 
 let sceneTheme: SceneThemeName = "dark";
 const dispatchScene = mountDispatchScene(sceneRoot, sceneNucleus, sceneCanvas, {
-  onSelectSpectrum(path) {
-    void selectSpectrum(path);
+  onSelectSpectrum(path, taskId) {
+    void selectSpectrum(path, taskId);
   },
   onError(message) {
     sceneCaption.textContent = message;
@@ -187,6 +192,15 @@ function mergeInputHint(value: unknown, hint: unknown): unknown {
   return { ...inner, input_payload: hint };
 }
 
+
+function historyBundlesFromCache(): HistoryBundle[] {
+  const bundles: HistoryBundle[] = [];
+  for (const [taskId, artifacts] of Object.entries(stageBinding.historyByTask)) {
+    bundles.push({ taskId, artifacts, scoresByPath: stageBinding.scoresByPath });
+  }
+  return bundles;
+}
+
 function publishScene(): void {
   const state = buildSceneState({
     theme: sceneTheme,
@@ -199,30 +213,42 @@ function publishScene(): void {
     structureAtomCount: stageBinding.structureAtomCount,
     selectedSpectrumId: stageBinding.selectedSpectrumId,
     resourceNote: stageBinding.resourceNote,
+    historyBundles: historyBundlesFromCache(),
+    lastHubByTaskId: stageBinding.lastHubByTaskId,
   });
   dispatchScene.setState(state);
-  sceneCaption.textContent = state.caption;
+  sceneCaption.textContent = "";
   sceneReset.hidden = state.structure === null;
   instrumentLog.textContent = state.logLines.length > 0 ? state.logLines.join("\n") : "";
   instrumentResource.textContent = state.resourceNote;
   renderSceneMetrics(state.metrics);
 }
 
-function renderSceneMetrics(metrics: { tasks: number; running: number; queued: number; done: number; failed: number }): void {
-  const rows: Array<[string, string]> = [
-    ["TASKS", String(metrics.tasks)],
-    ["RUNNING", String(metrics.running)],
-    ["QUEUED", String(metrics.queued)],
-    ["DONE", String(metrics.done)],
-    ["FAILED", String(metrics.failed)],
+function renderSceneMetrics(metrics: { tasks: number; running: number; queued: number; done: number; failed: number; currentId: string; currentMethod: string; currentStatus: string; elapsed: string; lastCompletedAt: string }): void {
+  const rows: Array<[string, string, boolean]> = [
+    ["TASKS", String(metrics.tasks), false],
+    ["RUNNING", String(metrics.running), false],
+    ["QUEUED", String(metrics.queued), false],
+    ["DONE", String(metrics.done), false],
+    ["FAILED", String(metrics.failed), false],
   ];
+  const currentBits = [metrics.currentId, metrics.currentMethod, metrics.currentStatus, metrics.elapsed !== "" ? metrics.elapsed : ""].filter((bit) => bit !== "");
+  if (currentBits.length > 0) {
+    rows.push(["CURRENT", currentBits.join("  ·  "), true]);
+  }
+  if (metrics.lastCompletedAt !== "") {
+    rows.push(["LAST DONE", metrics.lastCompletedAt, true]);
+  }
   sceneMetrics.replaceChildren();
-  for (const [title, value] of rows) {
+  for (const [title, value, wide] of rows) {
     const item = document.createElement("div");
     const dt = document.createElement("dt");
     dt.textContent = title;
     const dd = document.createElement("dd");
     dd.textContent = value;
+    if (wide) {
+      dd.className = "metric-wide";
+    }
     item.append(dt, dd);
     sceneMetrics.append(item);
   }
@@ -238,7 +264,14 @@ function bindTaskToStage(taskId: string, value: unknown): void {
     stageBinding.selectedSpectrumId = "";
   }
   stageBinding.taskValue = value;
+  const last = lastHubIdFromTask(value);
+  if (last !== "" && taskId !== "") {
+    stageBinding.lastHubByTaskId[taskId] = last;
+  }
   publishScene();
+  if (taskId !== "") {
+    void refreshTaskLog(taskId);
+  }
 }
 
 function clearStructure(): void {
@@ -340,6 +373,9 @@ async function loadStageArtifacts(taskId: string, autoShow: boolean): Promise<vo
   }
   const artifacts = artifactsFromPayload(outcome.value);
   stageBinding.artifacts = artifacts;
+  if (taskId !== "") {
+    stageBinding.historyByTask[taskId] = artifacts;
+  }
   const paths = structurePaths(artifacts);
   structureSelect.replaceChildren();
   if (paths.length === 0) {
@@ -366,15 +402,18 @@ async function loadStageArtifacts(taskId: string, autoShow: boolean): Promise<vo
   }
 }
 
-async function selectSpectrum(path: string): Promise<void> {
-  if (stageBinding.taskId === "" || path === "") {
+async function selectSpectrum(path: string, taskId = ""): Promise<void> {
+  const id = taskId !== "" ? taskId : stageBinding.taskId;
+  if (id === "" || path === "") {
     return;
   }
-  stageBinding.selectedSpectrumId = sampleIdForPath(path);
+  stageBinding.selectedSpectrumId = `${id}::${path}`;
   publishScene();
   if (path.endsWith(".cif") || path.endsWith(".pdb")) {
-    structureSelect.value = path;
-    await showStructure(stageBinding.taskId, path);
+    if (id !== stageBinding.taskId) {
+      // Keep the current binding; only swap the nucleus sample.
+    }
+    await showStructure(id, path);
   }
 }
 
@@ -680,6 +719,48 @@ async function submitJob(job: JobView, output: HTMLElement, file: File | null): 
   }
 }
 
+
+async function hydrateHistory(tasks: Record<string, unknown>[]): Promise<void> {
+  for (const row of tasks) {
+    const taskId = typeof row.task_id === "string" ? row.task_id : "";
+    const status = typeof row.run_status === "string" ? row.run_status : "";
+    if (taskId === "") {
+      continue;
+    }
+    if (status === "done" && stageBinding.historyByTask[taskId] === undefined) {
+      const outcome = await callTool("task.artifacts", { task_id: taskId });
+      stageBinding.historyByTask[taskId] = outcome.isError ? [] : artifactsFromPayload(outcome.value);
+    }
+    if (status === "running" && stageBinding.lastHubByTaskId[taskId] === undefined) {
+      const outcome = await callTool("task.get", { task_id: taskId });
+      if (!outcome.isError) {
+        const last = lastHubIdFromTask(outcome.value);
+        if (last !== "") {
+          stageBinding.lastHubByTaskId[taskId] = last;
+        }
+      }
+    }
+  }
+  publishScene();
+}
+
+async function refreshTaskLog(taskId: string): Promise<void> {
+  const outcome = await callTool("task.artifacts", { task_id: taskId });
+  const cached = stageBinding.historyByTask[taskId] ?? stageBinding.artifacts;
+  const artifacts = outcome.isError ? cached : artifactsFromPayload(outcome.value);
+  if (!outcome.isError) {
+    stageBinding.historyByTask[taskId] = artifacts;
+    if (taskId === stageBinding.taskId) {
+      stageBinding.artifacts = artifacts;
+    }
+  }
+  if (artifacts.length === 0) {
+    return;
+  }
+  await loadRunLog(taskId, artifacts);
+  publishScene();
+}
+
 async function refreshSceneMetrics(): Promise<void> {
   if (!hasSession()) {
     return;
@@ -710,6 +791,7 @@ async function loadTaskList(): Promise<void> {
     stageBinding.listedTasks = listed;
     publishScene();
     renderTaskList(listed);
+    void hydrateHistory(listed);
   } catch (error: unknown) {
     if (handleAuthFailure(error)) {
       return;

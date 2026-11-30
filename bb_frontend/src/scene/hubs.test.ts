@@ -2,6 +2,11 @@ import { describe, expect, test } from "bun:test";
 import { hubsFromTask } from "./hubs.ts";
 import { sourcesFromTask } from "./sources.ts";
 import { scoresFromConfidence, formatScores, spectrumFromArtifacts, logTailFromText } from "./scores.ts";
+import { weightFromScoresOrSize } from "./scores.ts";
+import { bandToken } from "./clock.ts";
+import { historyLinesFromTasks } from "./sources.ts";
+import { lastHubIdFromSummary } from "./hubs.ts";
+
 import { buildSceneState, metricsFromTasks, taskSummaryFromPayload } from "./from_task.ts";
 
 const doneTask = {
@@ -25,9 +30,11 @@ const doneTask = {
 };
 
 describe("hubsFromTask", () => {
-  test("empty input yields no hubs", () => {
-    expect(hubsFromTask(null)).toEqual([]);
-    expect(hubsFromTask({})).toEqual([]);
+  test("empty input yields unlit pipeline anchors", () => {
+    const hubs = hubsFromTask(null);
+    expect(hubs).toHaveLength(6);
+    expect(hubs.every((h) => !h.lit && h.kind === "")).toBe(true);
+    expect(hubsFromTask({}).every((h) => !h.lit)).toBe(true);
   });
 
   test("queued task lights only queue, not inference", () => {
@@ -78,6 +85,8 @@ describe("hubsFromTask", () => {
       ["产物整理", "ok"],
       ["完成", "ok"],
     ]);
+    expect(hubs.every((h) => !h.detail.includes("仅检查") && !h.detail.includes("CLI 调用") && !h.detail.includes("清入") && !h.detail.includes("进入 CLI"))).toBe(true);
+    expect(hubs.find((h) => h.id === "artifact_collection")?.hint).toBe("仅检查产物存在性");
   });
 });
 
@@ -121,9 +130,12 @@ describe("buildSceneState", () => {
       currentValue: null,
     });
     expect(state.idle).toBe(true);
+    expect(state.mode).toBe("idle");
     expect(state.bandLines).toEqual(["IDLE"]);
-    expect(state.caption).toContain("IDLE");
+    expect(state.caption).toBe("");
     expect(state.metrics.done).toBe(1);
+    expect(state.history).toHaveLength(1);
+    expect(state.history[0]?.hubId).toBe("finished");
   });
 
   test("done current task carries sources and metrics", () => {
@@ -135,6 +147,7 @@ describe("buildSceneState", () => {
       structureAtomCount: 51,
     });
     expect(state.idle).toBe(false);
+    expect(state.mode).toBe("done");
     expect(state.hubs.every((h) => h.lit)).toBe(true);
     expect(state.structure?.atomCount).toBe(51);
     expect(state.bandLines.some((line) => line.includes("use_msa false"))).toBe(true);
@@ -157,4 +170,34 @@ test("sources and scores > parses string input_payload from task.get", () => {
   expect(sources[0]?.kind).toBe("protein");
   expect(sources[0]?.detail).toContain("AAAAAAAAAA");
   expect(sources[0]?.detail).toContain("10 aa");
+});
+test("band tokens keep filenames and drop paths", () => {
+  expect(bandToken("output/ten_alanine_ui/seed_101/predictions/ten_alanine_ui_sample_0.cif")).toBe("ten_alanine_ui_sample_0.cif");
+  expect(bandToken("task ea361473-f13f-46a2-bdd1-6f745f7060aa")).toBe("task ea361473");
+});
+
+test("history lines map list statuses to last known hub without inventing running steps", () => {
+  expect(lastHubIdFromSummary("queued").hubId).toBe("accepted");
+  expect(lastHubIdFromSummary("running").hubId).toBe("");
+  expect(lastHubIdFromSummary("done", "success").hubId).toBe("finished");
+  expect(lastHubIdFromSummary("done", "cancelled").kind).toBe("err");
+  const lines = historyLinesFromTasks([
+    { taskId: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", method: "protenix", runStatus: "done", processStatus: "success", progress: 100, progressMessage: "", createdAt: "", startedAt: "", completedAt: "", errorMessage: "", errorCode: 0 },
+    { taskId: "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee", method: "protenix", runStatus: "queued", processStatus: "", progress: 0, progressMessage: "", createdAt: "", startedAt: "", completedAt: "", errorMessage: "", errorCode: 0 },
+  ], "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+  expect(lines[0]?.current).toBe(true);
+  expect(lines[0]?.hubId).toBe("finished");
+  expect(lines[1]?.hubId).toBe("accepted");
+});
+
+test("spectrum includes all artifact files and weights real scores", () => {
+  const items = spectrumFromArtifacts([
+    { path: "output/a/ten_sample_0.cif", name: "ten_sample_0.cif", kind: "cif", size: 100, content_type: "chemical/x-cif" },
+    { path: "run.log", name: "run.log", kind: "log", size: 50, content_type: "text/plain" },
+  ], { "output/a/ten_sample_0.cif": { plddt: 80 } }, "t1", true);
+  expect(items).toHaveLength(2);
+  expect(items[0]?.weight).toBeCloseTo(0.8);
+  expect(items[0]?.current).toBe(true);
+  expect(items[1]?.label).toBe("run.log");
+  expect(weightFromScoresOrSize({}, 50, 100)).toBeCloseTo(0.16 + 0.84 * 0.5);
 });
