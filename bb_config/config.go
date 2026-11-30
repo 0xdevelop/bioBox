@@ -415,6 +415,10 @@ func generateDefaultConfig() *FileConfig {
 	// 相对可执行文件目录解析，跟随安装前缀，不写死 /bioBox。
 	fileCfg.CliCfg.Protenix.Binary = "./runtime/protenix/bin/protenix-run"
 	fileCfg.CliCfg.PXDesign.Binary = "./runtime/pxdesign/bin/pxdesign-run"
+	// DefaultCLIConfig stays resource-empty for unit tests; generated install
+	// defaults include the documented 5+11 pin with download disabled.
+	fileCfg.CliCfg.Protenix.Resources = defaultProtenixResources()
+	fileCfg.CliCfg.PXDesign.Resources = defaultPXDesignResources()
 	return fileCfg
 }
 

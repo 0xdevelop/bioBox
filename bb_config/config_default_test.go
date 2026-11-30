@@ -34,6 +34,28 @@ func TestGenerateDefaultConfigUsesLocalPortsAndRelativeRuntimes(t *testing.T) {
 	if strings.Contains(cfg.CliCfg.Protenix.Binary, "/bioBox/") {
 		t.Fatal("generated config must not hardcode /bioBox")
 	}
+	if cfg.CliCfg.Protenix.Resources == nil || !cfg.CliCfg.Protenix.Resources.Enabled || cfg.CliCfg.Protenix.Resources.Download.DownloadEnabled {
+		t.Fatal("generated protenix resources must be enabled with download disabled")
+	}
+	if len(cfg.CliCfg.Protenix.Resources.Files) != 5 {
+		t.Fatalf("protenix resource files %d", len(cfg.CliCfg.Protenix.Resources.Files))
+	}
+	if cfg.CliCfg.PXDesign.Resources == nil || !cfg.CliCfg.PXDesign.Resources.Enabled || cfg.CliCfg.PXDesign.Resources.Download.DownloadEnabled {
+		t.Fatal("generated pxdesign resources must be enabled with download disabled")
+	}
+	if len(cfg.CliCfg.PXDesign.Resources.Files) != 11 {
+		t.Fatalf("pxdesign resource files %d", len(cfg.CliCfg.PXDesign.Resources.Files))
+	}
+}
+
+func TestDefaultCLIConfigStaysResourceEmpty(t *testing.T) {
+	cfg := DefaultCLIConfig()
+	if cfg.Protenix.Resources != nil || cfg.PXDesign.Resources != nil {
+		t.Fatal("DefaultCLIConfig must stay resource-empty")
+	}
+	if cfg.Protenix.Binary != "" || cfg.PXDesign.Binary != "" {
+		t.Fatal("DefaultCLIConfig must keep empty binaries")
+	}
 }
 
 func TestEnsureConfigFileCreatesDefaultWhenMissing(t *testing.T) {
@@ -123,5 +145,11 @@ func TestEnsureConfigFileRoundTripLoad(t *testing.T) {
 	}
 	if !strings.HasSuffix(GlobalConfig.CliCfg.Protenix.Binary, "/runtime/protenix/bin/protenix-run") && GlobalConfig.CliCfg.Protenix.Binary != "./runtime/protenix/bin/protenix-run" {
 		t.Fatalf("loaded protenix binary %s", GlobalConfig.CliCfg.Protenix.Binary)
+	}
+	if GlobalConfig.CliCfg.Protenix.Resources == nil || len(GlobalConfig.CliCfg.Protenix.Resources.Files) != 5 || GlobalConfig.CliCfg.Protenix.Resources.Download.DownloadEnabled {
+		t.Fatal("loaded protenix resources must keep the 5-item pin with download disabled")
+	}
+	if GlobalConfig.CliCfg.PXDesign.Resources == nil || len(GlobalConfig.CliCfg.PXDesign.Resources.Files) != 11 || GlobalConfig.CliCfg.PXDesign.Resources.Download.DownloadEnabled {
+		t.Fatal("loaded pxdesign resources must keep the 11-item pin with download disabled")
 	}
 }
