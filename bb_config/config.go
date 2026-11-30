@@ -138,10 +138,17 @@ func buildYAMLCommentMap(cfg interface{}, parentPath string) yaml.CommentMap {
 					comments = append(comments, " "+line)
 				}
 			}
+			// Empty slices/maps encode as `[]` / `{}`. A line comment on those nodes
+			// can be written as `key # comment: []`, which is not valid YAML.
+			position := yaml.CommentLinePosition
+			switch field.Type.Kind() {
+			case reflect.Slice, reflect.Map:
+				position = yaml.CommentHeadPosition
+			}
 			commentMap[currentPath] = []*yaml.Comment{
 				{
 					Texts:    comments,
-					Position: yaml.CommentLinePosition,
+					Position: position,
 				},
 			}
 		}
@@ -314,6 +321,11 @@ func SaveConfig(file string, content *FileConfig) error {
 
 	if err != nil {
 		return fmt.Errorf("无法编码配置文件 [%s]: %w", file, err)
+	}
+	if ext == ".yaml" || ext == ".yml" || ext == "" {
+		if err = yaml.Unmarshal(buf, &FileConfig{}); err != nil {
+			return fmt.Errorf("无法编码配置文件 [%s]: 生成的 YAML 无法再解析: %w", file, err)
+		}
 	}
 	err = os.WriteFile(file, buf, 0755)
 	if err != nil {

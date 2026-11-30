@@ -97,3 +97,31 @@ func TestEnsureConfigFileRewritesEmptyFile(t *testing.T) {
 		t.Fatalf("empty config was not replaced: %q", raw)
 	}
 }
+
+func TestEnsureConfigFileRoundTripLoad(t *testing.T) {
+	CurrentApp = NewApp(ProjectName, ProjectBundleID, "test", gtbox.RunModeRelease)
+	t.Cleanup(func() { CurrentApp = nil })
+	path := filepath.Join(t.TempDir(), "conf", "config.yaml")
+	if err := EnsureConfigFile(path); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "admin_users #") && !strings.Contains(string(raw), "admin_users:") {
+		t.Fatalf("generated yaml lost the admin_users colon:\n%s", raw)
+	}
+	if err := LoadConfig(path); err != nil {
+		t.Fatalf("generated default config must be loadable: %v", err)
+	}
+	if GlobalConfig == nil || GlobalConfig.ApiCfg == nil || GlobalConfig.ApiCfg.APICfgJsonRPC == nil {
+		t.Fatal("loaded config missing api")
+	}
+	if GlobalConfig.ApiCfg.APICfgJsonRPC.Port != apiPortDefault {
+		t.Fatalf("loaded jsonrpc port %d", GlobalConfig.ApiCfg.APICfgJsonRPC.Port)
+	}
+	if !strings.HasSuffix(GlobalConfig.CliCfg.Protenix.Binary, "/runtime/protenix/bin/protenix-run") && GlobalConfig.CliCfg.Protenix.Binary != "./runtime/protenix/bin/protenix-run" {
+		t.Fatalf("loaded protenix binary %s", GlobalConfig.CliCfg.Protenix.Binary)
+	}
+}
