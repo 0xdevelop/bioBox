@@ -145,12 +145,20 @@ func loadOwnedTaskFromParams(ctx context.Context, params map[string]interface{})
 }
 
 func confinedJobDir(task *bb_ability_task_model.AsyncTask) (string, error) {
-	if task == nil || task.RunStatus != RunStatusDone {
+	if task == nil {
 		return "", errNoArtifactRoot
 	}
 	workRoot, err := configuredWorkRoot()
 	if err != nil {
 		return "", err
+	}
+	// Running/queued jobs may already have a live work_root/<task_id>/run.log.
+	// Only the expected confined path is used; this does not invent files.
+	if task.RunStatus == RunStatusRunning || task.RunStatus == RunStatusQueued {
+		return verifyJobDir(workRoot, task.TaskID, filepath.Join(workRoot, task.TaskID))
+	}
+	if task.RunStatus != RunStatusDone {
+		return "", errNoArtifactRoot
 	}
 	if task.ResultPayload != "" {
 		var payload map[string]interface{}

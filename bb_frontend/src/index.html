@@ -5,6 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="biobox-mcp-port" content="{{BIOBOX_MCP_PORT}}" />
     <title>bioBox</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700;800&family=Noto+Sans+SC:wght@400;500;700&display=swap" />
     <link rel="stylesheet" href="/index.css" />
     <script type="module" src="/index.js"></script>
   </head>
@@ -26,86 +29,90 @@
         </nav>
         <button id="logout-submit" type="button">退出</button>
       </header>
-      <div id="page-business" class="app" hidden>
-        <section class="stage" id="stage" aria-label="业务舞台">
-          <canvas id="flywheel"></canvas>
-          <div id="structure-stage" class="structure-stage" hidden></div>
-          <div class="stage-hud">
-            <p class="stage-caption" id="stage-caption">状态只来自服务端返回。飞轮是舞台气氛，不是计算进度。结构坐标只来自产物，旋转不是折叠过程。</p>
-            <div class="structure-controls" id="structure-controls" hidden>
-              <label>结构产物 <select id="structure-select" disabled></select></label>
-              <button id="structure-reset" type="button">重置视角</button>
-            </div>
-          </div>
-          <div class="flow-rail-wrap" id="dock-rail">
-            <button type="button" class="dock-toggle" data-dock-toggle="dock-rail" aria-expanded="true">流程轨道</button>
-            <div class="dock-body">
-              <canvas id="flow-rail" width="1100" height="150" aria-label="真实任务流程轨道"></canvas>
-              <p class="flow-rail-caption" id="flow-rail-caption">流程轨道尚未绑定任务。</p>
-            </div>
-          </div>
-        </section>
-        <aside class="dock dock-left" id="dock-work">
-          <button type="button" class="dock-toggle" data-dock-toggle="dock-work" aria-expanded="true">提交</button>
-          <div class="dock-body" id="dock-work-body">
-            <section class="work">
-              <form class="job" id="protenix-form" novalidate>
-                <h2>Protenix 结构预测</h2>
-                <label>任务名 <input name="name" value="deca_alanine" /></label>
-                <fieldset class="rows">
-                  <legend>实体（sequences）</legend>
-                  <div id="protenix-entities" class="row-list"></div>
-                  <div class="task-actions">
-                    <button id="protenix-add-entity" type="button">添加实体</button>
-                    <button id="protenix-example" type="button">填入示例：十丙氨酸</button>
-                  </div>
-                </fieldset>
-                <div class="field-grid">
-                  <label>seeds <input name="seeds" value="101" placeholder="101 或 101,102" /></label>
-                  <label>sample <input name="sample" type="number" min="1" step="1" value="1" /></label>
-                </div>
-                <label class="check"><input name="use_msa" type="checkbox" /> use_msa（默认关闭）</label>
-                <button id="submit-protenix" type="submit">提交 flow.protenix.predict</button>
-                <pre id="protenix-output"></pre>
-              </form>
-              <form class="job" id="pxdesign-form" novalidate>
-                <h2>PXDesign 结合体设计</h2>
-                <label>目标结构（PDB/CIF，提交时经 file.upload 上传） <input name="target" type="file" accept=".pdb,.cif" /></label>
-                <p class="file-name" id="pxdesign-file-name"></p>
-                <div class="field-grid">
-                  <label>task_name <input name="task_name" value="pdl1_quick" /></label>
-                  <label>binder_length <input name="binder_length" type="number" min="1" step="1" value="80" /></label>
-                </div>
-                <fieldset class="rows">
-                  <legend>目标链（crop、hotspots 都留空表示整链 all）</legend>
-                  <div id="pxdesign-chains" class="row-list"></div>
-                  <div class="task-actions">
-                    <button id="pxdesign-add-chain" type="button">添加链</button>
-                    <button id="pxdesign-example" type="button">填入示例：PD-L1 / 5o45</button>
-                  </div>
-                </fieldset>
-                <p class="hint">preset 固定 preview（当前受管 runtime 只核准该预设）。</p>
-                <label class="check"><input name="use_msa" type="checkbox" /> use_msa（默认关闭）</label>
-                <button id="submit-pxdesign" type="submit">提交 flow.pxdesign.design</button>
-                <pre id="pxdesign-output"></pre>
-              </form>
-            </section>
-          </div>
-        </aside>
-        <aside class="dock dock-right" id="dock-history">
-          <button type="button" class="dock-toggle" data-dock-toggle="dock-history" aria-expanded="true">任务</button>
-          <div class="dock-body">
-            <section class="history" id="task-history" aria-label="我的任务">
-              <div class="history-head">
-                <h2>我的任务</h2>
-                <button id="refresh-tasks" type="button">刷新</button>
+      <div id="page-business" class="app scene-app" hidden>
+        <div id="scene-root" class="scene-root">
+          <canvas id="scene-canvas" aria-label="折叠调度中心舞台"></canvas>
+          <div id="scene-nucleus" class="scene-nucleus is-empty"></div>
+          <header class="scene-hud">
+            <div class="scene-brand">
+              <div class="scene-title">
+                <h1>bioBox / FOLD DISPATCH</h1>
+                <p id="scene-subtitle">折叠调度中心</p>
               </div>
-              <p class="hint">只列出当前登录账号的任务，最多 50 条。</p>
-              <div id="task-list" class="task-list"></div>
-              <pre id="task-detail"></pre>
-            </section>
-          </div>
-        </aside>
+              <dl id="scene-metrics" class="scene-metrics"></dl>
+            </div>
+            <div class="scene-tools">
+              <button type="button" id="theme-toggle">纸面</button>
+              <button type="button" id="scene-reset" hidden>重置视角</button>
+            </div>
+          </header>
+          <p id="scene-caption" class="scene-caption" hidden></p>
+          <p id="scene-fps" class="scene-fps" hidden>FPS —</p>
+        </div>
+        <div id="instrument-dock" class="instrument-dock">
+          <section class="inst inst-forms">
+            <h2>参数</h2>
+            <div id="instrument-forms">
+              <form class="job" id="protenix-form" novalidate>
+                              <h3>Protenix 结构预测</h3>
+                              <label>任务名 <input name="name" value="deca_alanine" /></label>
+                              <fieldset class="rows">
+                                <legend>实体（sequences）</legend>
+                                <div id="protenix-entities" class="row-list"></div>
+                                <div class="task-actions">
+                                  <button id="protenix-add-entity" type="button">添加实体</button>
+                                  <button id="protenix-example" type="button">填入示例：十丙氨酸</button>
+                                </div>
+                              </fieldset>
+                              <div class="field-grid">
+                                <label>seeds <input name="seeds" value="101" placeholder="101 或 101,102" /></label>
+                                <label>sample <input name="sample" type="number" min="1" step="1" value="1" /></label>
+                              </div>
+                              <label class="check"><input name="use_msa" type="checkbox" /> use_msa（默认关闭）</label>
+                              <button id="submit-protenix" type="submit">提交 flow.protenix.predict</button>
+                              <pre id="protenix-output"></pre>
+                            </form>
+                            <form class="job" id="pxdesign-form" novalidate>
+                              <h3>PXDesign 结合体设计</h3>
+                              <label>目标结构（PDB/CIF，提交时经 file.upload 上传） <input name="target" type="file" accept=".pdb,.cif" /></label>
+                              <p class="file-name" id="pxdesign-file-name"></p>
+                              <div class="field-grid">
+                                <label>task_name <input name="task_name" value="pdl1_quick" /></label>
+                                <label>binder_length <input name="binder_length" type="number" min="1" step="1" value="80" /></label>
+                              </div>
+                              <fieldset class="rows">
+                                <legend>目标链（crop、hotspots 都留空表示整链 all）</legend>
+                                <div id="pxdesign-chains" class="row-list"></div>
+                                <div class="task-actions">
+                                  <button id="pxdesign-add-chain" type="button">添加链</button>
+                                  <button id="pxdesign-example" type="button">填入示例：PD-L1 / 5o45</button>
+                                </div>
+                              </fieldset>
+                              <p class="hint">preset 固定 preview（当前受管 runtime 只核准该预设）。</p>
+                              <label class="check"><input name="use_msa" type="checkbox" /> use_msa（默认关闭）</label>
+                              <button id="submit-pxdesign" type="submit">提交 flow.pxdesign.design</button>
+                              <pre id="pxdesign-output"></pre>
+                            </form>
+            </div>
+          </section>
+          <section class="inst inst-tasks" id="task-history" aria-label="我的任务">
+            <div class="history-head">
+              <h2>任务流</h2>
+              <button id="refresh-tasks" type="button">刷新</button>
+            </div>
+            <div id="task-list" class="task-list"></div>
+            <pre id="task-detail"></pre>
+          </section>
+          <section class="inst inst-log">
+            <h2>运行日志</h2>
+            <pre id="instrument-log"></pre>
+          </section>
+          <section class="inst inst-resource">
+            <h2>资源</h2>
+            <pre id="instrument-resource">未查询</pre>
+          </section>
+        </div>
+        <select id="structure-select" hidden></select>
       </div>
       <div id="page-manage" class="manage" hidden>
         <h2>管理</h2>

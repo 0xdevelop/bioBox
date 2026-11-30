@@ -491,6 +491,7 @@ pre,
   }
 }
 
+
 /* 参数表单 */
 .rows {
   display: grid;
@@ -539,3 +540,322 @@ pre,
   grid-template-columns: 1fr 1fr;
   gap: 8px;
 }
+
+/* 折叠调度中心：整屏场景 + 底栏仪表，覆盖旧 dock/flow-rail 布局。 */
+#page-business.scene-app {
+  display: flex;
+  flex-direction: column;
+  background: #030605;
+  color: #cfe7dc;
+  font-family: "JetBrains Mono", "IBM Plex Mono", "Noto Sans SC", ui-monospace, monospace;
+}
+
+html[data-scene-theme="light"] #page-business.scene-app {
+  background: #eeede8;
+  color: #1a2a24;
+}
+
+html:has(#page-business:not([hidden])) .topbar {
+  background: #020807;
+  border-bottom-color: #163328;
+}
+
+html[data-scene-theme="light"]:has(#page-business:not([hidden])) .topbar {
+  background: #e6e4dc;
+  border-bottom-color: #c9c6ba;
+}
+
+html[data-scene-theme="light"]:has(#page-business:not([hidden])) .nav a[aria-current="page"] {
+  color: #0f6a4a;
+  background: #dcdad2;
+  border-color: #c9c6ba;
+}
+
+.scene-root {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+}
+
+#scene-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.scene-nucleus {
+  position: absolute;
+  z-index: 2;
+  overflow: hidden;
+  border-radius: 50%;
+  pointer-events: auto;
+  background: #030a0e;
+}
+.scene-nucleus.is-empty {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+
+.scene-nucleus .structure-stage {
+  inset: 0;
+  background: transparent;
+  border-radius: 50%;
+}
+
+html[data-scene-theme="light"] .scene-nucleus {
+  background: #eeede8;
+}
+
+.scene-hud {
+  position: absolute;
+  z-index: 3;
+  top: 10px;
+  left: 16px;
+  right: 12px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 16px;
+  align-items: start;
+  pointer-events: none;
+}
+
+.scene-brand {
+  min-width: 0;
+  max-width: none;
+  overflow: visible;
+}
+
+.scene-title h1 {
+  margin: 0;
+  font-size: 32px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: #ecfff5;
+  text-shadow: 0 0 18px rgba(52, 217, 150, 0.35);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+  line-height: 1.15;
+}
+
+.scene-title p {
+  margin: 2px 0 0;
+  font-size: 11px;
+  letter-spacing: 0.18em;
+  color: #6f8f80;
+}
+
+html[data-scene-theme="light"] .scene-title h1 {
+  color: #10241c;
+  text-shadow: none;
+}
+
+html[data-scene-theme="light"] .scene-title p {
+  color: #5a6b62;
+}
+
+.scene-metrics {
+  margin: 10px 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+  pointer-events: none;
+  max-width: min(380px, 32vw);
+  gap: 8px 14px;
+}
+
+.scene-metrics div {
+  display: grid;
+  gap: 1px;
+}
+
+.scene-metrics dt {
+  margin: 0;
+  font-size: 9px;
+  letter-spacing: 0.16em;
+  color: #6f8f80;
+}
+
+.scene-metrics dd {
+  margin: 0;
+  font-size: clamp(16px, 1.7vw, 24px);
+  font-weight: 800;
+  color: #3dffa6;
+  line-height: 1;
+}
+
+.scene-metrics dd.metric-wide {
+  font-size: clamp(11px, 1.05vw, 13px);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+html[data-scene-theme="light"] .scene-metrics dd {
+  color: #0f6a4a;
+}
+
+.scene-tools {
+  justify-self: end;
+  display: flex;
+  gap: 8px;
+  pointer-events: auto;
+}
+
+.scene-tools button,
+.instrument-dock button,
+#page-business.scene-app button {
+  font-family: inherit;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: #cfe7dc;
+  background: rgba(8, 22, 16, 0.78);
+  border: 1px solid #245544;
+  padding: 5px 10px;
+}
+
+html[data-scene-theme="light"] #page-business.scene-app button {
+  color: #1a2a24;
+  background: rgba(255, 255, 255, 0.7);
+  border-color: #b9c4bc;
+}
+
+.scene-caption {
+  display: none;
+}
+
+.scene-fps {
+  position: absolute;
+  z-index: 3;
+  right: 16px;
+  bottom: 10px;
+  margin: 0;
+  font-size: 10px;
+  color: #6f8f80;
+  pointer-events: none;
+}
+
+.instrument-dock {
+  flex: 0 0 180px;
+  height: 180px;
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.1fr) minmax(0, 1.1fr) minmax(0, 0.9fr);
+  gap: 0;
+  border-top: 1px solid #163328;
+  background: color-mix(in srgb, #07110d 92%, transparent);
+  backdrop-filter: blur(8px);
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: hidden;
+}
+
+html[data-scene-theme="light"] .instrument-dock {
+  border-top-color: #c9c6ba;
+  background: color-mix(in srgb, #e8e6de 90%, transparent);
+}
+
+.instrument-dock .inst {
+  min-width: 0;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 6px 8px;
+  border-right: 1px solid #163328;
+}
+
+html[data-scene-theme="light"] .instrument-dock .inst {
+  border-right-color: #c9c6ba;
+}
+
+.instrument-dock .inst:last-child {
+  border-right: 0;
+}
+
+.instrument-dock h2,
+.instrument-dock h3 {
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  font-weight: 700;
+  color: #3dffa6;
+}
+
+html[data-scene-theme="light"] .instrument-dock h2,
+html[data-scene-theme="light"] .instrument-dock h3 {
+  color: #0f6a4a;
+}
+
+.instrument-dock .hint {
+  display: none;
+}
+
+#instrument-forms {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+#page-business.scene-app .job {
+  padding: 2px 0;
+  gap: 2px;
+  background: transparent;
+  border: 0;
+}
+
+#page-business.scene-app label {
+  font-size: 11px;
+  display: grid;
+  gap: 2px;
+}
+
+#page-business.scene-app pre {
+  min-height: 0;
+  max-height: 86px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  font-size: 10px;
+  color: inherit;
+  background: transparent;
+}
+
+#page-business.scene-app {
+  overflow: hidden;
+}
+
+#instrument-forms input,
+#instrument-forms button {
+  max-width: 100%;
+}
+
+#page-business.scene-app .task-row {
+  overflow: hidden;
+}
+
+#page-business.scene-app .history-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+#page-business.scene-app .task-row {
+  padding: 6px 8px;
+  background: transparent;
+  border-color: #163328;
+}
+
+#page-business.scene-app .task-meta {
+  font-size: 10px;
+}
+
+#instrument-log,
+#instrument-resource,
+#task-detail {
+  min-height: 0;
+}
+
