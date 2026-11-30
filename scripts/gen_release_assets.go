@@ -808,7 +808,7 @@ func selfTest() error {
 		f, e := os.Create(zipPath)
 		must(e)
 		w := zip.NewWriter(f)
-		members := map[string][]byte{"protenix/BUILD_INFO.txt": bi("protenix", "arm64"), "protenix/install_protenix.sh": []byte("fixture"), "protenix/bin/protenix-run": []byte("fixture"), "protenix/scripts/install_prefix_protenix.sh": []byte("fixture"), "protenix/deps/protenix.txt": []byte("fixture"), "protenix/src/protenix/setup.py": []byte("fixture")}
+		members := map[string][]byte{"protenix/BUILD_INFO.txt": bi("protenix", "arm64"), "protenix/install_protenix.sh": []byte("fixture"), "protenix/bin/protenix-run": []byte("fixture"), "protenix/scripts/install_prefix_protenix.sh": []byte("fixture"), "protenix/scripts/check_host_env.sh": []byte("fixture"), "protenix/deps/protenix.txt": []byte("fixture"), "protenix/src/protenix/setup.py": []byte("fixture")}
 		if tc == "missing-setup" {
 			delete(members, "protenix/src/protenix/setup.py")
 		}
