@@ -848,6 +848,7 @@ async function submitJob(job: JobView, output: HTMLElement, read: () => BuildRes
     output.textContent = `提交 ${job.method}`;
     job.lines = ["submitting", job.method];
     clearStructure();
+    stageBinding.inputHint = plan.args;
     const outcome = await callTool(job.method, plan.args);
     if (job.ticket !== ticket) {
       return;

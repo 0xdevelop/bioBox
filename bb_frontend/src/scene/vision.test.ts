@@ -7,6 +7,7 @@ import {
   listAlgorithms,
   loadVisionAlgorithms,
   num,
+  placeParticlesNearOrigins,
   setAlgorithmEnabled,
   setAlgorithmParams,
 } from "./vision.ts";
@@ -43,5 +44,16 @@ describe("vision catalog", () => {
     const before = world.field[0];
     executeEnabled({ dt: 0.02, geo, sources: [], world });
     expect(Number.isFinite(world.field[0] ?? before)).toBe(true);
+  });
+});
+
+describe("source-origin placement", () => {
+  test("particles start at data-source origins, not scattered only by index hash", () => {
+    const world = createVisionWorld(1920, 841, 24);
+    const origin = { x: 240, y: 820, strength: 1 };
+    placeParticlesNearOrigins(world, [origin]);
+    const far = world.particles.filter((p) => Math.hypot(p.x - origin.x, p.y - origin.y) > 30).length;
+    expect(far).toBe(0);
+    expect(world.particles.every((p) => Math.abs(p.y - origin.y) < 16)).toBe(true);
   });
 });

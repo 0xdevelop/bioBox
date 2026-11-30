@@ -8,6 +8,7 @@ export type SceneSource = {
   label: string;
   kind: "protein" | "ligand" | "dna" | "rna" | "other";
   detail: string;
+  units: number;
 };
 
 export type SceneHistoryLine = {

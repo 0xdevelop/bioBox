@@ -830,6 +830,12 @@ func taskResult(task *bb_ability_task_model.AsyncTask, includeResult bool) map[s
 	if task.CompletedAt != nil {
 		item["completed_at"] = task.CompletedAt.UTC().Format(time.RFC3339)
 	}
+	if includeResult && task.InputPayload != "" {
+		var inputValue interface{}
+		if err := json.Unmarshal([]byte(task.InputPayload), &inputValue); err == nil {
+			item["input_payload"] = inputValue
+		}
+	}
 	if includeResult && task.RunStatus == RunStatusDone && task.ResultPayload != "" {
 		var resultValue interface{}
 		if err := json.Unmarshal([]byte(task.ResultPayload), &resultValue); err == nil {

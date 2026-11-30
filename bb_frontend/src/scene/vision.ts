@@ -131,6 +131,24 @@ export function resizeVisionWorld(world: VisionWorld, width: number, height: num
   }
 }
 
+export function placeParticlesNearOrigins(world: VisionWorld, origins: FieldSource[]): void {
+  if (origins.length === 0) {
+    return;
+  }
+  for (let i = 0; i < world.particles.length; i += 1) {
+    const origin = origins[i % origins.length];
+    const u = hash01(`sx:${i}:${origin.x.toFixed(1)}`);
+    const v = hash01(`sy:${i}:${origin.y.toFixed(1)}`);
+    const particle = world.particles[i];
+    particle.x = origin.x + (u - 0.5) * 28;
+    particle.y = origin.y + (v - 0.5) * 16;
+    particle.vx = 0;
+    particle.vy = 0;
+    particle.bound = 0;
+    particle.targetKey = "well";
+  }
+}
+
 export function projectPoint(x: number, y: number, z: number, origin: Point, focal: number): { x: number; y: number; scale: number; z: number } {
   const depth = Math.max(-0.85, z);
   const scale = focal / (focal + depth);

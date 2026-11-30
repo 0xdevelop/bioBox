@@ -96,6 +96,49 @@ function kindFor(lit: boolean, wait: boolean, err: boolean): SceneHubKind {
   return "ok";
 }
 
+
+export function failedStepPrefix(message: string): string {
+  const trimmed = message.trim();
+  const cut = trimmed.indexOf(":");
+  if (cut <= 0) {
+    return "";
+  }
+  const prefix = trimmed.slice(0, cut).trim();
+  if (!/^[A-Za-z][A-Za-z0-9._]*$/.test(prefix)) {
+    return "";
+  }
+  return prefix;
+}
+
+export function hubIdFromFailedStep(prefix: string): string {
+  const step = prefix.trim().toLowerCase();
+  if (step === "") {
+    return "";
+  }
+  if ((HUB_ORDER as readonly string[]).includes(step)) {
+    return step;
+  }
+  if (step.endsWith(".input.validate") || step === "arguments_validated") {
+    return "arguments_validated";
+  }
+  if (step === "file.get" || step === "input_preparation" || step.includes("input_staged") || step.includes("input.stage")) {
+    return "input_staged";
+  }
+  if (step === "protenix" || step === "pxdesign" || step === "cli_execution") {
+    return "cli_execution";
+  }
+  if (step.startsWith("task.") || step.includes("artifact")) {
+    return "artifact_collection";
+  }
+  if (step === "accepted") {
+    return "accepted";
+  }
+  if (step === "finished") {
+    return "finished";
+  }
+  return "";
+}
+
 // Hubs follow the real protenix/pxdesign business+engine steps. "资源核对" is
 // not a registered step on these methods, so it is not invented here.
 export function hubsFromTask(value: unknown): SceneHub[] {
@@ -175,6 +218,19 @@ export function hubsFromTask(value: unknown): SceneHub[] {
   ];
   if (claimed && runStatus === "running" && !inferStarted) {
     hubs[0].kind = hubs[0].lit ? "ok" : "";
+  }
+  const failMessage = typeof task.error_message === "string" ? task.error_message : "";
+  const failHub = hubIdFromFailedStep(failedStepPrefix(failMessage));
+  if (failHub !== "") {
+    for (const hub of hubs) {
+      if (hub.id === failHub) {
+        hub.lit = true;
+        hub.kind = "err";
+        if (hub.hint === "") {
+          hub.hint = failMessage;
+        }
+      }
+    }
   }
   return hubs;
 }

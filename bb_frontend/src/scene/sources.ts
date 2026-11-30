@@ -38,6 +38,7 @@ function pushChain(list: SceneSource[], kind: SceneSource["kind"], name: string,
     label: count > 1 ? `${label} ×${count}` : label,
     kind,
     detail: seq === "" ? "" : `${preview}  (${seq.length} aa)`,
+    units: Math.max(1, seq.length) * Math.max(1, count),
   });
 }
 
@@ -48,7 +49,7 @@ export function sourcesFromTask(value: unknown): SceneSource[] {
     return [];
   }
   const inputData = root.input_data ?? root.input;
-  const blocks = Array.isArray(inputData) ? inputData : [];
+  const blocks = Array.isArray(inputData) ? inputData : asRecord(inputData) !== null ? [inputData] : [];
   const out: SceneSource[] = [];
   let index = 0;
   for (const block of blocks) {
@@ -71,7 +72,7 @@ export function sourcesFromTask(value: unknown): SceneSource[] {
       const ligand = asRecord(rec.ligand);
       if (ligand !== null) {
         const smi = typeof ligand.smiles === "string" ? ligand.smiles : typeof ligand.ccd === "string" ? `CCD ${ligand.ccd}` : "ligand";
-        out.push({ id: `ligand-${index}`, label: jobName || "ligand", kind: "ligand", detail: smi });
+        out.push({ id: `ligand-${index}`, label: jobName || "ligand", kind: "ligand", detail: smi, units: 1 });
         index += 1;
         continue;
       }
@@ -85,7 +86,7 @@ export function sourcesFromTask(value: unknown): SceneSource[] {
     }
   }
   if (out.length === 0 && typeof root.input === "string" && root.input !== "") {
-    out.push({ id: "input-path", label: "input", kind: "other", detail: root.input });
+    out.push({ id: "input-path", label: "input", kind: "other", detail: root.input, units: 1 });
   }
   return out;
 }

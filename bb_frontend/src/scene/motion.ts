@@ -143,6 +143,7 @@ export function motionStateKey(state: SceneState): string {
   const tasks = state.tasks.map((row) => `${row.taskId}:${row.runStatus}:${row.progress ?? ""}`).join(",");
   const history = state.history.map((row) => `${row.taskId}:${row.runStatus}:${row.hubId}:${row.current}`).join(",");
   const spectrum = state.spectrum.map((item) => `${item.id}:${item.current}:${item.weight}`).join(",");
-  const current = state.current ? `${state.current.taskId}:${state.current.runStatus}:${state.current.progress ?? ""}` : "";
-  return `${state.mode}|${current}|${history}|${tasks}|${spectrum}`;
+  const current = state.current ? `${state.current.taskId}:${state.current.runStatus}:${state.current.progress ?? ""}:${state.current.errorMessage}` : "";
+  const sources = state.sources.map((item) => `${item.id}:${item.units}`).join(",");
+  return `${state.mode}|${current}|${history}|${tasks}|${spectrum}|${sources}`;
 }

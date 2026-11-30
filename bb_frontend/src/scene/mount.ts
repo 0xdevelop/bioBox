@@ -6,6 +6,7 @@ import { fitDomTextBox } from "./wrap_text.ts";
 import { scenePalette } from "./theme.ts";
 import type { SceneState, SceneThemeName } from "./types.ts";
 import { emptySceneState } from "./types.ts";
+import { flowDestinationHubId, wiringActive } from "./source_link.ts";
 
 export type DispatchScene = {
   setState: (state: SceneState) => void;
@@ -115,6 +116,9 @@ export function mountDispatchScene(
       structure.setVisible(!empty);
       document.documentElement.dataset.sceneTheme = state.theme;
       root.dataset.mode = state.mode;
+      root.dataset.wiring = wiringActive(state) ? flowDestinationHubId(state) : "";
+      root.dataset.sourceCount = String(state.sources.length);
+      root.dataset.sourceLabels = state.sources.map((item) => item.label).join("|");
     },
     state: () => current,
     showStructure: applyStructure,

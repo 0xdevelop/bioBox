@@ -18,8 +18,9 @@ import {
   wrapPi,
 } from "./layout.ts";
 import { fitWrappedText } from "./wrap_text.ts";
-import { createVisionWorld, executeEnabled, getAlgorithm, num, projectPoint, resizeVisionWorld, setAlgorithmParams, type VisionWorld } from "./vision.ts";
+import { createVisionWorld, executeEnabled, getAlgorithm, num, placeParticlesNearOrigins, projectPoint, resizeVisionWorld, setAlgorithmParams, type VisionWorld } from "./vision.ts";
 import { historyMotion, langevinMatrix, listBusinessTargets, motionStateKey, spectrumMotion, taskById } from "./motion.ts";
+import { sourceConduitFor, sourceFieldOrigins, sourceMotion, sourcePoint, wiringActive } from "./source_link.ts";
 
 export type NucleusLayout = { x: number; y: number; r: number; w: number; h: number };
 
@@ -35,6 +36,7 @@ export type StageHandle = {
 
 type HistoryFloater = { key: string; taskId: string; u: number; v: number; trail: number; hot: boolean; z: number; loop: boolean };
 type SpectrumDash = { key: string; itemId: string; p: number; v: number; len: number; z: number; hot: boolean; reach: number };
+type SourceFloater = { key: string; sourceId: string; u: number; v: number; trail: number; reach: number; hot: boolean; loop: boolean };
 type Packet = CubicPath & { start: number };
 
 export function mountSceneStage(canvas: HTMLCanvasElement, getState: () => SceneState): StageHandle {
@@ -54,7 +56,9 @@ export function mountSceneStage(canvas: HTMLCanvasElement, getState: () => Scene
   const packets: Packet[] = [];
   const historyFloaters: HistoryFloater[] = [];
   const spectrumDashes: SpectrumDash[] = [];
+  const sourceFloaters: SourceFloater[] = [];
   let floaterKey = "";
+  let sourcePlaceKey = "";
   const world = createVisionWorld(1, 1, 96);
   let layout: NucleusLayout = { x: 0, y: 0, r: 80, w: 1, h: 1 };
   let onSelect: ((path: string, taskId: string) => void) | null = null;
@@ -120,13 +124,23 @@ export function mountSceneStage(canvas: HTMLCanvasElement, getState: () => Scene
 
     spin += dt * WHEEL_SPIN;
     syncMotion(state, historyFloaters, spectrumDashes, floaterKey);
+    syncSourceFloaters(state, sourceFloaters, floaterKey);
     floaterKey = motionKey(state);
     advanceMotion(historyFloaters, spectrumDashes, dt);
+    advanceSourceFloaters(sourceFloaters, dt);
     resizeVisionWorld(world, w, h, 96);
     const matrix = langevinMatrix(state);
     setAlgorithmParams("langevin_brown", matrix);
     const located = locateBusinessTargets(geo, state);
-    executeEnabled({ dt, geo, sources: located, world, targets: located });
+    const origins = sourceFieldOrigins(geo, state);
+    const placeKey = `${floaterKey}|${w}x${h}`;
+    if (origins.length > 0 && placeKey !== sourcePlaceKey) {
+      placeParticlesNearOrigins(world, origins);
+      sourcePlaceKey = placeKey;
+    } else if (origins.length === 0) {
+      sourcePlaceKey = "";
+    }
+    executeEnabled({ dt, geo, sources: origins.length > 0 ? origins : located, world, targets: located });
 
     const cacheKey = `${w}x${h}x${dpr}x${P.name}x${geo.insets.top}`;
     if (layerKey !== cacheKey || layer === null) {
@@ -146,6 +160,7 @@ export function mountSceneStage(canvas: HTMLCanvasElement, getState: () => Scene
     drawVignette(ctx, P, geo);
     hits.length = 0;
     drawSourcesAndHubs(ctx, P, geo, state, now, hits);
+    drawSourceWiring(ctx, P, geo, state, sourceFloaters, hits);
     drawHistoryFloaters(ctx, P, geo, state, historyFloaters);
     drawWheel(ctx, P, geo, state, spin);
     drawVisionParticles(ctx, P, geo, world);
@@ -535,6 +550,169 @@ function drawHistoryFloaters(
     ctx.fillStyle = floater.hot ? P.hi : P.hot;
     ctx.beginPath();
     ctx.arc(to.x, to.y, depthWidth(floater.z, floater.hot ? 2.8 : 1.7), 0, TAU);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function syncSourceFloaters(state: SceneState, rows: SourceFloater[], prevKey: string): void {
+  const kept = new Map(rows.map((row) => [row.key, row]));
+  const unchanged = motionKey(state) === prevKey && rows.length > 0;
+  if (unchanged) {
+    for (const row of rows) {
+      const source = state.sources.find((item) => item.id === row.sourceId);
+      if (source === undefined) {
+        continue;
+      }
+      const mot = sourceMotion(source, state);
+      row.v = mot.speed;
+      row.trail = mot.trail;
+      row.reach = mot.reach;
+      row.hot = mot.hot;
+      row.loop = mot.loop;
+    }
+    return;
+  }
+  rows.length = 0;
+  if (!wiringActive(state)) {
+    return;
+  }
+  for (const source of state.sources) {
+    const mot = sourceMotion(source, state);
+    for (let n = 0; n < mot.count; n += 1) {
+      const key = `${source.id}:${n}`;
+      const prev = kept.get(key);
+      const start = prev?.u ?? (n / Math.max(1, mot.count)) * 0.45;
+      rows.push({
+        key,
+        sourceId: source.id,
+        u: start,
+        v: mot.speed,
+        trail: mot.trail,
+        reach: mot.reach,
+        hot: mot.hot,
+        loop: mot.loop,
+      });
+    }
+  }
+}
+
+function advanceSourceFloaters(rows: SourceFloater[], dt: number): void {
+  for (const row of rows) {
+    if (row.loop) {
+      row.u = (row.u + row.v * dt) % 1;
+      if (row.u > row.reach) {
+        row.u = row.u % Math.max(0.001, row.reach);
+      }
+    } else if (row.u < row.reach) {
+      row.u = Math.min(row.reach, row.u + row.v * dt);
+    }
+  }
+}
+
+function drawSourceWiring(
+  ctx: CanvasRenderingContext2D,
+  P: ScenePalette,
+  geo: Geo,
+  state: SceneState,
+  floaters: SourceFloater[],
+  hits: Array<{ path: string; taskId: string; hint: string; x: number; y: number; w: number; h: number }>,
+): void {
+  if (!wiringActive(state)) {
+    return;
+  }
+  ctx.save();
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  const destFailed = state.hubs.some((hub) => hub.kind === "err") || (state.current !== null && (state.current.processStatus === "failed" || state.current.processStatus === "system_error" || state.current.errorCode !== 0));
+  const color = destFailed ? P.err : state.mode === "queued" ? P.wait : P.hot;
+  for (let i = 0; i < state.sources.length; i += 1) {
+    const source = state.sources[i];
+    const start = sourcePoint(geo, i, state.sources.length);
+    const path = sourceConduitFor(geo, state, i);
+    if (path === null) {
+      continue;
+    }
+    ctx.strokeStyle = color;
+    ctx.globalAlpha = 0.35;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(start.x, geo.h);
+    ctx.lineTo(start.x, start.y);
+    ctx.stroke();
+    ctx.globalAlpha = 0.2;
+    ctx.lineWidth = 4.4;
+    ctx.beginPath();
+    strokeCubic(ctx, path);
+    ctx.stroke();
+    ctx.globalAlpha = 0.72;
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([5, 5]);
+    ctx.beginPath();
+    strokeCubic(ctx, path);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = P.bg;
+    ctx.beginPath();
+    ctx.arc(start.x, start.y, 6, 0, TAU);
+    ctx.fill();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(start.x, start.y, 2.2, 0, TAU);
+    ctx.fill();
+    ctx.font = `700 11px ${P.font}`;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "bottom";
+    ctx.fillStyle = P.hi;
+    const title = source.label !== "" ? source.label : source.kind;
+    ctx.fillText(title, start.x + 10, start.y - 2);
+    ctx.font = `400 9px ${P.font}`;
+    ctx.fillStyle = P.mute;
+    const detail = source.detail !== "" ? source.detail : `${source.units} u`;
+    ctx.fillText(detail, start.x + 10, start.y + 11);
+    const labelW = Math.max(ctx.measureText(title).width, ctx.measureText(detail).width);
+    hits.push({
+      path: "",
+      taskId: state.current?.taskId ?? "",
+      hint: `source ${title} ${detail}`.trim(),
+      x: start.x - 8,
+      y: start.y - 16,
+      w: labelW + 24,
+      h: 28,
+    });
+  }
+  ctx.globalCompositeOperation = P.dark ? "lighter" : "source-over";
+  const indexById = new Map(state.sources.map((row, index) => [row.id, index] as const));
+  for (const floater of floaters) {
+    const index = indexById.get(floater.sourceId);
+    if (index === undefined) {
+      continue;
+    }
+    const path = sourceConduitFor(geo, state, index);
+    if (path === null) {
+      continue;
+    }
+    const fromU = Math.max(0, floater.u - floater.trail);
+    const samples = sampleCubic(path, fromU, floater.u, 10);
+    if (samples.length === 0) {
+      continue;
+    }
+    const to = samples[samples.length - 1];
+    const fa = floater.hot ? 0.95 : 0.55;
+    ctx.strokeStyle = floater.hot ? P.hi : color;
+    ctx.globalAlpha = fa * 0.35;
+    ctx.lineWidth = 4.2;
+    strokeSamples(ctx, samples);
+    ctx.globalAlpha = fa;
+    ctx.lineWidth = 2.1;
+    strokeSamples(ctx, samples);
+    ctx.fillStyle = floater.hot ? P.hi : color;
+    ctx.beginPath();
+    ctx.arc(to.x, to.y, floater.hot ? 3.2 : 2.2, 0, TAU);
     ctx.fill();
   }
   ctx.restore();
