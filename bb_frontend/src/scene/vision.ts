@@ -131,7 +131,7 @@ export function resizeVisionWorld(world: VisionWorld, width: number, height: num
   }
 }
 
-export function placeParticlesNearOrigins(world: VisionWorld, origins: FieldSource[]): void {
+export function placeParticlesNearOrigins(world: VisionWorld, origins: FieldSource[], targetKey = "well"): void {
   if (origins.length === 0) {
     return;
   }
@@ -145,7 +145,7 @@ export function placeParticlesNearOrigins(world: VisionWorld, origins: FieldSour
     particle.vx = 0;
     particle.vy = 0;
     particle.bound = 0;
-    particle.targetKey = "well";
+    particle.targetKey = targetKey;
   }
 }
 

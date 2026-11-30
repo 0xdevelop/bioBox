@@ -183,3 +183,16 @@ export function sourceFieldOrigins(geo: Geo, state: SceneState): LocatedOrigin[]
 export function wiringActive(state: SceneState): boolean {
   return state.sources.length > 0 && flowDestinationHubId(state) !== "";
 }
+
+// Field particles only exist while a current task is wired. Count follows
+// sourceMotion (units + phase), not a fixed roaming cloud.
+export function visionParticleBudget(state: SceneState): number {
+  if (!wiringActive(state)) {
+    return 0;
+  }
+  let n = 0;
+  for (const source of state.sources) {
+    n += sourceMotion(source, state).count * 3;
+  }
+  return Math.min(24, Math.max(0, n));
+}

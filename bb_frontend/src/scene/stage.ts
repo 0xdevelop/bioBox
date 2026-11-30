@@ -20,12 +20,12 @@ import {
 import { fitWrappedText } from "./wrap_text.ts";
 import { createVisionWorld, executeEnabled, getAlgorithm, num, placeParticlesNearOrigins, projectPoint, resizeVisionWorld, setAlgorithmParams, type VisionWorld } from "./vision.ts";
 import { historyMotion, langevinMatrix, listBusinessTargets, motionStateKey, spectrumMotion, taskById } from "./motion.ts";
-import { sourceConduitFor, sourceFieldOrigins, sourceMotion, sourcePoint, wiringActive } from "./source_link.ts";
+import { flowDestinationHubId, sourceConduitFor, sourceFieldOrigins, sourceMotion, sourcePoint, visionParticleBudget, wiringActive } from "./source_link.ts";
 
 export type NucleusLayout = { x: number; y: number; r: number; w: number; h: number };
 
 const TAU = Math.PI * 2;
-const WHEEL_SPIN = 0.16;
+const WHEEL_SPIN = 0.32;
 
 export type StageHandle = {
   dispose: () => void;
@@ -36,7 +36,7 @@ export type StageHandle = {
 
 type HistoryFloater = { key: string; taskId: string; u: number; v: number; trail: number; hot: boolean; z: number; loop: boolean };
 type SpectrumDash = { key: string; itemId: string; p: number; v: number; len: number; z: number; hot: boolean; reach: number };
-type SourceFloater = { key: string; sourceId: string; u: number; v: number; trail: number; reach: number; hot: boolean; loop: boolean };
+type SourceFloater = { key: string; sourceId: string; u: number; v: number; trail: number; reach: number; hot: boolean; loop: boolean; z: number };
 type Packet = CubicPath & { start: number };
 
 export function mountSceneStage(canvas: HTMLCanvasElement, getState: () => SceneState): StageHandle {
@@ -59,7 +59,7 @@ export function mountSceneStage(canvas: HTMLCanvasElement, getState: () => Scene
   const sourceFloaters: SourceFloater[] = [];
   let floaterKey = "";
   let sourcePlaceKey = "";
-  const world = createVisionWorld(1, 1, 96);
+  const world = createVisionWorld(1, 1, 0);
   let layout: NucleusLayout = { x: 0, y: 0, r: 80, w: 1, h: 1 };
   let onSelect: ((path: string, taskId: string) => void) | null = null;
   const hits: Array<{ path: string; taskId: string; hint: string; x: number; y: number; w: number; h: number }> = [];
@@ -128,19 +128,23 @@ export function mountSceneStage(canvas: HTMLCanvasElement, getState: () => Scene
     floaterKey = motionKey(state);
     advanceMotion(historyFloaters, spectrumDashes, dt);
     advanceSourceFloaters(sourceFloaters, dt);
-    resizeVisionWorld(world, w, h, 96);
-    const matrix = langevinMatrix(state);
-    setAlgorithmParams("langevin_brown", matrix);
+    const budget = visionParticleBudget(state);
+    resizeVisionWorld(world, w, h, budget);
     const located = locateBusinessTargets(geo, state);
     const origins = sourceFieldOrigins(geo, state);
-    const placeKey = `${floaterKey}|${w}x${h}`;
-    if (origins.length > 0 && placeKey !== sourcePlaceKey) {
-      placeParticlesNearOrigins(world, origins);
+    const placeKey = `${floaterKey}|${w}x${h}|${budget}`;
+    if (budget > 0 && origins.length > 0 && placeKey !== sourcePlaceKey) {
+      const destId = flowDestinationHubId(state);
+      placeParticlesNearOrigins(world, origins, destId !== "" ? `hub:${destId}` : "well");
       sourcePlaceKey = placeKey;
-    } else if (origins.length === 0) {
+    } else if (budget === 0 || origins.length === 0) {
       sourcePlaceKey = "";
     }
-    executeEnabled({ dt, geo, sources: origins.length > 0 ? origins : located, world, targets: located });
+    if (budget > 0) {
+      const matrix = langevinMatrix(state);
+      setAlgorithmParams("langevin_brown", matrix);
+      executeEnabled({ dt, geo, sources: origins, world, targets: located });
+    }
 
     const cacheKey = `${w}x${h}x${dpr}x${P.name}x${geo.insets.top}`;
     if (layerKey !== cacheKey || layer === null) {
@@ -570,6 +574,7 @@ function syncSourceFloaters(state: SceneState, rows: SourceFloater[], prevKey: s
       row.reach = mot.reach;
       row.hot = mot.hot;
       row.loop = mot.loop;
+      row.z = mot.hot ? 0.12 + 0.22 * row.u : 0.34;
     }
     return;
   }
@@ -592,6 +597,7 @@ function syncSourceFloaters(state: SceneState, rows: SourceFloater[], prevKey: s
         reach: mot.reach,
         hot: mot.hot,
         loop: mot.loop,
+        z: mot.hot ? 0.12 + 0.22 * start : 0.34,
       });
     }
   }
@@ -607,6 +613,7 @@ function advanceSourceFloaters(rows: SourceFloater[], dt: number): void {
     } else if (row.u < row.reach) {
       row.u = Math.min(row.reach, row.u + row.v * dt);
     }
+    row.z = row.hot ? 0.12 + 0.22 * row.u : 0.34;
   }
 }
 
@@ -702,17 +709,18 @@ function drawSourceWiring(
       continue;
     }
     const to = samples[samples.length - 1];
-    const fa = floater.hot ? 0.95 : 0.55;
+    const fa = depthAlpha(floater.z, floater.hot ? 0.95 : 0.55);
+    const fw = depthWidth(floater.z, floater.hot ? 2.8 : 1.8);
     ctx.strokeStyle = floater.hot ? P.hi : color;
     ctx.globalAlpha = fa * 0.35;
-    ctx.lineWidth = 4.2;
+    ctx.lineWidth = fw + depthBlur(floater.z) * 2.2 + 1.6;
     strokeSamples(ctx, samples);
     ctx.globalAlpha = fa;
-    ctx.lineWidth = 2.1;
+    ctx.lineWidth = fw;
     strokeSamples(ctx, samples);
     ctx.fillStyle = floater.hot ? P.hi : color;
     ctx.beginPath();
-    ctx.arc(to.x, to.y, floater.hot ? 3.2 : 2.2, 0, TAU);
+    ctx.arc(to.x, to.y, depthWidth(floater.z, floater.hot ? 3.2 : 2.2), 0, TAU);
     ctx.fill();
   }
   ctx.restore();
@@ -859,9 +867,11 @@ function drawBandLabels(ctx: CanvasRenderingContext2D, P: ScenePalette, geo: Geo
       continue;
     }
     const z = 0.18 + track * 0.16;
-    const maxLines = aspect < 1.35 ? 3 : 2;
-    const boxH = Math.max(14, band * 0.22);
-    const boxW = Math.max(36, mid * 0.85 * (TAU / Math.max(tokens.length, 1)) * 0.55);
+    const maxLines = aspect < 1.15 ? 3 : aspect < 1.6 ? 2 : 2;
+    const boxH = Math.max(18, band * 0.36);
+    const boxW = Math.max(48, mid * 0.85 * (TAU / Math.max(tokens.length, 1)) * 0.62);
+    const maxFont = Math.max(10, Math.min(22, Math.floor(boxH * 0.48)));
+    const minFont = Math.max(8, Math.min(maxFont, Math.floor(boxH * 0.26)));
     for (let i = 0; i < tokens.length; i += 1) {
       const a = ((i + 0.5) / tokens.length) * TAU + track * 0.21 + spin;
       if (!onVisibleArc(geo, a, mid, 8)) {
@@ -872,7 +882,7 @@ function drawBandLabels(ctx: CanvasRenderingContext2D, P: ScenePalette, geo: Geo
       const fitted = fitWrappedText((size, value) => {
         ctx.font = `500 ${size}px ${P.font}`;
         return ctx.measureText(value).width;
-      }, tokens[i], { width: boxW, height: boxH }, { maxFont: 9, minFont: 6, lineHeight: 1.15, maxLines });
+      }, tokens[i], { width: boxW, height: boxH }, { maxFont, minFont, lineHeight: 1.15, maxLines });
       ctx.globalAlpha = depthAlpha(z, 0.88);
       ctx.font = `500 ${fitted.fontSize}px ${P.font}`;
       const lh = fitted.fontSize * 1.15;

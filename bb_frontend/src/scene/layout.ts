@@ -57,9 +57,12 @@ export function layoutGeometry(w: number, h: number, insets: StageInsets = { top
   const right = Math.max(8, insets.right);
   const cy = clamp(height * 0.5, Math.min(height * 0.42, top * 0.25 + height * 0.18), height * 0.62);
   const vertical = Math.max(cy, height - cy);
-  const r1 = Math.max(vertical * 0.92, Math.min(width, height) * 0.48);
-  const band = clamp(Math.min(width, height) * 0.18, 90, Math.min(200, r1 * 0.55));
-  const r2 = r1 + band;
+  // Keep a circular half-arc that fills the stage height. Oversizing r2 past the
+  // vertical reach shrinks the visible angle into a tight crescent and leaves the
+  // band looking empty; stretching r2 with width would turn the wheel into an oval.
+  const r2 = vertical + 16;
+  const band = clamp(vertical * 0.26, 72, Math.min(200, r2 * 0.34));
+  const r1 = Math.max(64, r2 - band);
   const hole = Math.max(64, r1 - 12);
   const cx = clamp(Math.min(hole * 0.28, width * 0.12), -hole * 0.25, hole * 0.4);
   const visInner = visibleHalfAngle(r1, 16, cy, height);

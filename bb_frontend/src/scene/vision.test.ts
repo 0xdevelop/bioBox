@@ -55,5 +55,8 @@ describe("source-origin placement", () => {
     const far = world.particles.filter((p) => Math.hypot(p.x - origin.x, p.y - origin.y) > 30).length;
     expect(far).toBe(0);
     expect(world.particles.every((p) => Math.abs(p.y - origin.y) < 16)).toBe(true);
+    expect(world.particles.every((p) => p.targetKey === "well")).toBe(true);
+    placeParticlesNearOrigins(world, [origin], "hub:accepted");
+    expect(world.particles.every((p) => p.targetKey === "hub:accepted")).toBe(true);
   });
 });

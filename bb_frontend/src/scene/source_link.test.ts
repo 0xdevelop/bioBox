@@ -10,6 +10,7 @@ import {
   sourceFieldOrigins,
   sourceMotion,
   sourcePoint,
+  visionParticleBudget,
   wiringActive,
 } from "./source_link.ts";
 import { emptySceneState, type SceneSource, type SceneState, type SceneTaskSummary } from "./types.ts";
@@ -164,6 +165,13 @@ describe("source-to-stream wiring contract", () => {
     expect(origins).toHaveLength(1);
     expect(origins[0].key).toBe("source:long");
     expect(origins[0].y).toBeGreaterThan(800);
+    const idle = scene("idle", null, [short], "accepted");
+    expect(wiringActive(idle)).toBe(false);
+    expect(visionParticleBudget(idle)).toBe(0);
+    expect(visionParticleBudget(queued)).toBeGreaterThan(0);
+    expect(visionParticleBudget(running)).toBeGreaterThan(visionParticleBudget(queued));
+    expect(visionParticleBudget(running)).toBeLessThanOrEqual(24);
+    expect(sourceMotion(short, idle).count).toBe(0);
   });
 });
 

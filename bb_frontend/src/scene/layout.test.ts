@@ -10,19 +10,25 @@ describe("layoutGeometry", () => {
     expect(geo.cx - geo.hole).toBeLessThan(40);
     expect(geo.nucleusX).toBeGreaterThan(0);
     expect(geo.nucleusX).toBeLessThan(geo.cx + geo.hole);
-    expect(geo.visOuter).toBeGreaterThan(0.4);
+    expect(geo.visOuter).toBeGreaterThan(1.0);
     expect(geo.visOuter).toBeLessThanOrEqual(Math.PI / 2 + 1e-6);
+    expect(geo.r2 - geo.r1).toBeGreaterThan(80);
   });
 
   test("narrow and ultrawide stages keep a visible well and a right-opening arc", () => {
     const narrow = layoutGeometry(1000, 464, { top: 200, left: 18, right: 70 });
     const wide = layoutGeometry(2400, 564, { top: 120, left: 18, right: 90 });
+    const mid = layoutGeometry(1920, 820, { top: 140, left: 18, right: 80 });
     for (const geo of [narrow, wide]) {
       expect(geo.nucleusR).toBeGreaterThan(40);
       expect(geo.nucleusX + geo.nucleusR).toBeLessThan(geo.w);
       expect(geo.cx).toBeLessThan(geo.w * 0.3);
       expect(onVisibleArc(geo, 0, geo.r2)).toBe(true);
       expect(onVisibleArc(geo, Math.PI, geo.r2)).toBe(false);
+      expect(geo.visOuter).toBeGreaterThan(1.0);
+      expect(geo.visOuter).toBeLessThanOrEqual(Math.PI / 2 + 1e-6);
+      // Circular half-arc: visible angle stays comparable when the window is stretched.
+      expect(Math.abs(geo.visOuter - mid.visOuter)).toBeLessThan(0.2);
     }
   });
 });
