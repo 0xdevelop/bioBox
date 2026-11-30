@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/0xdevelop/bioBox/bb_ability/bb_ability_file/bb_ability_file_model"
 	"github.com/0xdevelop/bioBox/bb_ability/bb_ability_task/bb_ability_task_model"
 	"github.com/0xdevelop/bioBox/bb_ability/bb_ability_user/bb_ability_user_model"
 	"github.com/0xdevelop/bioBox/bb_api/bb_api_auth/bb_api_auth_model"
@@ -198,6 +199,7 @@ func GormAutoMigrate() error {
 			&bb_api_auth_model.AuthAPIKey{},
 			&bb_ability_task_model.AsyncTask{},
 			&bb_ability_task_model.AsyncTaskStep{},
+			&bb_ability_file_model.UploadedFile{},
 		); err != nil {
 			return err
 		}

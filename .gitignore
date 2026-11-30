@@ -45,3 +45,6 @@ example_files/config_local_auth_bridge.yaml
 logs/
 *.log
 .archify/
+
+# Python 字节码缓存
+__pycache__/

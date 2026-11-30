@@ -1,4 +1,4 @@
-> 本文件由 `gen_api_docs.sh` 从方法注册表生成（v0.0.5，共 35 个方法），禁止手改；新增方法后重新执行生成。
+> 本文件由 `gen_api_docs.sh` 从方法注册表生成（v0.0.5，共 39 个方法），禁止手改；新增方法后重新执行生成。
 
 # 1. 统一调用方式
 
@@ -1321,7 +1321,164 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 }
 ```
 
-# 9. protenix
+# 9. File
+
+## 9.1. file.upload
+
+上传一个行业结构/分子文件（pdb/cif/sdf/mol/mol2/a3m，解码后 ≤ 3 MiB − 4 KiB = 3141632 字节，保证 base64 后在各协议 4 MiB 单帧内），返回 file_id；业务参数用 "bbfile:<file_id>" 引用。扩展名与内容双重校验，其他文件一律拒绝。
+
+`arguments` 传参举例（仅含必填字段）：
+
+```json
+{
+  "content": "<content>",
+  "name": "<name>"
+}
+```
+
+可选字段：`jwt_token`。
+
+`arguments` JSON Schema（约束说明，非请求体；`required` 数组 = 必填字段清单）：
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "content": {
+      "description": "文件内容 base64（标准编码）。",
+      "maxLength": 4188844,
+      "minLength": 1,
+      "type": "string"
+    },
+    "jwt_token": {
+      "description": "一次只带一种凭证：自签 JWT，或 ptxk_ 前缀 API key（校验不同）。已带 Authorization: Bearer 时省略；显式传入优先于头。",
+      "maxLength": 8192,
+      "minLength": 1,
+      "type": "string"
+    },
+    "name": {
+      "description": "文件名，扩展名决定格式（如 5o45.cif）。",
+      "maxLength": 255,
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "name",
+    "content"
+  ],
+  "type": "object"
+}
+```
+
+## 9.2. file.get
+
+查询我上传的单个文件元数据（不含内容）。
+
+`arguments` 传参举例（仅含必填字段）：
+
+```json
+{
+  "file_id": "<file_id>"
+}
+```
+
+可选字段：`jwt_token`。
+
+`arguments` JSON Schema（约束说明，非请求体；`required` 数组 = 必填字段清单）：
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "file_id": {
+      "maxLength": 36,
+      "minLength": 36,
+      "type": "string"
+    },
+    "jwt_token": {
+      "description": "一次只带一种凭证：自签 JWT，或 ptxk_ 前缀 API key（校验不同）。已带 Authorization: Bearer 时省略；显式传入优先于头。",
+      "maxLength": 8192,
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "file_id"
+  ],
+  "type": "object"
+}
+```
+
+## 9.3. file.list
+
+列出我上传的文件（新→旧，最多 100 条）。
+
+`arguments` 传参举例（仅含必填字段）：
+
+```json
+{}
+```
+
+可选字段：`jwt_token`。
+
+`arguments` JSON Schema（约束说明，非请求体；`required` 数组 = 必填字段清单）：
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "jwt_token": {
+      "description": "一次只带一种凭证：自签 JWT，或 ptxk_ 前缀 API key（校验不同）。已带 Authorization: Bearer 时省略；显式传入优先于头。",
+      "maxLength": 8192,
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "type": "object"
+}
+```
+
+## 9.4. file.delete
+
+删除我上传的文件；被排队或运行中的任务引用时拒绝。
+
+`arguments` 传参举例（仅含必填字段）：
+
+```json
+{
+  "file_id": "<file_id>"
+}
+```
+
+可选字段：`jwt_token`。
+
+`arguments` JSON Schema（约束说明，非请求体；`required` 数组 = 必填字段清单）：
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "file_id": {
+      "maxLength": 36,
+      "minLength": 36,
+      "type": "string"
+    },
+    "jwt_token": {
+      "description": "一次只带一种凭证：自签 JWT，或 ptxk_ 前缀 API key（校验不同）。已带 Authorization: Bearer 时省略；显式传入优先于头。",
+      "maxLength": 8192,
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "file_id"
+  ],
+  "type": "object"
+}
+```
+
+# 10. protenix
 
 提交 Protenix 结构预测任务（对应 CLI：protenix-run pred）。官方受管 runtime 目前仅核准 v1 默认模型、显式 use_msa=false，且须可信完整资源清单已 ready；其余自动下载分支拒绝启动，不静默回退。版本/模型走 arguments。异步队列使用配置的主关系库（支持 SQLite）。version 缺省 v1，用于选择独立 runtime：v1 未单独配置时使用 cli_cfg.protenix.binary，v2 必须配置 cli_cfg.protenix.version_runtimes.v2.binary，不会回退到 v1。对应版本未配置时 Execute 拒绝启动进程。
 
@@ -1419,7 +1576,7 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 }
 ```
 
-# 10. pxdesign
+# 11. pxdesign
 
 官方受管 runtime 当前仅核准 preview + 显式 use_msa=false，须可信完整资源集合已 ready；extended/custom 自动下载分支拒绝启动。提交 PXDesign 设计流水线任务（对应 CLI：pxdesign-run pipeline）。preset 走 arguments。异步队列使用配置的主关系库（支持 SQLite）。未配置 cli_cfg.pxdesign.binary 时 Execute 拒绝启动进程。
 
