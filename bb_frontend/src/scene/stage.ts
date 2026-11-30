@@ -18,7 +18,8 @@ import {
   wrapPi,
 } from "./layout.ts";
 import { fitWrappedText } from "./wrap_text.ts";
-import { collectSources, createVisionWorld, executeEnabled, getAlgorithm, num, projectPoint, resizeVisionWorld, type VisionWorld } from "./vision.ts";
+import { createVisionWorld, executeEnabled, getAlgorithm, num, projectPoint, resizeVisionWorld, setAlgorithmParams, type VisionWorld } from "./vision.ts";
+import { historyMotion, langevinMatrix, listBusinessTargets, motionStateKey, spectrumMotion, taskById } from "./motion.ts";
 
 export type NucleusLayout = { x: number; y: number; r: number; w: number; h: number };
 
@@ -32,8 +33,8 @@ export type StageHandle = {
   setOnSelect: (fn: (path: string, taskId: string) => void) => void;
 };
 
-type HistoryFloater = { key: string; u: number; v: number; trail: number; hot: boolean; z: number };
-type SpectrumDash = { key: string; p: number; v: number; len: number; z: number; hot: boolean };
+type HistoryFloater = { key: string; taskId: string; u: number; v: number; trail: number; hot: boolean; z: number; loop: boolean };
+type SpectrumDash = { key: string; itemId: string; p: number; v: number; len: number; z: number; hot: boolean; reach: number };
 type Packet = CubicPath & { start: number };
 
 export function mountSceneStage(canvas: HTMLCanvasElement, getState: () => SceneState): StageHandle {
@@ -122,12 +123,10 @@ export function mountSceneStage(canvas: HTMLCanvasElement, getState: () => Scene
     floaterKey = motionKey(state);
     advanceMotion(historyFloaters, spectrumDashes, dt);
     resizeVisionWorld(world, w, h, 96);
-    const hubSources = state.hubs.map((hub, index) => {
-      const pt = hubPoint(geo, index, state.hubs.length);
-      const strength = hub.kind === "wait" ? 1.2 : hub.lit ? 0.9 : 0.35;
-      return { x: pt.x, y: pt.y, strength };
-    });
-    executeEnabled({ dt, geo, sources: collectSources(geo, hubSources), world });
+    const matrix = langevinMatrix(state);
+    setAlgorithmParams("langevin_brown", matrix);
+    const located = locateBusinessTargets(geo, state);
+    executeEnabled({ dt, geo, sources: located, world, targets: located });
 
     const cacheKey = `${w}x${h}x${dpr}x${P.name}x${geo.insets.top}`;
     if (layerKey !== cacheKey || layer === null) {
@@ -202,44 +201,72 @@ export function mountSceneStage(canvas: HTMLCanvasElement, getState: () => Scene
 }
 
 function motionKey(state: SceneState): string {
-  return `${state.history.map((row) => `${row.taskId}:${row.current}`).join(",")}|${state.spectrum.map((item) => `${item.id}:${item.current}`).join(",")}`;
+  return motionStateKey(state);
 }
 
 function syncMotion(state: SceneState, historyFloaters: HistoryFloater[], spectrumDashes: SpectrumDash[], prevKey: string): void {
-  if (motionKey(state) === prevKey && historyFloaters.length + spectrumDashes.length > 0) {
+  const keepFloat = new Map(historyFloaters.map((row) => [row.key, row]));
+  const keepDash = new Map(spectrumDashes.map((row) => [row.key, row]));
+  const unchanged = motionKey(state) === prevKey && historyFloaters.length + spectrumDashes.length > 0;
+  if (unchanged) {
+    for (const row of historyFloaters) {
+      const hist = state.history.find((item) => item.taskId === row.taskId);
+      if (hist === undefined) {
+        continue;
+      }
+      const mot = historyMotion(hist, taskById(state, hist.taskId));
+      row.v = mot.speed;
+      row.trail = mot.trail;
+      row.hot = mot.hot;
+      row.z = mot.z;
+      row.loop = mot.loop;
+    }
+    for (const row of spectrumDashes) {
+      const item = state.spectrum.find((entry) => entry.id === row.itemId);
+      if (item === undefined) {
+        continue;
+      }
+      const mot = spectrumMotion(item);
+      row.v = mot.speed;
+      row.len = mot.length;
+      row.hot = mot.hot;
+      row.reach = mot.reach;
+    }
     return;
   }
-  const keepFloat = new Map(historyFloaters.map((row) => [row.key, row]));
   historyFloaters.length = 0;
   for (const row of state.history) {
-    const count = row.current ? 3 : 1;
-    for (let i = 0; i < count; i += 1) {
+    const mot = historyMotion(row, taskById(state, row.taskId));
+    for (let i = 0; i < mot.count; i += 1) {
       const key = `${row.taskId}:${i}`;
       const prev = keepFloat.get(key);
-      historyFloaters.push(prev ?? {
+      historyFloaters.push({
         key,
-        u: hash01(key),
-        v: (row.current ? 0.22 : 0.1) + hash01(`${key}:v`) * 0.16,
-        trail: row.current ? 0.08 : 0.05,
-        hot: row.current,
-        z: row.current ? 0.12 : 0.45,
+        taskId: row.taskId,
+        u: prev?.u ?? (mot.count === 1 ? 0 : i / mot.count),
+        v: mot.speed,
+        trail: mot.trail,
+        hot: mot.hot,
+        z: mot.z,
+        loop: mot.loop,
       });
     }
   }
-  const keepDash = new Map(spectrumDashes.map((row) => [row.key, row]));
   spectrumDashes.length = 0;
   for (const item of state.spectrum) {
-    const count = item.current ? 3 : 2;
-    for (let i = 0; i < count; i += 1) {
+    const mot = spectrumMotion(item);
+    for (let i = 0; i < mot.count; i += 1) {
       const key = `${item.id}:${i}`;
       const prev = keepDash.get(key);
-      spectrumDashes.push(prev ?? {
+      spectrumDashes.push({
         key,
-        p: hash01(key),
-        v: (item.current ? 0.18 : 0.1) + hash01(`${key}:v`) * 0.14,
-        len: item.current ? 0.08 : 0.05,
+        itemId: item.id,
+        p: prev?.p ?? (mot.count === 1 ? 0 : i / mot.count),
+        v: mot.speed,
+        len: mot.length,
         z: 0.25,
-        hot: item.current,
+        hot: mot.hot,
+        reach: mot.reach,
       });
     }
   }
@@ -247,21 +274,14 @@ function syncMotion(state: SceneState, historyFloaters: HistoryFloater[], spectr
 
 function advanceMotion(historyFloaters: HistoryFloater[], spectrumDashes: SpectrumDash[], dt: number): void {
   for (const row of historyFloaters) {
-    row.u = (row.u + row.v * dt) % 1;
+    const next = row.u + row.v * dt;
+    row.u = row.loop ? next % 1 : Math.min(1, next);
   }
   for (const row of spectrumDashes) {
     row.p = (row.p + row.v * dt) % 1;
   }
 }
 
-function hash01(text: string): number {
-  let n = 2166136261;
-  for (let i = 0; i < text.length; i += 1) {
-    n ^= text.charCodeAt(i);
-    n = Math.imul(n, 16777619);
-  }
-  return ((n >>> 0) % 1000) / 1000;
-}
 
 function depthAlpha(z: number, base: number): number {
   return base * (1 - 0.62 * Math.max(0, Math.min(1, z)));
@@ -284,6 +304,35 @@ function conduitFor(geo: Geo, row: SceneHistoryLine, index: number, total: numbe
 
 function lipFallback(geo: Geo): number {
   return geo.cx + geo.r1;
+}
+
+function locateBusinessTargets(geo: Geo, state: SceneState): Array<{ key: string; x: number; y: number; strength: number }> {
+  const found: Array<{ key: string; x: number; y: number; strength: number }> = [];
+  for (const target of listBusinessTargets(state)) {
+    let point = { x: geo.nucleusX, y: geo.nucleusY };
+    if (target.kind === "hub" || target.kind === "history") {
+      point = hubPointById(geo, state.hubs, target.id) ?? { x: lipFallback(geo), y: geo.cy };
+    } else if (target.kind === "spectrum") {
+      const index = state.spectrum.findIndex((item) => item.id === target.id);
+      if (index >= 0) {
+        const item = state.spectrum[index];
+        const spread = Math.min(geo.visOuter * 2 - 0.08, 1.35);
+        const t = state.spectrum.length === 1 ? 0 : (index / (state.spectrum.length - 1)) * 2 - 1;
+        const a = wrapPi(t * (spread / 2));
+        const mot = spectrumMotion(item);
+        const reach = Math.max(60, (geo.w - 10 - (geo.cx + Math.cos(a) * geo.r2))) * mot.reach;
+        point = {
+          x: geo.cx + Math.cos(a) * (geo.r2 + reach * 0.65),
+          y: geo.cy + Math.sin(a) * (geo.r2 + reach * 0.65),
+        };
+      }
+    }
+    found.push({ key: target.key, x: point.x, y: point.y, strength: target.strength });
+  }
+  if (found.length === 0) {
+    found.push({ key: "well", x: geo.nucleusX, y: geo.nucleusY, strength: 0.8 });
+  }
+  return found;
 }
 
 function buildStaticLayer(w: number, h: number, dpr: number, P: ScenePalette, geo: Geo): HTMLCanvasElement {
@@ -691,13 +740,14 @@ function drawSpectrum(
     const sp = Math.sin(a);
     const x0 = geo.cx + cp * geo.r2;
     const y0 = geo.cy + sp * geo.r2;
+    const mot = spectrumMotion(item);
     const reachBase = Math.max(50, (right - x0) / Math.max(0.35, cp));
-    const reach = reachBase * (0.35 + 0.65 * Math.max(0.12, Math.min(1, item.weight)));
+    const reach = reachBase * mot.reach;
     const selected = item.id === state.selectedSpectrumId;
     const current = item.current;
     const x1 = x0 + cp * reach;
     const y1 = y0 + sp * reach;
-    const bulge = (0.08 + 0.04 * hash01(item.id)) * reach * (t === 0 ? 0.4 : Math.sign(t) || 1);
+    const bulge = mot.bulge * reach * (t === 0 ? 0.4 : Math.sign(t) || 1);
     const ctrl = { x: (x0 + x1) / 2 - sp * bulge, y: (y0 + y1) / 2 + cp * bulge };
     const grad = ctx.createLinearGradient(x0, y0, x1, y1);
     const near = selected || current ? P.hot : P.line;

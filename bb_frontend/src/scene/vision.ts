@@ -12,6 +12,7 @@ export type VisionParticle = {
   vz: number;
   bound: number;
   life: number;
+  targetKey: string;
 };
 
 export type FieldSource = { x: number; y: number; strength: number };
@@ -25,11 +26,14 @@ export type VisionWorld = {
   height: number;
 };
 
+export type LocatedTarget = FieldSource & { key: string };
+
 export type VisionFrame = {
   dt: number;
   geo: Geo;
   sources: FieldSource[];
   world: VisionWorld;
+  targets?: LocatedTarget[];
 };
 
 export type VisionAlgorithm = {
@@ -175,6 +179,7 @@ function seedParticle(width: number, height: number, index: number): VisionParti
     vz: 0,
     bound: 0,
     life: 0.4 + hash01(`l:${index}`) * 0.6,
+    targetKey: "well",
   };
 }
 
@@ -292,31 +297,30 @@ function stepLangevin(frame: VisionFrame, params: VisionParams): void {
   const gamma = Math.max(0.2, num(params, "gamma", 3.2));
   const dt = Math.max(0, Math.min(0.05, frame.dt));
   const noise = Math.sqrt(Math.max(0, 2 * D * T * dt));
-  const originX = frame.geo.nucleusX;
-  const originY = frame.geo.cy;
+  const targets = frame.targets ?? [];
+  const well = { key: "well", x: frame.geo.nucleusX, y: frame.geo.cy, strength: 0.8 };
+  if (targets.length > 0) {
+    for (let i = 0; i < world.particles.length; i += 1) {
+      const assigned = targets[i % targets.length];
+      world.particles[i].targetKey = assigned.key;
+    }
+  }
   for (let i = 0; i < world.particles.length; i += 1) {
     const p = world.particles[i];
+    const target = targets.find((item) => item.key === p.targetKey) ?? targets[0] ?? well;
     const c = sampleField(world, p.x, p.y);
-    const cR = sampleField(world, p.x + 6, p.y);
-    const cL = sampleField(world, p.x - 6, p.y);
-    const cD = sampleField(world, p.x, p.y + 6);
-    const cU = sampleField(world, p.x, p.y - 6);
-    const bind = kOn * c * (1 - p.bound) * dt - kOff * p.bound * dt;
+    const bind = kOn * (c + target.strength) * (1 - p.bound) * dt - kOff * p.bound * dt;
     p.bound = Math.max(0, Math.min(1, p.bound + bind));
     const free = 1 - p.bound;
-    const fx = (cR - cL) * 18 + (originX - p.x) * 0.08;
-    const fy = (cD - cU) * 18 + (originY - p.y) * 0.08;
+    const fx = (target.x - p.x) * (0.9 + target.strength);
+    const fy = (target.y - p.y) * (0.9 + target.strength);
     p.vx += (fx / gamma - p.vx) * dt * 4;
     p.vy += (fy / gamma - p.vy) * dt * 4;
-    const tick = frame.dt * 1000 + i;
-    p.x += p.vx * dt * free + noise * free * gauss(tick + p.x);
-    p.y += p.vy * dt * free + noise * free * gauss(tick + p.y + 17);
+    const tick = i * 17 + target.strength * 10;
+    p.x += p.vx * dt + noise * free * gauss(tick + p.x * 0.01);
+    p.y += p.vy * dt + noise * free * gauss(tick + p.y * 0.01 + 17);
     p.z += p.vz * dt + noise * 0.0008 * gauss(tick + 31);
     p.z = Math.max(0.05, Math.min(1, p.z));
-    if (p.x < -20) p.x += world.width + 40;
-    if (p.x > world.width + 20) p.x -= world.width + 40;
-    if (p.y < -20) p.y += world.height + 40;
-    if (p.y > world.height + 20) p.y -= world.height + 40;
     p.life = 0.35 + 0.65 * (0.4 + 0.6 * free);
   }
 }
