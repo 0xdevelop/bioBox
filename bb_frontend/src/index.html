@@ -5,6 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="biobox-mcp-port" content="{{BIOBOX_MCP_PORT}}" />
     <title>bioBox</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700;800&family=Noto+Sans+SC:wght@400;500;700&display=swap" />
     <link rel="stylesheet" href="/index.css" />
     <script type="module" src="/index.js"></script>
   </head>
@@ -26,60 +29,67 @@
         </nav>
         <button id="logout-submit" type="button">退出</button>
       </header>
-      <div id="page-business" class="app" hidden>
-        <section class="stage" id="stage" aria-label="业务舞台">
-          <canvas id="flywheel"></canvas>
-          <div id="structure-stage" class="structure-stage" hidden></div>
-          <div class="stage-hud">
-            <p class="stage-caption" id="stage-caption">状态只来自服务端返回。飞轮是舞台气氛，不是计算进度。结构坐标只来自产物，旋转不是折叠过程。</p>
-            <div class="structure-controls" id="structure-controls" hidden>
-              <label>结构产物 <select id="structure-select" disabled></select></label>
-              <button id="structure-reset" type="button">重置视角</button>
+      <div id="page-business" class="app scene-app" hidden>
+        <div id="scene-root" class="scene-root">
+          <canvas id="scene-canvas" aria-label="折叠调度中心舞台"></canvas>
+          <div id="scene-nucleus" class="scene-nucleus is-empty"></div>
+          <header class="scene-hud">
+            <div class="scene-brand">
+              <div class="scene-title">
+                <h1>bioBox / FOLD DISPATCH</h1>
+                <p id="scene-subtitle">折叠调度中心</p>
+              </div>
+              <dl id="scene-metrics" class="scene-metrics"></dl>
             </div>
-          </div>
-          <div class="flow-rail-wrap" id="dock-rail">
-            <button type="button" class="dock-toggle" data-dock-toggle="dock-rail" aria-expanded="true">流程轨道</button>
-            <div class="dock-body">
-              <canvas id="flow-rail" width="1100" height="150" aria-label="真实任务流程轨道"></canvas>
-              <p class="flow-rail-caption" id="flow-rail-caption">流程轨道尚未绑定任务。</p>
+            <div class="scene-tools">
+              <button type="button" id="theme-toggle">纸面</button>
+              <button type="button" id="scene-reset" hidden>重置视角</button>
             </div>
-          </div>
-        </section>
-        <aside class="dock dock-left" id="dock-work">
-          <button type="button" class="dock-toggle" data-dock-toggle="dock-work" aria-expanded="true">提交</button>
-          <div class="dock-body" id="dock-work-body">
-            <section class="work">
+          </header>
+          <p id="scene-caption" class="scene-caption"></p>
+          <p id="scene-fps" class="scene-fps" hidden>FPS —</p>
+        </div>
+        <div id="instrument-dock" class="instrument-dock">
+          <section class="inst inst-forms">
+            <h2>参数</h2>
+            <div id="instrument-forms">
               <form class="job" id="protenix-form">
-                <h2>Protenix</h2>
+                <h3>Protenix</h3>
                 <p class="file-name" id="protenix-file-name"></p>
                 <label>改选文件 <input name="file" type="file" /></label>
                 <button id="submit-protenix" type="submit">启动 Protenix</button>
                 <pre id="protenix-output"></pre>
               </form>
               <form class="job" id="pxdesign-form">
-                <h2>PXDesign</h2>
+                <h3>PXDesign</h3>
                 <p class="file-name" id="pxdesign-file-name"></p>
                 <label>选择输入文件 <input name="file" type="file" /></label>
                 <button id="submit-pxdesign" type="submit">启动 pxdesign</button>
                 <pre id="pxdesign-output"></pre>
               </form>
-            </section>
-          </div>
-        </aside>
-        <aside class="dock dock-right" id="dock-history">
-          <button type="button" class="dock-toggle" data-dock-toggle="dock-history" aria-expanded="true">任务</button>
-          <div class="dock-body">
-            <section class="history" id="task-history" aria-label="我的任务">
-              <div class="history-head">
-                <h2>我的任务</h2>
-                <button id="refresh-tasks" type="button">刷新</button>
-              </div>
-              <p class="hint">只列出当前登录账号的任务，最多 50 条。</p>
-              <div id="task-list" class="task-list"></div>
-              <pre id="task-detail"></pre>
-            </section>
-          </div>
-        </aside>
+            </div>
+          </section>
+          <section class="inst inst-tasks" id="task-history" aria-label="我的任务">
+            <div class="history-head">
+              <h2>任务流</h2>
+              <button id="refresh-tasks" type="button">刷新</button>
+            </div>
+            <p class="hint">只列出当前登录账号的任务，最多 50 条。</p>
+            <div id="task-list" class="task-list"></div>
+            <pre id="task-detail"></pre>
+          </section>
+          <section class="inst inst-log">
+            <h2>运行日志</h2>
+            <p class="hint">来自 task.artifact 的 run.log 尾部，没有则留空。</p>
+            <pre id="instrument-log"></pre>
+          </section>
+          <section class="inst inst-resource">
+            <h2>资源</h2>
+            <p class="hint">只显示已查询到的真实状态，无 GPU 假数据。</p>
+            <pre id="instrument-resource">未查询</pre>
+          </section>
+        </div>
+        <select id="structure-select" hidden></select>
       </div>
       <div id="page-manage" class="manage" hidden>
         <h2>管理</h2>

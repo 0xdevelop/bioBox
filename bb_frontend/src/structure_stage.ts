@@ -1,6 +1,9 @@
 // Reused from bb_test_ui/web/src/structure_stage.ts (17170 structure stage). Keep behavior aligned; do not invent a second renderer.
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import {
   assignSecondary, buildCartoonGeometry, collectResidues, parseSecondaryRecords, secondaryCounts, splitSegments,
   type CartoonBreak, type CartoonResidue, type SecondaryRecords, type SecondarySource, type SecondaryType,
@@ -65,12 +68,25 @@ function release(group: THREE.Group) {
   group.clear();
 }
 
-export function createStructureStage(host: HTMLElement, onError: (message: string) => void) {
+export type StructureStageOptions = {
+  bloom?: boolean;
+  decorations?: boolean;
+  background?: string | null;
+  alpha?: boolean;
+  cameraDistance?: number;
+};
+
+export function createStructureStage(host: HTMLElement, onError: (message: string) => void, options: StructureStageOptions = {}) {
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color("#030a0e");
-  scene.fog = new THREE.FogExp2("#030a0e", 0.009);
+  const background = options.background === undefined ? "#030a0e" : options.background;
+  if (background) {
+    scene.background = new THREE.Color(background);
+    scene.fog = new THREE.FogExp2(background, 0.009);
+  } else {
+    scene.background = null;
+  }
   const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 240);
-  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: "high-performance" });
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: options.alpha === true || background === null, powerPreference: "high-performance" });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -78,6 +94,13 @@ export function createStructureStage(host: HTMLElement, onError: (message: strin
   renderer.domElement.setAttribute("aria-label", "Three.js 真实坐标三维结构；拖拽旋转，滚轮缩放，右键平移");
   renderer.domElement.tabIndex = 0;
   host.replaceChildren(renderer.domElement);
+  const bloom = options.bloom === true;
+  const composer = bloom ? new EffectComposer(renderer) : null;
+  const bloomPass = bloom ? new UnrealBloomPass(new THREE.Vector2(1, 1), 0.55, 0.35, 0.82) : null;
+  if (composer && bloomPass) {
+    composer.addPass(new RenderPass(scene, camera));
+    composer.addPass(bloomPass);
+  }
   const info = document.createElement("div");
   info.className = "three-hud";
   info.setAttribute("aria-live", "polite");
@@ -99,7 +122,9 @@ export function createStructureStage(host: HTMLElement, onError: (message: strin
   const key = new THREE.DirectionalLight(0xd2fff2, 3.5); key.position.set(15, 25, 20); scene.add(key);
   const rim = new THREE.PointLight(0x64aaff, 95, 100, 1.5); rim.position.set(-20, 10, -8); scene.add(rim);
   // Instrument rings are presentation only. They never represent molecular coordinates or progress.
-  const rotor = new THREE.Group(); decor.add(rotor);
+  const rotor = new THREE.Group();
+  const decorations = options.decorations !== false;
+  if (decorations) decor.add(rotor);
   for (let i = 0; i < 4; i++) {
     const geometry = new THREE.BufferGeometry();
     const points: number[] = [];
@@ -117,14 +142,14 @@ export function createStructureStage(host: HTMLElement, onError: (message: strin
     for (const r of [20.5, k % 6 ? 21 : 22.1]) spokes.push(Math.cos(t) * r, -14.95, Math.sin(t) * r);
   }
   const spokeGeometry = new THREE.BufferGeometry(); spokeGeometry.setAttribute("position", new THREE.Float32BufferAttribute(spokes, 3));
-  decor.add(new THREE.LineSegments(spokeGeometry, new THREE.LineBasicMaterial({ color: 0x5eddb2, transparent: true, opacity: 0.35 })));
+  if (decorations) decor.add(new THREE.LineSegments(spokeGeometry, new THREE.LineBasicMaterial({ color: 0x5eddb2, transparent: true, opacity: 0.35 })));
   const dust: number[] = [];
   for (let i = 0; i < 300; i++) {
     const angle = i * 2.399963, radius = 28 + (i % 27) * 0.65;
     dust.push(Math.cos(angle) * radius, ((i * 17) % 67) - 31, Math.sin(angle) * radius);
   }
   const dustGeometry = new THREE.BufferGeometry(); dustGeometry.setAttribute("position", new THREE.Float32BufferAttribute(dust, 3));
-  decor.add(new THREE.Points(dustGeometry, new THREE.PointsMaterial({ color: 0x70d1c8, size: 0.055, transparent: true, opacity: 0.45, depthWrite: false })));
+  if (decorations) decor.add(new THREE.Points(dustGeometry, new THREE.PointsMaterial({ color: 0x70d1c8, size: 0.055, transparent: true, opacity: 0.45, depthWrite: false })));
   let snapshot: StructureSnapshot | null = null;
   let atomMesh: THREE.InstancedMesh | null = null;
   let meshAtoms: StructureAtom[] = [];
@@ -139,7 +164,14 @@ export function createStructureStage(host: HTMLElement, onError: (message: strin
   const raycaster = new THREE.Raycaster();
   const status = (text: string) => { info.textContent = text; };
   function reset() {
-    camera.position.set(23, 17, 36); controls.target.set(0, 0, 0); controls.update(); controls.saveState();
+    const camDist = options.cameraDistance;
+  if (typeof camDist === "number" && camDist > 0) {
+    const dir = new THREE.Vector3(23, 17, 36).normalize().multiplyScalar(camDist);
+    camera.position.copy(dir);
+  } else {
+    camera.position.set(23, 17, 36);
+  }
+  controls.target.set(0, 0, 0); controls.update(); controls.saveState();
   }
   reset();
   function clear() {
@@ -246,6 +278,13 @@ export function createStructureStage(host: HTMLElement, onError: (message: strin
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     renderer.setPixelRatio(dpr);
     renderer.setSize(w, h, true);
+    if (composer) {
+      composer.setPixelRatio(dpr);
+      composer.setSize(w, h);
+    }
+    if (bloomPass) {
+      bloomPass.resolution.set(w, h);
+    }
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     host.dataset.stageWidth = String(w);
@@ -291,7 +330,8 @@ export function createStructureStage(host: HTMLElement, onError: (message: strin
         tooltip.textContent = r ? `飘带 · 链 ${r.chain || "(空)"} / ${r.name} ${r.seq} · ${ribbonSS[index]}（${ribbonSource}）· Cα ${r.ca[0].toFixed(3)}, ${r.ca[1].toFixed(3)}, ${r.ca[2].toFixed(3)} Å · 原始产物坐标` : "";
       } else tooltip.textContent = "";
     }
-    renderer.render(scene, camera);
+    if (composer) composer.render();
+    else renderer.render(scene, camera);
     host.dataset.drawCalls = String(renderer.info.render.calls);
     host.dataset.geometries = String(renderer.info.memory.geometries);
     host.dataset.frameMs = elapsedMs.toFixed(2);

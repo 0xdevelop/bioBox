@@ -2,13 +2,12 @@ import "./styles.css";
 import { callTool, clearSession, hasSession, landCLIInput, restoreSession, saveSession } from "./api.ts";
 import { canManage, clearVerifiedRole, rememberVerifiedRole } from "./access.ts";
 import { pxdesignDefaultFile, protenixDefaultFile } from "./generated_test_data.ts";
-import { mountFlywheel, type FlywheelLane } from "./flywheel.ts";
 import { pathForPage, routeFromPath, type AppPage } from "./routes.ts";
 import { planSubmit, withOfficialRuntimeArgs } from "./submit_args.ts";
-import { flowHubsFromTask, type FlowExtras, type FlowHub } from "./flow_events.ts";
-import { mountFlowRail } from "./flow_rail.ts";
-import { parseStructureText, backboneLinks } from "./structure_parse.ts";
-import { createStructureStage, parseSecondaryRecords } from "./structure_stage.ts";
+import { buildSceneState } from "./scene/from_task.ts";
+import { mountDispatchScene } from "./scene/mount.ts";
+import { confidencePathForSample, logTailFromText, scoresFromConfidence } from "./scene/scores.ts";
+import type { SceneThemeName } from "./scene/types.ts";
 import {
   artifactFileFromPayload,
   artifactsFromPayload,
@@ -52,14 +51,17 @@ const protenixFileName = document.querySelector<HTMLElement>("#protenix-file-nam
 const pxdesignFileName = document.querySelector<HTMLElement>("#pxdesign-file-name");
 const protenixOutput = document.querySelector<HTMLElement>("#protenix-output");
 const pxdesignOutput = document.querySelector<HTMLElement>("#pxdesign-output");
-const canvas = document.querySelector<HTMLCanvasElement>("#flywheel");
-const structureHost = document.querySelector<HTMLElement>("#structure-stage");
+const sceneRoot = document.querySelector<HTMLElement>("#scene-root");
+const sceneCanvas = document.querySelector<HTMLCanvasElement>("#scene-canvas");
+const sceneNucleus = document.querySelector<HTMLElement>("#scene-nucleus");
+const sceneMetrics = document.querySelector<HTMLElement>("#scene-metrics");
+const sceneCaption = document.querySelector<HTMLElement>("#scene-caption");
+const sceneFps = document.querySelector<HTMLElement>("#scene-fps");
+const themeToggle = document.querySelector<HTMLButtonElement>("#theme-toggle");
+const sceneReset = document.querySelector<HTMLButtonElement>("#scene-reset");
 const structureSelect = document.querySelector<HTMLSelectElement>("#structure-select");
-const structureControls = document.querySelector<HTMLElement>("#structure-controls");
-const structureReset = document.querySelector<HTMLButtonElement>("#structure-reset");
-const flowRail = document.querySelector<HTMLCanvasElement>("#flow-rail");
-const flowRailCaption = document.querySelector<HTMLElement>("#flow-rail-caption");
-const stageCaption = document.querySelector<HTMLElement>("#stage-caption");
+const instrumentLog = document.querySelector<HTMLElement>("#instrument-log");
+const instrumentResource = document.querySelector<HTMLElement>("#instrument-resource");
 const taskList = document.querySelector<HTMLElement>("#task-list");
 const taskDetail = document.querySelector<HTMLElement>("#task-detail");
 const refreshTasks = document.querySelector<HTMLButtonElement>("#refresh-tasks");
@@ -95,14 +97,17 @@ if (
   pxdesignFileName === null ||
   protenixOutput === null ||
   pxdesignOutput === null ||
-  canvas === null ||
-  structureHost === null ||
+  sceneRoot === null ||
+  sceneCanvas === null ||
+  sceneNucleus === null ||
+  sceneMetrics === null ||
+  sceneCaption === null ||
+  sceneFps === null ||
+  themeToggle === null ||
+  sceneReset === null ||
   structureSelect === null ||
-  structureControls === null ||
-  structureReset === null ||
-  flowRail === null ||
-  flowRailCaption === null ||
-  stageCaption === null ||
+  instrumentLog === null ||
+  instrumentResource === null ||
   taskList === null ||
   taskDetail === null ||
   refreshTasks === null ||
@@ -128,61 +133,121 @@ bindDefaultFile(pxdesignForm, pxdesignFileName, pxdesignDefaultFile);
 type StageBinding = {
   taskId: string;
   taskValue: unknown;
-  extras: FlowExtras;
   artifacts: ReturnType<typeof artifactsFromPayload>;
+  scoresByPath: Record<string, Record<string, number>>;
+  logTail: string[];
+  structureLabel: string;
+  structureAtomCount: number;
+  selectedSpectrumId: string;
+  listedTasks: Record<string, unknown>[];
+  resourceNote: string;
+  inputHint: unknown;
 };
 
-const stageBinding: StageBinding = { taskId: "", taskValue: null, extras: {}, artifacts: [] };
-let structureStage: ReturnType<typeof createStructureStage> | null = null;
-let currentHubs: FlowHub[] = flowHubsFromTask(null);
+const stageBinding: StageBinding = {
+  taskId: "",
+  taskValue: null,
+  artifacts: [],
+  scoresByPath: {},
+  logTail: [],
+  structureLabel: "",
+  structureAtomCount: 0,
+  selectedSpectrumId: "",
+  listedTasks: [],
+  resourceNote: "未查询",
+  inputHint: null,
+};
 
-function refreshFlow(): void {
-  currentHubs = flowHubsFromTask(stageBinding.taskValue, stageBinding.extras);
-  if (stageBinding.taskId === "") {
-    flowRailCaption.textContent = "流程轨道尚未绑定任务。";
-    return;
+let sceneTheme: SceneThemeName = "dark";
+const dispatchScene = mountDispatchScene(sceneRoot, sceneNucleus, sceneCanvas, {
+  onSelectSpectrum(path) {
+    void selectSpectrum(path);
+  },
+  onError(message) {
+    sceneCaption.textContent = message;
+  },
+});
+
+
+function mergeInputHint(value: unknown, hint: unknown): unknown {
+  if (hint === null || hint === undefined) {
+    return value;
   }
-  const lit = currentHubs.filter((hub) => hub.lit).map((hub) => hub.title).join(" → ");
-  flowRailCaption.textContent = `task_id ${stageBinding.taskId}：${lit || "已绑定，等待服务端状态"}。光点只在真实步骤点亮时移动，不是推理百分比。`;
+  const task = asRecord(value);
+  if (task === null) {
+    return value;
+  }
+  const inner = asRecord(task.task) ?? task;
+  if (inner.input_payload !== undefined || inner.input_data !== undefined || inner.input !== undefined) {
+    return value;
+  }
+  if (asRecord(task.task) !== null) {
+    return { ...task, task: { ...inner, input_payload: hint } };
+  }
+  return { ...inner, input_payload: hint };
+}
+
+function publishScene(): void {
+  const state = buildSceneState({
+    theme: sceneTheme,
+    tasks: stageBinding.listedTasks,
+    currentValue: mergeInputHint(stageBinding.taskValue, stageBinding.inputHint),
+    artifacts: { artifacts: stageBinding.artifacts },
+    scoresByPath: stageBinding.scoresByPath,
+    logTail: stageBinding.logTail,
+    structureLabel: stageBinding.structureLabel,
+    structureAtomCount: stageBinding.structureAtomCount,
+    selectedSpectrumId: stageBinding.selectedSpectrumId,
+    resourceNote: stageBinding.resourceNote,
+  });
+  dispatchScene.setState(state);
+  sceneCaption.textContent = state.caption;
+  sceneReset.hidden = state.structure === null;
+  instrumentLog.textContent = state.logLines.length > 0 ? state.logLines.join("\n") : "";
+  instrumentResource.textContent = state.resourceNote;
+  renderSceneMetrics(state.metrics);
+}
+
+function renderSceneMetrics(metrics: { tasks: number; running: number; queued: number; done: number; failed: number }): void {
+  const rows: Array<[string, string]> = [
+    ["TASKS", String(metrics.tasks)],
+    ["RUNNING", String(metrics.running)],
+    ["QUEUED", String(metrics.queued)],
+    ["DONE", String(metrics.done)],
+    ["FAILED", String(metrics.failed)],
+  ];
+  sceneMetrics.replaceChildren();
+  for (const [title, value] of rows) {
+    const item = document.createElement("div");
+    const dt = document.createElement("dt");
+    dt.textContent = title;
+    const dd = document.createElement("dd");
+    dd.textContent = value;
+    item.append(dt, dd);
+    sceneMetrics.append(item);
+  }
 }
 
 function bindTaskToStage(taskId: string, value: unknown): void {
   if (taskId !== stageBinding.taskId) {
     clearStructure();
     stageBinding.taskId = taskId;
-    stageBinding.extras = {};
     stageBinding.artifacts = [];
+    stageBinding.scoresByPath = {};
+    stageBinding.logTail = [];
+    stageBinding.selectedSpectrumId = "";
   }
   stageBinding.taskValue = value;
-  refreshFlow();
+  publishScene();
 }
 
 function clearStructure(): void {
-  structureStage?.dispose();
-  structureStage = null;
-  structureHost.hidden = true;
-  structureHost.replaceChildren();
-  structureControls.hidden = true;
+  dispatchScene.clearStructure();
   structureSelect.replaceChildren();
   structureSelect.disabled = true;
-  stageBinding.extras.structureShown = false;
-  stageBinding.extras.structureNote = "";
-}
-
-function failStructure(message: string): void {
-  structureStage?.dispose();
-  structureStage = null;
-  structureHost.hidden = true;
-  stageCaption.textContent = message;
-}
-
-function ensureStructureStage(): ReturnType<typeof createStructureStage> | null {
-  if (structureStage) {
-    return structureStage;
-  }
-  structureHost.hidden = false;
-  structureStage = createStructureStage(structureHost, failStructure);
-  return structureStage;
+  stageBinding.structureLabel = "";
+  stageBinding.structureAtomCount = 0;
+  sceneReset.hidden = true;
 }
 
 function structurePaths(artifacts: ReturnType<typeof artifactsFromPayload>): string[] {
@@ -191,51 +256,81 @@ function structurePaths(artifacts: ReturnType<typeof artifactsFromPayload>): str
     .map((item) => item.path);
 }
 
+function decodeArtifactText(value: unknown): string | null {
+  const file = artifactFileFromPayload(value);
+  if (file === null) {
+    return null;
+  }
+  return new TextDecoder().decode(decodeBase64Content(file.content));
+}
+
+function sampleIdForPath(path: string): string {
+  return path;
+}
+
 async function showStructure(taskId: string, path: string): Promise<void> {
   const outcome = await callTool("task.artifact", { task_id: taskId, path });
   if (outcome.isError) {
-    stageCaption.textContent = "结构产物读取失败";
+    sceneCaption.textContent = "结构产物读取失败";
     return;
   }
-  const file = artifactFileFromPayload(outcome.value);
-  if (file === null) {
-    stageCaption.textContent = "产物内容无法解码，未绘制结构。";
+  const text = decodeArtifactText(outcome.value);
+  if (text === null) {
+    sceneCaption.textContent = "产物内容无法解码，未绘制结构。";
     return;
   }
-  const bytes = decodeBase64Content(file.content);
-  const text = new TextDecoder().decode(bytes);
-  const atoms = parseStructureText(text);
-  if (atoms.length === 0) {
+  const shown = dispatchScene.showStructure(text, `TASK ${taskId} / ${path}`);
+  if (shown.atomCount === 0) {
     clearStructure();
-    stageBinding.extras.structureShown = false;
-    stageBinding.extras.structureNote = `${path} 没有原子记录`;
-    stageCaption.textContent = `${path} 没有原子记录，未用随机点冒充。`;
-    refreshFlow();
+    stageBinding.structureLabel = "";
+    sceneCaption.textContent = `${path} 没有原子记录，未用随机点冒充。`;
+    publishScene();
     return;
   }
-  const backbone = backboneLinks(atoms);
-  const indexes = new Map(atoms.map((atom, index) => [atom, index] as const));
-  const stage = ensureStructureStage();
-  if (stage === null) {
+  stageBinding.structureLabel = path;
+  stageBinding.structureAtomCount = shown.atomCount;
+  stageBinding.selectedSpectrumId = sampleIdForPath(path);
+  structureSelect.value = path;
+  sceneReset.hidden = false;
+  publishScene();
+}
+
+async function loadConfidenceScores(taskId: string, artifacts: ReturnType<typeof artifactsFromPayload>): Promise<void> {
+  for (const path of structurePaths(artifacts)) {
+    const conf = confidencePathForSample(artifacts, path);
+    if (conf === null || stageBinding.scoresByPath[path] !== undefined) {
+      continue;
+    }
+    const outcome = await callTool("task.artifact", { task_id: taskId, path: conf });
+    if (outcome.isError) {
+      continue;
+    }
+    const text = decodeArtifactText(outcome.value);
+    if (text === null) {
+      continue;
+    }
+    try {
+      stageBinding.scoresByPath[path] = scoresFromConfidence(JSON.parse(text));
+    } catch {
+      // 只使用能解析的真实 confidence JSON。
+    }
+  }
+}
+
+async function loadRunLog(taskId: string, artifacts: ReturnType<typeof artifactsFromPayload>): Promise<void> {
+  const logPath = artifacts.find((item) => item.path === "run.log" || item.path.endsWith("/run.log") || item.path.endsWith("run.log"))?.path;
+  if (logPath === undefined) {
     return;
   }
-  stage.update({
-    atoms,
-    links: backbone.links.map(([a, b]) => [indexes.get(a) ?? -1, indexes.get(b) ?? -1]),
-    colors: atoms.map(() => "#5eead4"),
-    traceIndices: backbone.ca.map((atom) => indexes.get(atom) ?? -1),
-    label: `TASK ${taskId} / ${path}`,
-    rotating: true,
-    representation: "cartoon",
-    atomLayerEnabled: false,
-    colorMode: "ss",
-    secondaryRecords: parseSecondaryRecords(text),
-  });
-  structureControls.hidden = false;
-  stageBinding.extras.structureShown = true;
-  stageBinding.extras.structureNote = path;
-  stageCaption.textContent = `正在展示 ${path} 的真实坐标（${atoms.length} 个原子）。旋转/缩放只改变视角，不是折叠过程。`;
-  refreshFlow();
+  const outcome = await callTool("task.artifact", { task_id: taskId, path: logPath });
+  if (outcome.isError) {
+    return;
+  }
+  const text = decodeArtifactText(outcome.value);
+  if (text === null) {
+    return;
+  }
+  stageBinding.logTail = logTailFromText(text, 24);
 }
 
 async function loadStageArtifacts(taskId: string, autoShow: boolean): Promise<void> {
@@ -245,7 +340,6 @@ async function loadStageArtifacts(taskId: string, autoShow: boolean): Promise<vo
   }
   const artifacts = artifactsFromPayload(outcome.value);
   stageBinding.artifacts = artifacts;
-  stageBinding.extras.artifactsListed = true;
   const paths = structurePaths(artifacts);
   structureSelect.replaceChildren();
   if (paths.length === 0) {
@@ -254,50 +348,56 @@ async function loadStageArtifacts(taskId: string, autoShow: boolean): Promise<vo
     option.textContent = "没有 CIF/PDB 产物";
     structureSelect.append(option);
     structureSelect.disabled = true;
-    structureControls.hidden = false;
-    refreshFlow();
-    return;
+  } else {
+    for (const path of paths) {
+      const option = document.createElement("option");
+      option.value = path;
+      option.textContent = path;
+      structureSelect.append(option);
+    }
+    structureSelect.disabled = false;
   }
-  for (const path of paths) {
-    const option = document.createElement("option");
-    option.value = path;
-    option.textContent = path;
-    structureSelect.append(option);
-  }
-  structureSelect.disabled = false;
-  structureControls.hidden = false;
-  refreshFlow();
-  if (autoShow) {
+  await loadConfidenceScores(taskId, artifacts);
+  await loadRunLog(taskId, artifacts);
+  publishScene();
+  if (autoShow && paths.length > 0) {
     structureSelect.value = paths[0];
     await showStructure(taskId, paths[0]);
   }
 }
 
-mountFlywheel(canvas, (): FlywheelLane[] => [
-  { name: "PROTENIX", lines: jobs.protenix.lines },
-  { name: "PXDESIGN", lines: jobs.pxdesign.lines },
-]);
-mountFlowRail(flowRail, () => currentHubs);
+async function selectSpectrum(path: string): Promise<void> {
+  if (stageBinding.taskId === "" || path === "") {
+    return;
+  }
+  stageBinding.selectedSpectrumId = sampleIdForPath(path);
+  publishScene();
+  if (path.endsWith(".cif") || path.endsWith(".pdb")) {
+    structureSelect.value = path;
+    await showStructure(stageBinding.taskId, path);
+  }
+}
+
+publishScene();
 structureSelect.addEventListener("change", () => {
   if (stageBinding.taskId !== "" && structureSelect.value !== "") {
     void showStructure(stageBinding.taskId, structureSelect.value);
   }
 });
-structureReset.addEventListener("click", () => {
-  structureStage?.reset();
+sceneReset.addEventListener("click", () => {
+  dispatchScene.resetView();
 });
-pageBusiness.addEventListener("click", (event) => {
-  const button = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>("[data-dock-toggle]");
-  if (button === null || button === undefined) {
-    return;
-  }
-  const dock = document.getElementById(button.getAttribute("data-dock-toggle") ?? "");
-  if (dock === null) {
-    return;
-  }
-  const collapsed = dock.classList.toggle("is-collapsed");
-  button.setAttribute("aria-expanded", collapsed ? "false" : "true");
+themeToggle.addEventListener("click", () => {
+  sceneTheme = sceneTheme === "dark" ? "light" : "dark";
+  themeToggle.textContent = sceneTheme === "dark" ? "纸面" : "磷光";
+  publishScene();
 });
+sceneFps.hidden = false;
+window.setInterval(() => {
+  const fps = dispatchScene.fps();
+  sceneFps.textContent = `FPS ${fps || "—"}`;
+  sceneRoot.dataset.fps = String(fps);
+}, 500);
 
 void hydrateSession();
 window.addEventListener("popstate", () => {
@@ -501,6 +601,7 @@ async function watchTask(job: JobView, output: HTMLElement, taskId: string, tick
     job.lines = text.split("\n").slice(0, 8);
     if (!outcome.isError) {
       bindTaskToStage(taskId, outcome.value);
+      void refreshSceneMetrics();
     }
     if (outcome.isError || isTaskDone(outcome.value)) {
       void loadTaskList();
@@ -535,6 +636,7 @@ async function submitJob(job: JobView, output: HTMLElement, file: File | null): 
     const args: Record<string, unknown> = {};
     if (plan.kind === "input_data") {
       Object.assign(args, plan.args);
+      stageBinding.inputHint = plan.args;
       output.textContent = file.name;
     } else {
       output.textContent = "写入输入文件";
@@ -578,6 +680,22 @@ async function submitJob(job: JobView, output: HTMLElement, file: File | null): 
   }
 }
 
+async function refreshSceneMetrics(): Promise<void> {
+  if (!hasSession()) {
+    return;
+  }
+  try {
+    const outcome = await callTool("task.list", {});
+    if (outcome.isError) {
+      return;
+    }
+    stageBinding.listedTasks = tasksFromListPayload(outcome.value);
+    publishScene();
+  } catch (error: unknown) {
+    handleAuthFailure(error);
+  }
+}
+
 async function loadTaskList(): Promise<void> {
   if (!hasSession() || currentPage() !== "business") {
     return;
@@ -588,7 +706,10 @@ async function loadTaskList(): Promise<void> {
       taskList.textContent = typeof outcome.value === "string" ? outcome.value : "无法加载任务列表";
       return;
     }
-    renderTaskList(tasksFromListPayload(outcome.value));
+    const listed = tasksFromListPayload(outcome.value);
+    stageBinding.listedTasks = listed;
+    publishScene();
+    renderTaskList(listed);
   } catch (error: unknown) {
     if (handleAuthFailure(error)) {
       return;
@@ -659,6 +780,7 @@ async function inspectTask(taskId: string): Promise<void> {
   if (taskId === "") {
     return;
   }
+  stageBinding.inputHint = null;
   try {
     const outcome = await callTool("task.get", { task_id: taskId });
     taskDetail.textContent = outcome.isError
@@ -721,8 +843,7 @@ async function loadArtifacts(taskId: string, row: HTMLElement): Promise<void> {
     stageBinding.artifacts = artifacts;
     if (stageBinding.taskId === taskId || stageBinding.taskId === "") {
       stageBinding.taskId = taskId;
-      stageBinding.extras.artifactsListed = true;
-      refreshFlow();
+      publishScene();
     }
     for (const artifact of artifacts) {
       const item = document.createElement("li");
@@ -739,7 +860,6 @@ async function loadArtifacts(taskId: string, row: HTMLElement): Promise<void> {
         show.textContent = "上舞台";
         show.addEventListener("click", () => {
           stageBinding.taskId = taskId;
-          stageBinding.extras.artifactsListed = true;
           void (async () => {
             await loadStageArtifacts(taskId, false);
             structureSelect.value = artifact.path;
