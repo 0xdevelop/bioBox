@@ -164,4 +164,9 @@ function handlerunMode() {
 
 
 # 前端与 test_ui 随打包构建；缺 Bun 时失败，dist 不进仓。
-handlerunMode "$1" && ./gen_test_ui.sh && ./gen_frontend.sh && toBuild
+# test 模式在本机构建前跑发版合同 self-test；release / 默认无参路径不变。
+handlerunMode "$1"
+if [[ "$1" == "test" ]]; then
+    go run scripts/gen_release_assets.go self-test
+fi
+./gen_test_ui.sh && ./gen_frontend.sh && toBuild

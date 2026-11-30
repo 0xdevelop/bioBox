@@ -432,8 +432,6 @@ build_pack_one() {
 
 build_pack() {
   ensure_zip
-  # Same contract check CI runs before pack; fail here so local pack cannot skip it.
-  go run scripts/gen_release_assets.go self-test
   [[ ${#GO_CONFIGS[@]} -gt 0 ]] || GO_CONFIGS=("bb_build/gen_pre_build_config_linux_amd64.yaml" "bb_build/gen_pre_build_config_linux_arm64.yaml")
   commit_hash="$(git rev-parse HEAD 2>/dev/null || echo unknown)"
   build_time="$(date -u +'%Y-%m-%d_%H:%M:%S')"

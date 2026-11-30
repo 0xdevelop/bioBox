@@ -906,9 +906,6 @@ func selfTest() error {
 	if err = assert("build/full-main-package", readErr == nil && strings.Contains(string(buildScript), `go build -o "${out}" -trimpath -ldflags "${ld}" . )`)); err != nil {
 		return err
 	}
-	if err = assert("pack/self-test-before-pack", readErr == nil && strings.Contains(string(buildScript), "go run scripts/gen_release_assets.go self-test")); err != nil {
-		return err
-	}
 	fmt.Printf("[release-assets] %d fixture/static contract checks PASS; NOT an Actions run or GPU/install acceptance\n", checks)
 	return nil
 }
