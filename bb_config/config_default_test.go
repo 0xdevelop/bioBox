@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/0xdevelop/bioBox/bb_api/bb_api_auth/bb_api_auth_config"
 	"github.com/george012/gtbox"
 )
 
@@ -45,6 +46,14 @@ func TestGenerateDefaultConfigUsesLocalPortsAndRelativeRuntimes(t *testing.T) {
 	}
 	if len(cfg.CliCfg.PXDesign.Resources.Files) != 11 {
 		t.Fatalf("pxdesign resource files %d", len(cfg.CliCfg.PXDesign.Resources.Files))
+	}
+	assertGeneratedAuthSecrets(t, cfg)
+	other := generateDefaultConfig()
+	if other.AuthCfg.Session.JWTSigningSecret == cfg.AuthCfg.Session.JWTSigningSecret {
+		t.Fatal("generated jwt_signing_secret must be unique per install, not hardcoded")
+	}
+	if other.AuthCfg.Verification.CodeHashSecret == cfg.AuthCfg.Verification.CodeHashSecret {
+		t.Fatal("generated code_hash_secret must be unique per install, not hardcoded")
 	}
 }
 
@@ -151,5 +160,26 @@ func TestEnsureConfigFileRoundTripLoad(t *testing.T) {
 	}
 	if GlobalConfig.CliCfg.PXDesign.Resources == nil || len(GlobalConfig.CliCfg.PXDesign.Resources.Files) != 11 || GlobalConfig.CliCfg.PXDesign.Resources.Download.DownloadEnabled {
 		t.Fatal("loaded pxdesign resources must keep the 11-item pin with download disabled")
+	}
+	t.Cleanup(func() { bb_api_auth_config.CurrentCfgAuth = nil })
+	assertGeneratedAuthSecrets(t, GlobalConfig)
+	if _, err := bb_api_auth_config.CurrentSessionConfig(); err != nil {
+		t.Fatalf("generated session config must be usable: %v", err)
+	}
+	if _, err := bb_api_auth_config.CurrentVerificationConfig(); err != nil {
+		t.Fatalf("generated verification config must be usable: %v", err)
+	}
+}
+
+func assertGeneratedAuthSecrets(t *testing.T, cfg *FileConfig) {
+	t.Helper()
+	if cfg == nil || cfg.AuthCfg == nil || cfg.AuthCfg.Session == nil || cfg.AuthCfg.Verification == nil {
+		t.Fatal("generated config missing auth session/verification")
+	}
+	if len(cfg.AuthCfg.Session.JWTSigningSecret) < 32 {
+		t.Fatalf("jwt_signing_secret length %d, want >= 32", len(cfg.AuthCfg.Session.JWTSigningSecret))
+	}
+	if len(cfg.AuthCfg.Verification.CodeHashSecret) < 32 {
+		t.Fatalf("code_hash_secret length %d, want >= 32", len(cfg.AuthCfg.Verification.CodeHashSecret))
 	}
 }

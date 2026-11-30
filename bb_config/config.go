@@ -1,6 +1,8 @@
 package bb_config
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -335,6 +337,38 @@ func SaveConfig(file string, content *FileConfig) error {
 	return nil
 }
 
+func newAuthSecret() (string, error) {
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", fmt.Errorf("generate auth secret: %w", err)
+	}
+	return hex.EncodeToString(buf), nil
+}
+
+// fillGeneratedAuthSecrets writes per-install jwt/code-hash secrets so a
+// first-run default config can create sessions without hand-editing yaml.
+// Existing non-empty files are never rewritten by EnsureConfigFile.
+func fillGeneratedAuthSecrets(cfg *FileConfig) error {
+	if cfg == nil || cfg.AuthCfg == nil {
+		return errors.New("auth config is missing")
+	}
+	if cfg.AuthCfg.Verification != nil && len(cfg.AuthCfg.Verification.CodeHashSecret) < 32 {
+		secret, err := newAuthSecret()
+		if err != nil {
+			return err
+		}
+		cfg.AuthCfg.Verification.CodeHashSecret = secret
+	}
+	if cfg.AuthCfg.Session != nil && len(cfg.AuthCfg.Session.JWTSigningSecret) < 32 {
+		secret, err := newAuthSecret()
+		if err != nil {
+			return err
+		}
+		cfg.AuthCfg.Session.JWTSigningSecret = secret
+	}
+	return nil
+}
+
 func generateDefaultConfig() *FileConfig {
 	authGateEnabledDefault := true
 	emailEnabledDefault := false
@@ -411,6 +445,9 @@ func generateDefaultConfig() *FileConfig {
 				RefreshTokenTTLSeconds: 30 * 24 * 60 * 60,
 			},
 		},
+	}
+	if err := fillGeneratedAuthSecrets(fileCfg); err != nil {
+		panic(err)
 	}
 	// 相对可执行文件目录解析，跟随安装前缀，不写死 /bioBox。
 	fileCfg.CliCfg.Protenix.Binary = "./runtime/protenix/bin/protenix-run"
