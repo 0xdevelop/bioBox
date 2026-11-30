@@ -29,6 +29,10 @@ func resourceCommand(args []string) int {
 	if err != nil {
 		return 1
 	}
+	if err = bb_config.EnsureConfigFile(path); err != nil {
+		fmt.Fprintln(os.Stderr, "cannot create default resource configuration")
+		return 1
+	}
 	if err = bb_config.LoadConfig(path); err != nil {
 		fmt.Fprintln(os.Stderr, "cannot load resource configuration (contents suppressed)")
 		return 1

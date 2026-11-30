@@ -501,11 +501,14 @@ func inspectZip(file, p, a, v, c string) error {
 		return err
 	}
 	req := []string{root + "install_" + p + ".sh"}
+	if p != "bioBox" {
+		req = append(req, root+"scripts/check_host_env.sh")
+	}
 	if p == "bioBox" {
-		req = append(req, root+p+".service", root+"conf/config.yaml")
+		req = append(req, root+p+".service", root+"check_host_env.sh", root+"example_test/README.md", root+"example_test/bbcall.sh")
 		for _, runtime := range []string{"protenix", "pxdesign"} {
 			r := root + "runtime/" + runtime + "/"
-			req = append(req, r+"install_"+runtime+".sh", r+"src/"+runtime+"/setup.py")
+			req = append(req, r+"install_"+runtime+".sh", r+"scripts/check_host_env.sh", r+"src/"+runtime+"/setup.py")
 			b, e := readEntry(members[r+"BUILD_INFO.txt"], 1<<20)
 			if e != nil {
 				return e

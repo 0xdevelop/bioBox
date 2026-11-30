@@ -112,8 +112,11 @@ function toBuild() {
     chmod a+x "${build_path}/${RUN_MODE}/${product_name}/${bin_name}"
     [[ -f "./example_files/${product_name}.service" ]] && cp "./example_files/${product_name}.service" "${build_path}/${RUN_MODE}/${product_name}/"
     [[ -f "./example_files/install_${product_name}.sh" ]] && cp "./example_files/install_${product_name}.sh" "${build_path}/${RUN_MODE}/${product_name}/install_${product_name}.sh"
-    mkdir -p "${build_path}/${RUN_MODE}/${product_name}/conf"
-    [[ -f "./example_files/config_example.yaml" ]] && cp "./example_files/config_example.yaml" "${build_path}/${RUN_MODE}/${product_name}/conf/config.yaml"
+    [[ -f "./scripts/check_host_env.sh" ]] && cp "./scripts/check_host_env.sh" "${build_path}/${RUN_MODE}/${product_name}/check_host_env.sh" && chmod a+x "${build_path}/${RUN_MODE}/${product_name}/check_host_env.sh"
+    mkdir -p "${build_path}/${RUN_MODE}/${product_name}/conf" "${build_path}/${RUN_MODE}/${product_name}/data"
+    if [[ -d "./example_test" ]]; then
+        cp -a "./example_test" "${build_path}/${RUN_MODE}/${product_name}/example_test"
+    fi
 
 
     for extend_app in "${extend_app_names[@]}"; do

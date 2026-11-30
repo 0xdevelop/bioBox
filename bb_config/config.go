@@ -400,7 +400,33 @@ func generateDefaultConfig() *FileConfig {
 			},
 		},
 	}
+	// 相对可执行文件目录解析，跟随安装前缀，不写死 /bioBox。
+	fileCfg.CliCfg.Protenix.Binary = "./runtime/protenix/bin/protenix-run"
+	fileCfg.CliCfg.PXDesign.Binary = "./runtime/pxdesign/bin/pxdesign-run"
 	return fileCfg
+}
+
+// EnsureConfigFile writes generateDefaultConfig() when the file is missing or empty.
+// Existing non-empty files are left unchanged.
+func EnsureConfigFile(path string) error {
+	if path == "" {
+		return errors.New("config path is empty")
+	}
+	info, err := os.Stat(path)
+	if err != nil && errors.Is(err, os.ErrNotExist) {
+		dir := filepath.Dir(path)
+		if err = os.MkdirAll(dir, 0755); err != nil {
+			return fmt.Errorf("无法创建目录 [%s]: %w", dir, err)
+		}
+		return SaveConfig(path, generateDefaultConfig())
+	}
+	if err != nil {
+		return fmt.Errorf("读取配置文件 [%s] 错误: %s", path, err.Error())
+	}
+	if info.Size() == 0 {
+		return SaveConfig(path, generateDefaultConfig())
+	}
+	return nil
 }
 
 func SyncConfigFile(firstRunEnd func(error)) {
@@ -411,40 +437,10 @@ func SyncConfigFile(firstRunEnd func(error)) {
 	}
 
 	gtbox_log.LogInfof("加载配置文件 [%s]", CurrentApp.AppConfigFilePath)
-	_, err := os.Stat(CurrentApp.AppConfigFilePath)
-	if err != nil && errors.Is(err, os.ErrNotExist) {
-		// 获取配置文件的父目录路径
-		dir := filepath.Dir(CurrentApp.AppConfigFilePath)
-
-		// 检查父目录是否存在
-		if _, err = os.Stat(dir); errors.Is(err, os.ErrNotExist) {
-			// 创建父目录
-			if err = os.MkdirAll(dir, 0755); err != nil {
-				firstRunEnd(errors.New(fmt.Sprintf("无法创建目录 [%s]: %s", dir, err.Error())))
-				return
-			}
-		}
-
-		// 写入默认配置文件内容
-		err = SaveConfig(CurrentApp.AppConfigFilePath, generateDefaultConfig())
-		if err != nil {
-			firstRunEnd(err)
-			return
-		}
-	} else {
-		buf, err := os.ReadFile(CurrentApp.AppConfigFilePath)
-		if err != nil {
-			firstRunEnd(errors.New(fmt.Sprintf("读取配置文件 [%s] 错误: %s", CurrentApp.AppConfigFilePath, err.Error())))
-			return
-		}
-		if len(buf) == 0 {
-			gtbox_log.LogErrorf("配置文件重置")
-			err = SaveConfig(CurrentApp.AppConfigFilePath, generateDefaultConfig())
-			if err != nil {
-				firstRunEnd(err)
-				return
-			}
-		}
+	err := EnsureConfigFile(CurrentApp.AppConfigFilePath)
+	if err != nil {
+		firstRunEnd(err)
+		return
 	}
 
 	err = LoadConfig(CurrentApp.AppConfigFilePath)

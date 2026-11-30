@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Native, rootless validation of the real service release zip. No upstream Python,
 # environment installation, weight download, systemd or GPU.
+# 发布包不再内置 conf/config.yaml；resource 子命令在缺配置时由程序生成缺省文件。
 set -euo pipefail
 archive="$1"
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -11,16 +12,17 @@ trap 'rm -rf "$stage"' EXIT
 unzip -q "$archive" -d "$stage"
 root="$(cd "$stage/bioBox" && pwd)"
 chmod u+x "$root/bioBox"
+[[ -f "$root/example_test/README.md" ]] || { echo 'release zip missing example_test' >&2; exit 1; }
+[[ -f "$root/check_host_env.sh" ]] || { echo 'release zip missing check_host_env.sh' >&2; exit 1; }
+[[ ! -f "$root/conf/config.yaml" ]] || { echo 'release zip must not ship conf/config.yaml' >&2; exit 1; }
 python3 - "$root" <<'PYCODE'
 from pathlib import Path
 import sys
-root=Path(sys.argv[1]);cfg=root/'conf/config.yaml'
-text=cfg.read_text()
-assert text.count('download_enabled: false')==2
-cfg.write_text(text.replace('/bioBox/runtime/',str(root/'runtime')+'/'))
+root=Path(sys.argv[1])
 for kind in ['protenix','pxdesign']:
  p=root/'runtime'/kind/'conf'/(kind+'.env')
- p.write_text(p.read_text().replace('@PREFIX@',str(root/'runtime'/kind)))
+ if p.exists():
+  p.write_text(p.read_text().replace('@PREFIX@',str(root/'runtime'/kind)))
 PYCODE
 for set in protenix.v1 pxdesign.preview; do
     "$root/bioBox" resource status "$set" > "$stage/status.json" </dev/null
@@ -40,3 +42,4 @@ assert 'Python was not started' in open(sys.argv[1]).read()
 PYCODE
     echo "[bundle-resource-smoke] $set status=download_disabled; missing resources/uninstalled runtime refused before Python"
 done
+[[ -f "$root/conf/config.yaml" ]] || { echo 'resource command did not generate conf/config.yaml' >&2; exit 1; }

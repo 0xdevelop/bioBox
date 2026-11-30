@@ -129,19 +129,31 @@ stage_upstream_src() {
   mv "${STAGE}.partial" "${STAGE}"
 }
 
+
+HOST_ENV_SH="${SCRIPTS_DIR}/check_host_env.sh"
+if [[ ! -f "${HOST_ENV_SH}" ]]; then
+  die "missing host-env check script: ${HOST_ENV_SH}"
+fi
+# Same shared check used by install_bioBox.sh. System-level gaps only print
+# official instructions and fail; uv / Python 3.14 are installed into PREFIX.
+export HOST_ENV_PREFIX="${PREFIX}"
+export CUDA_HOME
+bash "${HOST_ENV_SH}" install
 UV_BIN="${UV:-}"
 if [[ -z "${UV_BIN}" ]]; then
-  if command -v uv >/dev/null 2>&1; then UV_BIN="$(command -v uv)"
+  if [[ -x "${PREFIX}/runtime/uv/bin/uv" ]]; then UV_BIN="${PREFIX}/runtime/uv/bin/uv"
+  elif [[ -x "${PREFIX}/runtime/uv/uv" ]]; then UV_BIN="${PREFIX}/runtime/uv/uv"
+  elif command -v uv >/dev/null 2>&1; then UV_BIN="$(command -v uv)"
   elif [[ -x "${HOME}/.local/bin/uv" ]]; then UV_BIN="${HOME}/.local/bin/uv"
-  else die "uv not found (install: curl -LsSf https://astral.sh/uv/install.sh | sh)"; fi
+  else die "uv not found after host-env check"; fi
 fi
+export UV_PYTHON_INSTALL_DIR="${UV_PYTHON_INSTALL_DIR:-${PREFIX}/runtime/uv/python}"
+export UV_CACHE_DIR="${UV_CACHE_DIR:-${PREFIX}/runtime/uv/cache}"
 
 [[ -f "${OVERRIDES}" ]] || die "override file missing: ${OVERRIDES}"
 resolve_src
 case "${SRC_MODE}" in copy|git) ;; *) die "invalid PROTENIX_SRC_MODE: ${SRC_MODE} (expected copy or git)" ;; esac
 [[ -f "${SRC}/setup.py" ]] || die "Protenix setup.py missing under ${SRC}"
-[[ -x "${CUDA_HOME}/bin/nvcc" ]] || die "nvcc not found under CUDA_HOME=${CUDA_HOME} (CUDA 13 toolkit required)"
-command -v nvidia-smi >/dev/null 2>&1 || die "nvidia-smi not found (NVIDIA driver required)"
 
 mkdir -p "${PREFIX}"/{logs,conf,src}
 resolve_src_sha

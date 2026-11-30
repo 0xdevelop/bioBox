@@ -101,6 +101,10 @@ func setupApp() {
 func main() {
 	runtime.LockOSThread()
 
+	if len(os.Args) > 1 && os.Args[1] == "resource" {
+		os.Exit(resourceCommand(os.Args[2:]))
+	}
+
 	setupApp()
 
 	defer bb_common.PanicHandler()

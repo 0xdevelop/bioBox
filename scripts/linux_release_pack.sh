@@ -4,8 +4,8 @@
 #   ./build.sh pack [release|test|debug] [linux_amd64|linux_arm64|both|*.yaml]
 # 发布包（每个 arch）：
 #   独立单产品包 protenix_/pxdesign_linux_<arch>_<mode>_<version>.zip：install_<app>.sh，默认 ~/.local/share/<app>
-#   整合包 bioBox_linux_<arch>_<mode>_<version>.zip：root 跑 install_bioBox.sh，
-#   服务与 Protenix/PXDesign 运行时统一装到 /bioBox。
+#   整合包 bioBox_linux_<arch>_<mode>_<version>.zip：普通用户跑 install_bioBox.sh，
+#   默认装到 ~/.local/share/bioBox；开机未登录自启需一次明确授权 enable-linger。
 # 幂等：已就绪步骤跳过（FORCE_*=1 强制重做）。
 # PREFIX_ROOT：把双 prefix 装到 <PREFIX_ROOT>/{protenix,pxdesign}（默认 <repo>/bb_prefix）。
 set -euo pipefail
@@ -28,7 +28,8 @@ Usage:
 Packs Linux release zips into build/upload_tmp_dir/：
             <app>_linux_<arch>_<mode>_<version>.zip（独立单产品包，protenix / pxdesign）
             bioBox_linux_<arch>_<mode>_<version>.zip（整合包：服务二进制 + install 脚本 +
-            systemd 单元 + conf/config.yaml + runtime/{protenix,pxdesign}）
+            用户级 systemd 单元模板 + example_test + runtime/{protenix,pxdesign}；
+            不含 conf/config.yaml，首次启动由程序生成）
 Idempotency:
   已就绪则跳过。强制重做：FORCE_PROTENIX=1 / FORCE_PXDESIGN=1 / FORCE_PACK=1
   或 RECREATE_VENV=1 传给 protenix 安装脚本。
@@ -242,6 +243,7 @@ pack_one_product() {
   cp -f "${wrapper}" "${out_dir}/bin/${name}-run"
   cp -f "${envf}" "${out_dir}/conf/${name}.env"
   cp -f "${prefix_install}" "${project_path}/scripts/install_common.sh" \
+    "${project_path}/scripts/check_host_env.sh" \
     "${out_dir}/scripts/"
   cp -f "${readme}" "${out_dir}/README.md"
   chmod a+x "${out_dir}/install_${name}.sh" "${out_dir}/bin/${name}-run" "${out_dir}/scripts/"*.sh
@@ -331,14 +333,19 @@ pack_service_bundle() {
   mkdir -p "${bundle}/conf" "${bundle}/runtime"
   for f in "${SERVICE_SRC}/example_files/${SERVICE_APP}.service" \
            "${SERVICE_SRC}/example_files/install_${SERVICE_APP}.sh" \
-           "${SERVICE_SRC}/example_files/config_example.yaml"; do
+           "${project_path}/scripts/check_host_env.sh"; do
     [[ -f "${f}" ]] || { echo "${TAG} missing ${f}" >&2; exit 1; }
   done
+  [[ -d "${SERVICE_SRC}/example_test" ]] || { echo "${TAG} missing example_test" >&2; exit 1; }
   build_service_binary "${bundle}/${SERVICE_APP}"
   cp -f "${SERVICE_SRC}/example_files/${SERVICE_APP}.service" "${bundle}/"
   cp -f "${SERVICE_SRC}/example_files/install_${SERVICE_APP}.sh" "${bundle}/install_${SERVICE_APP}.sh"
-  chmod a+x "${bundle}/install_${SERVICE_APP}.sh"
-  cp -f "${SERVICE_SRC}/example_files/config_example.yaml" "${bundle}/conf/config.yaml"
+  cp -f "${project_path}/scripts/check_host_env.sh" "${bundle}/check_host_env.sh"
+  chmod a+x "${bundle}/install_${SERVICE_APP}.sh" "${bundle}/check_host_env.sh"
+  rm -rf "${bundle}/example_test"
+  cp -a "${SERVICE_SRC}/example_test" "${bundle}/example_test"
+  mkdir -p "${bundle}/data" "${bundle}/conf"
+  # 不把 config_example.yaml 打进包或装进 conf/config.yaml；首次启动由程序生成。
   # 运行时材料与独立单产品包同一份（pack_one_product 已生成）
   for product in ${PRODUCT_NAMES}; do
     local up sub_var subdir
@@ -378,7 +385,7 @@ pack_ready() {
   bi="$(unzip -p "${zip_path}" "${s}/BUILD_INFO.txt" 2>/dev/null || true)"
   echo "${bi}" | grep -qx "commit=${commit_hash}" || return 1
   echo "${bi}" | grep -qx "dirty=0" || return 1
-  for f in "${s}/${s}" "${s}/${s}.service" "${s}/install_${s}.sh" "${s}/conf/config.yaml"; do
+  for f in "${s}/${s}" "${s}/${s}.service" "${s}/install_${s}.sh" "${s}/check_host_env.sh" "${s}/example_test/README.md" "${s}/example_test/bbcall.sh"; do
     unzip -l "${zip_path}" "${f}" >/dev/null 2>&1 || return 1
   done
   for product in ${PRODUCT_NAMES}; do
@@ -387,6 +394,7 @@ pack_ready() {
     sub_var="PRODUCT_${up}_BUILD_SUBDIR"
     subdir="${!sub_var}"
     unzip -l "${zip_path}" "${s}/runtime/${subdir}/install_${product}.sh" >/dev/null 2>&1 || return 1
+    unzip -l "${zip_path}" "${s}/runtime/${subdir}/scripts/check_host_env.sh" >/dev/null 2>&1 || return 1
     unzip -l "${zip_path}" "${s}/runtime/${subdir}/src/${product}/setup.py" >/dev/null 2>&1 || return 1
     # 独立单产品包
     local pzip="${UPLOAD_TMP_DIR}/${product}_${GOOS_TARGET}_${GOARCH_TARGET}_${mode}_${PROJECT_VERSION}.zip" pbi
@@ -394,6 +402,7 @@ pack_ready() {
     pbi="$(unzip -p "${pzip}" "${subdir}/BUILD_INFO.txt" 2>/dev/null || true)"
     echo "${pbi}" | grep -qx "commit=${commit_hash}" || return 1
     echo "${pbi}" | grep -qx "dirty=0" || return 1
+    unzip -l "${pzip}" "${subdir}/scripts/check_host_env.sh" >/dev/null 2>&1 || return 1
     unzip -l "${pzip}" "${subdir}/install_${product}.sh" >/dev/null 2>&1 || return 1
     unzip -l "${pzip}" "${subdir}/src/${product}/setup.py" >/dev/null 2>&1 || return 1
   done

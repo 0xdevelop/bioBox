@@ -5,15 +5,15 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-User=root
-# 停止/重启时清理整个控制组（含 protenix-run / pxdesign-run 任务进程组），不能只杀 MAINPID
+# User-level systemd already runs as the installing user. Do not set User=root.
+# If a system unit is used instead, User= and Group= must be that same regular user.
 KillMode=control-group
 Restart=on-failure
 RestartSec=5s
-ExecStart=/bioBox/bioBox
+ExecStart=__APP_DIR__/bioBox
 ExecStop=/bin/kill -TERM $MAINPID
-WorkingDirectory=/bioBox
+WorkingDirectory=__APP_DIR__
 LimitNOFILE=102400
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=default.target

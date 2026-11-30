@@ -20,15 +20,15 @@ Release workflow 只上传 `tmp/release-assets/*`，不再把它复制回有内�
 
 ## 默认选择：本地内容pin与显式选择的公开下载源
 
-成品 `conf/config.yaml` 来自 `example_files/config_example.yaml`。现默认显式启用完整的 5 项 Protenix + 11 项 PXDesign 清单，`download_enabled: false`，无持久化确认；14项现在有来自固定上游源码/官方Git仓库的HTTPS来源，默认不触发网络。摘要逐项沿用已记录并再次校验的 **USER_EXISTING_LOCAL_SNAPSHOT_ONLY (2026-11-23)** 内容基准，不是 ByteDance 官方发布的 SHA256/签名，更不是上游真实性或科学质量认证；采用此配置就是明确选择这些既有文件的内容 pin，不适用时须替换成所选来源的完整可信清单，不许关闭校验凑通过。
+发布包不再附带 `conf/config.yaml`。安装目录若还没有该文件，程序首次启动（含 `resource` 子命令）会按缺省生成；仓库里的 `example_files/config_example.yaml` 只是示例，不是安装拷贝源。缺省配置默认显式启用完整的 5 项 Protenix + 11 项 PXDesign 清单，`download_enabled: false`，无持久化确认；14项现在有来自固定上游源码/官方Git仓库的HTTPS来源，默认不触发网络。摘要逐项沿用已记录并再次校验的 **USER_EXISTING_LOCAL_SNAPSHOT_ONLY (2026-11-23)** 内容基准，不是 ByteDance 官方发布的 SHA256/签名，更不是上游真实性或科学质量认证；采用此配置就是明确选择这些既有文件的内容 pin，不适用时须替换成所选来源的完整可信清单，不许关闭校验凑通过。
 
 该选择源自本轮对已授权本机资源复用的执行范围，不是把本地基准改名成“官方清单”。精确16项 ID/size/SHA256、局部公开来源证据见 [原资源审查](../bb_upstream/resource_final_review.md#已授权用户既有本地资源现有可用方式)；运行时代码按稳定 ID 将整族路径编译到 runtime conf 根，避免在 YAML 反复写机器绝对路径。
 
-正式安装根统一为 `/bb_service`，unit 仍 `User=root`；默认 binary 值保留官方安装路径，以兼容安装器在复制服务前调用解压目录协调器的次序。`work_root` 使用二进制同根 `./data/cli_jobs`；自配 binary/资源/cache 的相对值同样以二进制/runtime根解析，绝不以调用者 cwd 解析。没有改全局环境、profile、sudoers；上游所需变量仍只传子进程。
+默认安装前缀是执行安装的普通用户下的 `~/.local/share/bioBox`（`BIOBOX_PREFIX` 可覆盖），单元是用户级 systemd（`~/.config/systemd/user/`），不以 `User=root` 运行，也不把系统单元写到 `/etc/systemd/system` 作为默认安排。Python/uv/venv 始终以该普通用户运行。宿主检测脚本是 `scripts/check_host_env.sh`（发布包里与 `install_bioBox.sh` 同目录，可独立运行）：默认只检测，系统级缺项（NVIDIA 驱动、CUDA 13）只打印当前架构的官方指令并非 0 退出、不自动 `apt`；`install` 模式会按官方方式把缺失的 uv / Python 3.14 装到用户前缀，不用 root 装 uv。开机未登录自启需要一次明确授权 `sudo loginctl enable-linger <用户>`，不是用户级单元的默认能力。生成的缺省配置里，binary 使用相对安装前缀的 `./runtime/<app>/bin/<app>-run`。`work_root` 使用二进制同根 `./data/cli_jobs`；自配 binary/资源/cache 的相对值同样以二进制/runtime根解析，绝不以调用者 cwd 解析。没有改全局环境、profile、sudoers；上游所需变量仍只传子进程。
 
 ### 操作者实际配置步骤（本切片没有执行正式安装）
 
-1. 对新包首次安装/重装，先编辑**解压目录** `runtime/protenix/conf/protenix.env`、`runtime/pxdesign/conf/pxdesign.env` 的根 value，选择已有资源所在目录。安装器会把它们写到目标 runtime conf；仅编辑旧安装配置后选择 reinstall 会被备份，不应误以为仍会沿用。升级 `update` 则保留目标现有 `.env`。
+1. 对新包首次安装，可先编辑**解压目录** `runtime/protenix/conf/protenix.env`、`runtime/pxdesign/conf/pxdesign.env` 的根 value，选择已有资源所在目录；若目标前缀里还没有对应 `.env`，安装器会写入这份模板。目标里已有的 `conf/config.yaml` 和 `runtime/<app>/conf/<app>.env` 在安装、重装和升级时一律保留，不再备份后覆盖。
 2. 示例根族（用自己已存在的真实目录替换占位值；不复制权重，不强制使用开发 prefix；不创建或覆盖目录软链）：
 
 ```ini
@@ -502,7 +502,7 @@ L1工程：本地单测/race/build/发版契约检查；L2：唯一下载owner�
        - `bb_config/config.go`：`ProjectName="bioBox"`、`ProjectBundleID="com.bioBox.bioBox"`、`StorageCfg: bb_storage_config.Default("./data/bioBox.db")`（`ProjectVersion="v0.0.4"` 不变）；
        - `scripts/build.sh` `SERVICE_APP="bioBox"`；`scripts/gen_release_assets.go`、`scripts/check_bundle_resources.sh`、`scripts/tests/check_install_update_restore.sh`、`.github/workflows/release.yml`、`bb_suites/*/*-run`、`scripts/suites/*/install_prefix_*.sh`、`example_files/config_example.yaml`、`example_files/install_bb_service.sh` → `example_files/install_bioBox.sh`、`example_files/bb_service.service` → `example_files/bioBox.service`、`.run/bb_service-debug.run.xml` → `.run/bioBox-debug.run.xml`。
   - **旧 `bb_service` 安装身份 → 新 `bioBox` 升级/一致性风险记录**：
-    - 若目标机器历史上通过旧安装包部署了 `/bb_service/`、`bb_service.service` 与 `./data/bb_service.db`，新整合包 `bioBox_linux_<arch>_release_v<version>.zip` 的安装脚本 `install_bioBox.sh`（`APP_NAME=bioBox`、`APP_DIR=/bioBox`、`bioBox.service`）**不会**自动迁移或静默删除 `/bb_service/` 与 `/etc/systemd/system/bb_service.service`；运维升级时需先停旧 `bb_service.service`、显式迁移配置/数据库（`conf/config.yaml` 中 `cli_cfg.*.binary` 指向 `/bioBox/runtime/...`、`storage_sqlite.path` 保持或迁移 DB）与权重数据，避免新旧两套 systemd unit 同时监听默认端口 `13001–13006` 冲突或旧 wrapper 仍指向 `/bb_service`。
+    - 若目标机器历史上通过旧安装包部署了 `/bb_service/`、`bb_service.service` 与 `./data/bb_service.db`，新整合包的 `install_bioBox.sh`（默认前缀 `~/.local/share/bioBox`、用户级 `bioBox.service`）**不会**自动迁移或静默删除 `/bb_service/` 与 `/etc/systemd/system/bb_service.service`；检测到这些旧身份时会 fail-closed 拒绝继续。运维需先停旧 `bb_service.service`、显式迁移配置/数据库与权重数据。缺省端口是 `17168–17173`（只绑 127.0.0.1），不要再按示例文件里的 `13001–13006` 理解已安装配置。
 
 - **`2026-11-25 11:55 HKT`｜AT-1 阶段二实施完成与验收实证（52 个非 `main` `bb_*` 包全量落盘 + `build_srcs` + 默认入口 `bioBox`；未 commit/push/tag/安装）**：
   - **模板参照绑定（`2990acfdcac78f1847901629f2c7410dbd36cc5e`）**：
