@@ -131,7 +131,7 @@ describe("buildSceneState", () => {
     });
     expect(state.idle).toBe(true);
     expect(state.mode).toBe("idle");
-    expect(state.bandLines).toEqual(["IDLE"]);
+    expect(state.bandLines.some((line) => line.includes("protenix"))).toBe(true);
     expect(state.caption).toBe("");
     expect(state.metrics.done).toBe(1);
     expect(state.history).toHaveLength(1);

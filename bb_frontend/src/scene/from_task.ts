@@ -127,6 +127,7 @@ export function buildSceneState(input: {
     }
   }
   const logLines = input.logTail ?? [];
+  const history = historyLinesFromTasks(summaries, currentId, lastHubByTaskId);
   return {
     ...base,
     theme: input.theme,
@@ -134,9 +135,11 @@ export function buildSceneState(input: {
     mode: modeFromCurrent(current),
     metrics: metricsFromTasks(summaries, current),
     sources,
-    history: historyLinesFromTasks(summaries, currentId, lastHubByTaskId),
+    history,
     hubs: hubsFromTask(input.currentValue),
-    bandLines: idle ? ["IDLE"] : bandLinesFromTask(input.currentValue, { logTail: logLines, sequence, useMsa: readUseMsa(input.currentValue) }),
+    bandLines: idle
+      ? history.map((row) => row.label).filter((line) => line !== "")
+      : bandLinesFromTask(input.currentValue, { logTail: logLines, sequence, useMsa: readUseMsa(input.currentValue) }),
     logLines,
     spectrum,
     selectedSpectrumId: input.selectedSpectrumId ?? spectrum.find((item) => item.current)?.id ?? spectrum[0]?.id ?? "",

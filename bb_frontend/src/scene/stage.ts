@@ -1,11 +1,13 @@
 import { scenePalette, type ScenePalette } from "./theme.ts";
-import type { SceneState } from "./types.ts";
+import type { SceneHistoryLine, SceneState } from "./types.ts";
 
 export type NucleusLayout = { x: number; y: number; r: number; w: number; h: number };
 
 type Point = { x: number; y: number };
 
 const TAU = Math.PI * 2;
+// Visible rigid-body rate: ~33° in a 3.6s (12×300ms) strip, in every mode.
+const WHEEL_SPIN = 0.16;
 
 export type StageHandle = {
   dispose: () => void;
@@ -13,6 +15,9 @@ export type StageHandle = {
   nucleus: () => NucleusLayout;
   setOnSelect: (fn: (path: string, taskId: string) => void) => void;
 };
+
+type HistoryFloater = { key: string; u: number; v: number; trail: number; hot: boolean; z: number };
+type SpectrumDash = { key: string; p: number; v: number; len: number; z: number; hot: boolean };
 
 export function mountSceneStage(canvas: HTMLCanvasElement, getState: () => SceneState): StageHandle {
   const host = canvas.parentElement;
@@ -29,9 +34,12 @@ export function mountSceneStage(canvas: HTMLCanvasElement, getState: () => Scene
   let displayedFps = 0;
   let prevHubKey = "";
   const packets: Array<{ x0: number; y0: number; x1: number; y1: number; cx: number; cy: number; start: number }> = [];
+  const historyFloaters: HistoryFloater[] = [];
+  const spectrumDashes: SpectrumDash[] = [];
+  let floaterKey = "";
   const particles: Array<{ a: number; r: number; s: number; z: number }> = [];
   for (let i = 0; i < 80; i += 1) {
-    particles.push({ a: Math.random() * TAU, r: 0.2 + Math.random() * 0.9, s: 0.04 + Math.random() * 0.08, z: Math.random() });
+    particles.push({ a: Math.random() * TAU, r: 0.2 + Math.random() * 0.9, s: 0.04 + Math.random() * 0.08, z: 0.35 + Math.random() * 0.65 });
   }
   let layout: NucleusLayout = { x: 0, y: 0, r: 80, w: 1, h: 1 };
   let onSelect: ((path: string, taskId: string) => void) | null = null;
@@ -95,7 +103,11 @@ export function mountSceneStage(canvas: HTMLCanvasElement, getState: () => Scene
       lastFlow = now;
     }
 
-    spin += dt * (state.idle ? 0.22 : 0.28);
+    spin += dt * WHEEL_SPIN;
+    syncMotion(state, historyFloaters, spectrumDashes, floaterKey);
+    floaterKey = motionKey(state);
+    advanceMotion(historyFloaters, spectrumDashes, dt);
+
     const cacheKey = `${w}x${h}x${dpr}x${P.name}`;
     if (layerKey !== cacheKey || layer === null) {
       layer = buildStaticLayer(w, h, dpr, P, geo);
@@ -107,14 +119,17 @@ export function mountSceneStage(canvas: HTMLCanvasElement, getState: () => Scene
     ctx.globalCompositeOperation = "source-over";
     ctx.fillStyle = P.bg;
     ctx.fillRect(0, 0, tw, th);
+    ctx.globalAlpha = 1;
     ctx.drawImage(layer, 0, 0);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    drawParticles(ctx, P, geo, spin, state.idle, particles);
-    drawSourcesAndHubs(ctx, P, geo, state, now, hits);
-    drawWheel(ctx, P, geo, state, spin);
+    drawVignette(ctx, P, geo);
+    drawParticles(ctx, P, geo, spin, particles);
     hits.length = 0;
-    drawSpectrum(ctx, P, geo, state, spin, hits);
+    drawSourcesAndHubs(ctx, P, geo, state, now, hits);
+    drawHistoryFloaters(ctx, P, geo, state, historyFloaters);
+    drawWheel(ctx, P, geo, state, spin);
+    drawSpectrum(ctx, P, geo, state, spin, spectrumDashes, hits);
     drawPackets(ctx, P, packets, now);
     if (state.idle) {
       drawIdleMark(ctx, P, geo);
@@ -174,6 +189,93 @@ function layoutGeometry(w: number, h: number) {
 
 type Geo = ReturnType<typeof layoutGeometry>;
 
+function historyTop(w: number): number {
+  return w < 1200 ? 222 : 152;
+}
+
+function motionKey(state: SceneState): string {
+  return `${state.history.map((row) => `${row.taskId}:${row.current}`).join(",")}|${state.spectrum.map((item) => `${item.id}:${item.current}`).join(",")}`;
+}
+
+function syncMotion(state: SceneState, historyFloaters: HistoryFloater[], spectrumDashes: SpectrumDash[], prevKey: string): void {
+  if (motionKey(state) === prevKey && historyFloaters.length + spectrumDashes.length > 0) {
+    return;
+  }
+  const keepHist = new Map(historyFloaters.map((row) => [row.key, row]));
+  historyFloaters.length = 0;
+  for (const row of state.history) {
+    const count = row.current ? 3 : 1;
+    for (let i = 0; i < count; i += 1) {
+      const key = `${row.taskId}:${i}`;
+      const prev = keepHist.get(key);
+      historyFloaters.push(prev ?? {
+        key,
+        u: (i * 0.31 + hash01(key)) % 1,
+        v: (row.current ? 0.22 : 0.11) + hash01(`${key}:v`) * 0.12,
+        trail: row.current ? 0.08 : 0.05,
+        hot: row.current,
+        z: row.current ? 0.15 + i * 0.08 : 0.4 + hash01(`${key}:z`) * 0.35,
+      });
+    }
+  }
+  const keepDash = new Map(spectrumDashes.map((row) => [row.key, row]));
+  spectrumDashes.length = 0;
+  for (const item of state.spectrum) {
+    const count = item.current ? 3 : 2;
+    for (let i = 0; i < count; i += 1) {
+      const key = `${item.id}:${i}`;
+      const prev = keepDash.get(key);
+      spectrumDashes.push(prev ?? {
+        key,
+        p: (i * 0.29 + hash01(key)) % 1,
+        v: (item.current ? 0.28 : 0.16) + hash01(`${key}:v`) * 0.18,
+        len: 0.045 + hash01(`${key}:l`) * 0.06,
+        z: 0.25 + i * 0.2,
+        hot: item.current || item.id === "",
+      });
+    }
+  }
+}
+
+function advanceMotion(historyFloaters: HistoryFloater[], spectrumDashes: SpectrumDash[], dt: number): void {
+  for (const row of historyFloaters) {
+    row.u = (row.u + row.v * dt) % 1;
+  }
+  for (const row of spectrumDashes) {
+    row.p = (row.p + row.v * dt) % 1;
+  }
+}
+
+function hash01(text: string): number {
+  let n = 2166136261;
+  for (let i = 0; i < text.length; i += 1) {
+    n ^= text.charCodeAt(i);
+    n = Math.imul(n, 16777619);
+  }
+  return ((n >>> 0) % 1000) / 1000;
+}
+
+function quadPoint(a: Point, c: Point, b: Point, u: number): Point {
+  const inv = 1 - u;
+  return {
+    x: inv * inv * a.x + 2 * inv * u * c.x + u * u * b.x,
+    y: inv * inv * a.y + 2 * inv * u * c.y + u * u * b.y,
+  };
+}
+
+function depthAlpha(z: number, base: number): number {
+  return base * (1 - 0.62 * Math.max(0, Math.min(1, z)));
+}
+
+function depthBlur(z: number): number {
+  const t = Math.max(0, Math.min(1, z));
+  return t * t * 2.4;
+}
+
+function depthWidth(z: number, base: number): number {
+  return base * (1 - 0.4 * Math.max(0, Math.min(1, z)));
+}
+
 function buildStaticLayer(w: number, h: number, dpr: number, P: ScenePalette, geo: Geo): HTMLCanvasElement {
   const cv = document.createElement("canvas");
   cv.width = Math.round(w * dpr);
@@ -185,7 +287,7 @@ function buildStaticLayer(w: number, h: number, dpr: number, P: ScenePalette, ge
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.strokeStyle = P.hair;
   ctx.lineWidth = 1;
-  ctx.globalAlpha = P.dark ? 0.45 : 0.7;
+  ctx.globalAlpha = P.dark ? 0.32 : 0.5;
   const step = 28;
   ctx.beginPath();
   for (let x = 0; x <= w; x += step) {
@@ -197,24 +299,17 @@ function buildStaticLayer(w: number, h: number, dpr: number, P: ScenePalette, ge
     ctx.lineTo(w, y + 0.5);
   }
   ctx.stroke();
-  ctx.globalAlpha = 0.7;
-  ctx.beginPath();
-  ctx.arc(geo.cx, geo.cy, geo.r2 + 18, 0, TAU);
-  ctx.strokeStyle = P.hair;
-  ctx.stroke();
-  // Scale ticks around the outer ring
-  ctx.beginPath();
-  for (let i = 0; i < 72; i += 1) {
-    const a = (i / 72) * TAU;
-    const inner = geo.r2 + (i % 6 === 0 ? 8 : 3);
-    const outer = geo.r2 + (i % 6 === 0 ? 16 : 8);
-    ctx.moveTo(geo.cx + Math.cos(a) * inner, geo.cy + Math.sin(a) * inner);
-    ctx.lineTo(geo.cx + Math.cos(a) * outer, geo.cy + Math.sin(a) * outer);
-  }
-  ctx.strokeStyle = P.dim;
-  ctx.globalAlpha = 0.85;
-  ctx.stroke();
   return cv;
+}
+
+function drawVignette(ctx: CanvasRenderingContext2D, P: ScenePalette, geo: Geo): void {
+  const grd = ctx.createRadialGradient(geo.cx, geo.cy, geo.hole * 0.6, geo.cx, geo.cy, Math.max(geo.w, geo.h) * 0.75);
+  grd.addColorStop(0, "rgba(0,0,0,0)");
+  grd.addColorStop(0.62, "rgba(0,0,0,0)");
+  grd.addColorStop(1, P.dark ? "rgba(0,0,0,0.42)" : "rgba(20,20,16,0.18)");
+  ctx.fillStyle = grd;
+  ctx.globalAlpha = 1;
+  ctx.fillRect(0, 0, geo.w, geo.h);
 }
 
 function hubPoint(geo: Geo, index: number, total: number): Point {
@@ -226,43 +321,9 @@ function hubPoint(geo: Geo, index: number, total: number): Point {
   return { x: geo.cx + Math.cos(a) * geo.r2, y: geo.cy + Math.sin(a) * geo.r2 };
 }
 
-function sourcePoint(geo: Geo, index: number, total: number): Point {
-  const n = Math.max(total, 1);
-  const top = 72;
-  const bot = geo.h - 16;
-  const span = bot - top;
-  const t = n === 1 ? 0.5 : index / (n - 1);
-  return { x: 28, y: top + span * t };
-}
-
-function drawParticles(
-  ctx: CanvasRenderingContext2D,
-  P: ScenePalette,
-  geo: Geo,
-  spin: number,
-  idle: boolean,
-  particles: Array<{ a: number; r: number; s: number; z: number }>,
-): void {
-  ctx.save();
-  ctx.globalCompositeOperation = P.dark ? "lighter" : "source-over";
-  for (const p of particles) {
-    const a = p.a + spin * p.s;
-    const r = geo.r2 * 0.2 + p.r * Math.max(geo.w, geo.h) * 0.45;
-    const x = geo.cx + Math.cos(a) * r;
-    const y = geo.cy + Math.sin(a) * r * 0.72;
-    ctx.globalAlpha = (idle ? 0.18 : 0.12) * (0.4 + p.z);
-    ctx.fillStyle = P.hot;
-    ctx.beginPath();
-    ctx.arc(x, y, 0.8 + p.z, 0, TAU);
-    ctx.fill();
-  }
-  ctx.restore();
-}
-
-
 function historyPoint(geo: Geo, index: number, total: number): Point {
   const n = Math.max(total, 1);
-  const top = 168;
+  const top = historyTop(geo.w);
   const bot = geo.h - 12;
   const t = n === 1 ? 0.5 : index / (n - 1);
   return { x: 18, y: top + (bot - top) * t };
@@ -274,6 +335,39 @@ function hubPointById(geo: Geo, hubs: { id: string }[], id: string): Point | nul
     return null;
   }
   return hubPoint(geo, index, Math.max(hubs.length, 1));
+}
+
+function historyPath(geo: Geo, row: SceneHistoryLine, index: number, total: number, hubs: { id: string }[]): { a: Point; c: Point; b: Point } {
+  const s = historyPoint(geo, index, total);
+  const dest = hubPointById(geo, hubs, row.hubId) ?? { x: geo.cx - geo.r2, y: geo.cy };
+  return {
+    a: { x: s.x + 6, y: s.y },
+    c: { x: (s.x + dest.x) / 2 - 10, y: s.y },
+    b: dest,
+  };
+}
+
+function drawParticles(
+  ctx: CanvasRenderingContext2D,
+  P: ScenePalette,
+  geo: Geo,
+  spin: number,
+  particles: Array<{ a: number; r: number; s: number; z: number }>,
+): void {
+  ctx.save();
+  ctx.globalCompositeOperation = P.dark ? "lighter" : "source-over";
+  for (const p of particles) {
+    const a = p.a + spin * p.s;
+    const r = geo.r2 * 0.2 + p.r * Math.max(geo.w, geo.h) * 0.45;
+    const x = geo.cx + Math.cos(a) * r;
+    const y = geo.cy + Math.sin(a) * r * 0.72;
+    ctx.globalAlpha = depthAlpha(p.z, 0.16);
+    ctx.fillStyle = P.hot;
+    ctx.beginPath();
+    ctx.arc(x, y, depthWidth(p.z, 1.4), 0, TAU);
+    ctx.fill();
+  }
+  ctx.restore();
 }
 
 function drawSourcesAndHubs(
@@ -292,14 +386,14 @@ function drawSourcesAndHubs(
   for (let i = 0; i < history.length; i += 1) {
     const row = history[i];
     const s = historyPoint(geo, i, history.length);
-    const dest = hubPointById(geo, hubs, row.hubId) ?? { x: geo.cx - geo.r2, y: geo.cy };
+    const path = historyPath(geo, row, i, history.length, hubs);
     const color = row.kind === "err" ? P.err : row.kind === "wait" ? P.wait : row.kind === "ok" ? P.hot : P.line;
     ctx.strokeStyle = color;
     ctx.globalAlpha = row.current ? 0.45 : 0.14;
     ctx.lineWidth = row.current ? 1.2 : 0.7;
     ctx.beginPath();
-    ctx.moveTo(s.x + 6, s.y);
-    ctx.quadraticCurveTo((s.x + dest.x) / 2 - 10, s.y, dest.x, dest.y);
+    ctx.moveTo(path.a.x, path.a.y);
+    ctx.quadraticCurveTo(path.c.x, path.c.y, path.b.x, path.b.y);
     ctx.stroke();
     ctx.globalAlpha = row.current ? 1 : 0.7;
     ctx.fillStyle = P.bg;
@@ -361,7 +455,56 @@ function drawSourcesAndHubs(
   }
 }
 
+function drawHistoryFloaters(
+  ctx: CanvasRenderingContext2D,
+  P: ScenePalette,
+  geo: Geo,
+  state: SceneState,
+  floaters: HistoryFloater[],
+): void {
+  const indexById = new Map(state.history.map((row, index) => [row.taskId, index] as const));
+  ctx.save();
+  ctx.lineCap = "round";
+  ctx.globalCompositeOperation = P.dark ? "lighter" : "source-over";
+  for (const floater of floaters) {
+    const taskId = floater.key.split(":")[0];
+    const index = indexById.get(taskId);
+    if (index === undefined) {
+      continue;
+    }
+    const row = state.history[index];
+    const path = historyPath(geo, row, index, state.history.length, state.hubs);
+    const from = quadPoint(path.a, path.c, path.b, Math.max(0, floater.u - floater.trail));
+    const to = quadPoint(path.a, path.c, path.b, floater.u);
+    const mid = quadPoint(path.a, path.c, path.b, Math.max(0, floater.u - floater.trail * 0.45));
+    const fcol = floater.hot ? P.hi : P.hot;
+    const fa = depthAlpha(floater.z, floater.hot ? 0.95 : 0.4);
+    const fw = depthWidth(floater.z, floater.hot ? 2.6 : 1.4);
+    ctx.strokeStyle = fcol;
+    ctx.globalAlpha = fa * 0.32;
+    ctx.lineWidth = fw + depthBlur(floater.z) * 2.2 + 1.6;
+    ctx.beginPath();
+    ctx.moveTo(from.x, from.y);
+    ctx.lineTo(mid.x, mid.y);
+    ctx.lineTo(to.x, to.y);
+    ctx.stroke();
+    ctx.globalAlpha = fa;
+    ctx.lineWidth = fw;
+    ctx.beginPath();
+    ctx.moveTo(from.x, from.y);
+    ctx.lineTo(mid.x, mid.y);
+    ctx.lineTo(to.x, to.y);
+    ctx.stroke();
+    ctx.fillStyle = floater.hot ? P.hi : P.hot;
+    ctx.beginPath();
+    ctx.arc(to.x, to.y, depthWidth(floater.z, floater.hot ? 2.8 : 1.7), 0, TAU);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
 function drawWheel(ctx: CanvasRenderingContext2D, P: ScenePalette, geo: Geo, state: SceneState, spin: number): void {
+  // Circles are rotationally invariant; ticks, outer scale and band text share one rigid spin.
   ctx.save();
   ctx.translate(geo.cx, geo.cy);
   ctx.strokeStyle = P.line;
@@ -378,21 +521,35 @@ function drawWheel(ctx: CanvasRenderingContext2D, P: ScenePalette, geo: Geo, sta
   ctx.arc(0, 0, (geo.r1 + geo.r2) / 2, 0, TAU);
   ctx.lineWidth = geo.r2 - geo.r1 - 8;
   ctx.stroke();
-  ctx.lineWidth = 1;
-  ctx.globalAlpha = 1;
+
   ctx.rotate(spin);
+  ctx.lineWidth = 1;
   ctx.beginPath();
   for (let i = 0; i < 96; i += 1) {
     const a = (i / 96) * TAU;
+    const far = i % 8 === 0 ? 0.22 : 0.45;
     const ri = geo.r1 + 2;
     const ro = geo.r1 + (i % 8 === 0 ? 14 : 7);
+    ctx.globalAlpha = depthAlpha(far, 0.78);
     ctx.moveTo(Math.cos(a) * ri, Math.sin(a) * ri);
     ctx.lineTo(Math.cos(a) * ro, Math.sin(a) * ro);
   }
   ctx.strokeStyle = P.line;
-  ctx.globalAlpha = 0.7;
+  ctx.globalAlpha = 0.72;
   ctx.stroke();
-  ctx.restore();
+
+  // Outer scale used to live on the static layer, so the disk looked frozen.
+  ctx.beginPath();
+  for (let i = 0; i < 72; i += 1) {
+    const a = (i / 72) * TAU;
+    const inner = geo.r2 + (i % 6 === 0 ? 8 : 3);
+    const outer = geo.r2 + (i % 6 === 0 ? 16 : 8);
+    ctx.moveTo(Math.cos(a) * inner, Math.sin(a) * inner);
+    ctx.lineTo(Math.cos(a) * outer, Math.sin(a) * outer);
+  }
+  ctx.strokeStyle = P.dim;
+  ctx.globalAlpha = depthAlpha(0.7, 0.7);
+  ctx.stroke();
 
   const raw = state.bandLines.filter((line) => line !== "" && !(state.idle && line === "IDLE"));
   const unique: string[] = [];
@@ -402,8 +559,6 @@ function drawWheel(ctx: CanvasRenderingContext2D, P: ScenePalette, geo: Geo, sta
     }
   }
   const tracks = 3;
-  ctx.save();
-  ctx.translate(geo.cx, geo.cy);
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillStyle = P.text;
@@ -413,15 +568,15 @@ function drawWheel(ctx: CanvasRenderingContext2D, P: ScenePalette, geo: Geo, sta
     if (tokens.length === 0) {
       continue;
     }
-    const speed = spin * (0.16 + track * 0.06);
+    const z = 0.18 + track * 0.16;
     for (let i = 0; i < tokens.length; i += 1) {
       const text = tokens[i];
-      const a = ((i + 0.5) / tokens.length) * TAU + speed + track * 0.21;
+      const a = ((i + 0.5) / tokens.length) * TAU + track * 0.21;
       ctx.save();
       ctx.rotate(a);
       ctx.translate(mid, 0);
       ctx.rotate(Math.PI / 2);
-      ctx.globalAlpha = 0.7;
+      ctx.globalAlpha = depthAlpha(z, 0.82);
       ctx.font = `500 9px ${P.font}`;
       const maxW = mid * 0.9 * TAU / Math.max(tokens.length, 1) - 8;
       let drawn = text;
@@ -433,6 +588,7 @@ function drawWheel(ctx: CanvasRenderingContext2D, P: ScenePalette, geo: Geo, sta
     }
   }
   ctx.restore();
+
   ctx.beginPath();
   ctx.arc(geo.cx, geo.cy, geo.hole, 0, TAU);
   ctx.fillStyle = P.dark ? "rgba(3,6,5,0.88)" : "rgba(238,237,232,0.9)";
@@ -444,12 +600,24 @@ function drawWheel(ctx: CanvasRenderingContext2D, P: ScenePalette, geo: Geo, sta
   ctx.globalAlpha = 1;
 }
 
+function wrapPi(a: number): number {
+  let x = a;
+  while (x > Math.PI) {
+    x -= TAU;
+  }
+  while (x < -Math.PI) {
+    x += TAU;
+  }
+  return x;
+}
+
 function drawSpectrum(
   ctx: CanvasRenderingContext2D,
   P: ScenePalette,
   geo: Geo,
   state: SceneState,
   spin: number,
+  dashes: SpectrumDash[],
   hits: Array<{ path: string; taskId: string; hint: string; x: number; y: number; w: number; h: number }>,
 ): void {
   const items = state.spectrum;
@@ -458,52 +626,90 @@ function drawSpectrum(
     return;
   }
   const spread = 1.22;
+  const byKey = new Map<string, SpectrumDash[]>();
+  for (const dash of dashes) {
+    const id = dash.key.slice(0, dash.key.lastIndexOf(":"));
+    const list = byKey.get(id) ?? [];
+    list.push(dash);
+    byKey.set(id, list);
+  }
+
+  ctx.lineCap = "butt";
   items.forEach((item, i) => {
     const t = items.length === 1 ? 0 : (i / (items.length - 1)) * 2 - 1;
-    const a = t * (spread / 2);
-    const x0 = geo.cx + Math.cos(a) * geo.r2;
-    const y0 = geo.cy + Math.sin(a) * geo.r2;
-    const reachBase = Math.max(50, (right - x0) / Math.max(0.35, Math.cos(a)));
+    const a = wrapPi(t * (spread / 2) + spin);
+    const cp = Math.cos(a);
+    if (cp < 0.08) {
+      return;
+    }
+    const sp = Math.sin(a);
+    const x0 = geo.cx + cp * geo.r2;
+    const y0 = geo.cy + sp * geo.r2;
+    const reachBase = Math.max(50, (right - x0) / Math.max(0.35, cp));
     const reach = reachBase * (0.35 + 0.65 * Math.max(0.12, Math.min(1, item.weight)));
     const selected = item.id === state.selectedSpectrumId;
     const current = item.current;
-    ctx.lineCap = "butt";
+    const x1 = x0 + cp * reach;
+    const y1 = y0 + sp * reach;
     if (P.dark) {
       ctx.globalCompositeOperation = "lighter";
-      ctx.globalAlpha = selected ? 0.22 : current ? 0.1 : 0.05;
-      ctx.lineWidth = selected ? 4 : current ? 2.2 : 1.1;
+      ctx.globalAlpha = depthAlpha(0.35, selected ? 0.22 : current ? 0.1 : 0.05);
+      ctx.lineWidth = depthWidth(0.35, selected ? 4 : current ? 2.2 : 1.1);
       ctx.strokeStyle = selected || current ? P.hot : P.line;
       ctx.beginPath();
       ctx.moveTo(x0, y0);
-      ctx.lineTo(x0 + Math.cos(a) * reach, y0 + Math.sin(a) * reach);
+      ctx.lineTo(x1, y1);
       ctx.stroke();
     }
     ctx.globalCompositeOperation = "source-over";
-    ctx.globalAlpha = selected ? 1 : current ? 0.75 : 0.28;
-    ctx.lineWidth = selected ? 1.5 : current ? 0.9 : 0.55;
+    ctx.globalAlpha = depthAlpha(0.45, selected ? 1 : current ? 0.7 : 0.26);
+    ctx.lineWidth = depthWidth(0.45, selected ? 1.5 : current ? 0.9 : 0.55);
     ctx.strokeStyle = selected || current ? P.hot : P.line;
     ctx.beginPath();
     ctx.moveTo(x0, y0);
-    const x1 = Math.min(right - 2, x0 + Math.cos(a) * reach);
-    const y1 = y0 + Math.sin(a) * reach;
     ctx.lineTo(x1, y1);
     ctx.stroke();
+
     if (current || selected) {
-      // ticks only; labels are drawn in a right-hand column so they stay on screen
       ctx.globalAlpha = selected ? 1 : 0.8;
       ctx.fillStyle = selected ? P.hi : P.hot;
       ctx.beginPath();
       ctx.arc(x1, y1, selected ? 2.4 : 1.6, 0, TAU);
       ctx.fill();
     }
+
+    const itemDashes = byKey.get(item.id) ?? [];
+    ctx.globalCompositeOperation = P.dark ? "lighter" : "source-over";
+    for (const dash of itemDashes) {
+      const a0 = dash.p * reach;
+      const a1 = Math.min(reach, a0 + dash.len * reach);
+      const z = 0.2 + 0.65 * dash.p;
+      const dcol = dash.hot || current || selected ? P.hi : P.hot;
+      const da = depthAlpha(z, current || selected ? 0.95 : 0.55);
+      const dw = depthWidth(z, current || selected ? 2.4 : 1.5);
+      ctx.strokeStyle = dcol;
+      ctx.globalAlpha = da * 0.3;
+      ctx.lineWidth = dw + depthBlur(z) * 2.4 + 1.4;
+      ctx.beginPath();
+      ctx.moveTo(x0 + cp * a0, y0 + sp * a0);
+      ctx.lineTo(x0 + cp * a1, y0 + sp * a1);
+      ctx.stroke();
+      ctx.globalAlpha = da;
+      ctx.lineWidth = dw;
+      ctx.beginPath();
+      ctx.moveTo(x0 + cp * a0, y0 + sp * a0);
+      ctx.lineTo(x0 + cp * a1, y0 + sp * a1);
+      ctx.stroke();
+    }
+    ctx.globalCompositeOperation = "source-over";
   });
+
   const labeledItems = items.filter((item) => item.current || item.id === state.selectedSpectrumId).slice(0, 18);
   const colRight = geo.w - 12;
   const colWidth = Math.min(260, Math.max(90, colRight - (geo.cx + geo.r2) - 20));
   const colX = colRight - colWidth;
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
-  ctx.font = `500 10px ${P.font}`;
   let ly = 78;
   for (const item of labeledItems) {
     const selected = item.id === state.selectedSpectrumId;
@@ -545,7 +751,8 @@ function spawnPackets(
       continue;
     }
     const dest = hubPoint(geo, index, state.hubs.length);
-    const from = index > 0 ? hubPoint(geo, index - 1, state.hubs.length) : (state.history[0] ? historyPoint(geo, Math.max(0, state.history.findIndex((row) => row.current)), Math.max(state.history.length, 1)) : dest);
+    const currentIndex = Math.max(0, state.history.findIndex((row) => row.current));
+    const from = index > 0 ? hubPoint(geo, index - 1, state.hubs.length) : (state.history[0] ? historyPoint(geo, currentIndex, Math.max(state.history.length, 1)) : dest);
     packets.push({
       x0: from.x,
       y0: from.y,
@@ -571,8 +778,12 @@ function lastLit(state: SceneState): string {
   return id;
 }
 
-function drawPackets(ctx: CanvasRenderingContext2D, P: ScenePalette, packets: Array<{ x0: number; y0: number; x1: number; y1: number; cx: number; cy: number; start: number }>, now: number): void {
-  ctx.fillStyle = P.hot;
+function drawPackets(
+  ctx: CanvasRenderingContext2D,
+  P: ScenePalette,
+  packets: Array<{ x0: number; y0: number; x1: number; y1: number; cx: number; cy: number; start: number }>,
+  now: number,
+): void {
   ctx.globalCompositeOperation = P.dark ? "lighter" : "source-over";
   for (const pkt of packets) {
     const u = (now - pkt.start) / 1200;
@@ -582,17 +793,18 @@ function drawPackets(ctx: CanvasRenderingContext2D, P: ScenePalette, packets: Ar
     const inv = 1 - u;
     const x = inv * inv * pkt.x0 + 2 * inv * u * pkt.cx + u * u * pkt.x1;
     const y = inv * inv * pkt.y0 + 2 * inv * u * pkt.cy + u * u * pkt.y1;
+    const z = 0.12 + 0.25 * u;
     ctx.fillStyle = P.hot;
-    ctx.globalAlpha = 0.35 * (1 - u);
+    ctx.globalAlpha = depthAlpha(z, 0.35 * (1 - u));
     ctx.beginPath();
     ctx.arc(x, y, 10, 0, TAU);
     ctx.fill();
-    ctx.globalAlpha = 0.95 * (1 - u * 0.6);
+    ctx.globalAlpha = depthAlpha(z, 0.95 * (1 - u * 0.6));
     ctx.beginPath();
     ctx.arc(x, y, 5.2, 0, TAU);
     ctx.fill();
     ctx.fillStyle = P.hi;
-    ctx.globalAlpha = 0.9 * (1 - u);
+    ctx.globalAlpha = depthAlpha(z, 0.9 * (1 - u));
     ctx.beginPath();
     ctx.arc(x, y, 2.2, 0, TAU);
     ctx.fill();

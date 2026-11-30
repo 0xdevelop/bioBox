@@ -568,7 +568,7 @@ html[data-scene-theme="light"] .scene-nucleus {
   left: 16px;
   right: 12px;
   display: grid;
-  grid-template-columns: minmax(0, min(420px, 28vw)) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 16px;
   align-items: start;
   pointer-events: none;
@@ -576,7 +576,8 @@ html[data-scene-theme="light"] .scene-nucleus {
 
 .scene-brand {
   min-width: 0;
-  max-width: min(420px, 28vw);
+  max-width: none;
+  overflow: visible;
 }
 
 .scene-title h1 {
@@ -586,6 +587,15 @@ html[data-scene-theme="light"] .scene-nucleus {
   letter-spacing: 0.04em;
   color: #ecfff5;
   text-shadow: 0 0 18px rgba(52, 217, 150, 0.35);
+  white-space: nowrap;
+}
+
+@media (max-width: 1399px) {
+  .scene-title h1 {
+    white-space: normal;
+    font-size: clamp(18px, 2.8vw, 28px);
+    max-width: min(360px, 58vw);
+  }
 }
 
 .scene-title p {
@@ -610,7 +620,7 @@ html[data-scene-theme="light"] .scene-title p {
   flex-wrap: wrap;
   gap: 10px 20px;
   pointer-events: none;
-  max-width: 100%;
+  max-width: min(380px, 32vw);
   gap: 8px 14px;
 }
 
