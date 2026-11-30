@@ -475,6 +475,31 @@ func checkBinary(b []byte, a string) error {
 	}
 	return nil
 }
+func requiredPackageMaterials(p string) []string {
+	root := p + "/"
+	req := []string{root + "install_" + p + ".sh"}
+	if p != "bioBox" {
+		req = append(req, root+"scripts/check_host_env.sh")
+	}
+	if p == "bioBox" {
+		req = append(req, root+p+".service", root+"check_host_env.sh", root+"example_test/README.md", root+"example_test/bbcall.sh")
+		for _, runtime := range []string{"protenix", "pxdesign"} {
+			r := root + "runtime/" + runtime + "/"
+			req = append(req, r+"install_"+runtime+".sh", r+"scripts/check_host_env.sh", r+"src/"+runtime+"/setup.py")
+		}
+		return req
+	}
+	return append(req, root+"bin/"+p+"-run", root+"scripts/install_prefix_"+p+".sh", root+"deps/"+p+".txt", root+"src/"+p+"/setup.py")
+}
+
+func fixturePackageMembers(p string, info []byte) map[string][]byte {
+	members := map[string][]byte{p + "/BUILD_INFO.txt": info}
+	for _, n := range requiredPackageMaterials(p) {
+		members[n] = []byte("fixture")
+	}
+	return members
+}
+
 func inspectZip(file, p, a, v, c string) error {
 	z, err := zip.OpenReader(file)
 	if err != nil {
@@ -500,15 +525,9 @@ func inspectZip(file, p, a, v, c string) error {
 	if err = checkBI(bi, p, a, v, c); err != nil {
 		return err
 	}
-	req := []string{root + "install_" + p + ".sh"}
-	if p != "bioBox" {
-		req = append(req, root+"scripts/check_host_env.sh")
-	}
 	if p == "bioBox" {
-		req = append(req, root+p+".service", root+"check_host_env.sh", root+"example_test/README.md", root+"example_test/bbcall.sh")
 		for _, runtime := range []string{"protenix", "pxdesign"} {
 			r := root + "runtime/" + runtime + "/"
-			req = append(req, r+"install_"+runtime+".sh", r+"scripts/check_host_env.sh", r+"src/"+runtime+"/setup.py")
 			b, e := readEntry(members[r+"BUILD_INFO.txt"], 1<<20)
 			if e != nil {
 				return e
@@ -524,10 +543,8 @@ func inspectZip(file, p, a, v, c string) error {
 		if e = checkBinary(bin, a); e != nil {
 			return e
 		}
-	} else {
-		req = append(req, root+"bin/"+p+"-run", root+"scripts/install_prefix_"+p+".sh", root+"deps/"+p+".txt", root+"src/"+p+"/setup.py")
 	}
-	for _, n := range req {
+	for _, n := range requiredPackageMaterials(p) {
 		f := members[n]
 		if f == nil || f.FileInfo().IsDir() || f.UncompressedSize64 == 0 {
 			return errors.New("required nonempty package material missing")
@@ -808,9 +825,22 @@ func selfTest() error {
 		f, e := os.Create(zipPath)
 		must(e)
 		w := zip.NewWriter(f)
-		members := map[string][]byte{"protenix/BUILD_INFO.txt": bi("protenix", "arm64"), "protenix/install_protenix.sh": []byte("fixture"), "protenix/bin/protenix-run": []byte("fixture"), "protenix/scripts/install_prefix_protenix.sh": []byte("fixture"), "protenix/scripts/check_host_env.sh": []byte("fixture"), "protenix/deps/protenix.txt": []byte("fixture"), "protenix/src/protenix/setup.py": []byte("fixture")}
+		members := fixturePackageMembers("protenix", bi("protenix", "arm64"))
 		if tc == "missing-setup" {
-			delete(members, "protenix/src/protenix/setup.py")
+			setup := ""
+			for _, n := range requiredPackageMaterials("protenix") {
+				if strings.HasSuffix(n, "/setup.py") {
+					setup = n
+					break
+				}
+			}
+			if setup == "" {
+				return errors.New("missing-setup fixture: requiredPackageMaterials omitted setup.py")
+			}
+			if _, ok := members[setup]; !ok {
+				return errors.New("missing-setup fixture: complete members omitted setup.py")
+			}
+			delete(members, setup)
 		}
 		if tc == "wrong-arch" {
 			members["protenix/BUILD_INFO.txt"] = bi("protenix", "amd64")
@@ -874,6 +904,9 @@ func selfTest() error {
 	checks += 5
 	buildScript, readErr := os.ReadFile("scripts/linux_release_pack.sh")
 	if err = assert("build/full-main-package", readErr == nil && strings.Contains(string(buildScript), `go build -o "${out}" -trimpath -ldflags "${ld}" . )`)); err != nil {
+		return err
+	}
+	if err = assert("pack/self-test-before-pack", readErr == nil && strings.Contains(string(buildScript), "go run scripts/gen_release_assets.go self-test")); err != nil {
 		return err
 	}
 	fmt.Printf("[release-assets] %d fixture/static contract checks PASS; NOT an Actions run or GPU/install acceptance\n", checks)
@@ -995,6 +1028,7 @@ func checkWorkflow() error {
 		"ncipollo/release-action@v1",
 		"bodyFile: changelog/${{ env.LATEST_TAG }}.md",
 		"bash ./build.sh pack release",
+		"gen_release_assets.go self-test",
 		"check_native_build.sh",
 		"bash scripts/check_bundle_resources.sh",
 		"gen_release_assets.go aggregate",
