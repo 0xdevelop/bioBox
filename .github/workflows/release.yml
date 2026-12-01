@@ -1,6 +1,8 @@
 # Copied from project_template_go Release_Build (release → Build → RemoveOldRelease)
 # and incrementally adapted for this repository's two native linux packages.
 # Native packaging runs inside the original Build matrix; there is no parallel job.
+# Public files are uploaded directly to GitHub Release assets (apt-hub / fltk2go /
+# project_template_go). Actions artifacts are not used for package transfer.
 name: Release_Build
 
 on:
@@ -100,6 +102,10 @@ jobs:
           && bash ./build.sh pack release "linux_$TARGET_ARCH"
           go run scripts/gen_release_assets.go arch --arch="$TARGET_ARCH" \
             --commit="$GITHUB_SHA" --dir=build/upload_tmp_dir --out=tmp/arch-assets
+          version=$(go run scripts/gen_release_assets.go version)
+          rm -rf tmp/release-assets
+          mkdir -p tmp/release-assets
+          cp "build/upload_tmp_dir/bioBox_linux_${TARGET_ARCH}_release_${version}.zip" tmp/release-assets/
 
       - name: Rootless resource-gate smoke of the real native bundle
         env:
@@ -108,56 +114,27 @@ jobs:
           version=$(go run scripts/gen_release_assets.go version)
           bash scripts/check_bundle_resources.sh "build/upload_tmp_dir/bioBox_linux_${TARGET_ARCH}_release_${version}.zip"
 
-      - name: Upload this architecture only (internal job transfer)
-        uses: actions/upload-artifact@v7
+      - name: Upload this architecture public zip
+        id: upload_file_to_release
+        uses: george012/upload_github_release_assets_action@latest
         with:
-          name: release-packages-linux-${{ matrix.arch }}
-          path: tmp/arch-assets/*
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 7
+          path: ./tmp/release-assets/*
 
-      - name: Wait for both architecture internal artifacts
+      - name: Wait for both architecture Release assets and seal SHA256SUMS
         if: matrix.arch == 'amd64'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          api="https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?per_page=100"
-          i=0
-          while [ "$i" -lt 180 ]; do
-            if curl -fsS -H "Authorization: Bearer ${GITHUB_TOKEN}" -H "Accept: application/vnd.github+json" "$api" \
-              | python3 -c 'import json,sys; names={a["name"] for a in json.load(sys.stdin).get("artifacts",[]) if not a.get("expired")}; need={"release-packages-linux-amd64","release-packages-linux-arm64"}; raise SystemExit(0 if need <= names else 1)'; then
-              echo "internal artifacts for both architectures are ready"
-              exit 0
-            fi
-            i=$((i + 1))
-            sleep 30
-          done
-          echo "timed out waiting for sibling architecture artifacts"
-          exit 1
+          version=$(go run scripts/gen_release_assets.go version)
+          bash scripts/collect_public_release_assets.sh "${GITHUB_REF_NAME}" "${version}" tmp/from-release
+          go run scripts/gen_release_assets.go complete --commit="$GITHUB_SHA" --dir=tmp/from-release
 
-      - name: Collect internal six-package inventory
+      - name: Upload SHA256SUMS
         if: matrix.arch == 'amd64'
-        uses: actions/download-artifact@v8
-        with:
-          pattern: release-packages-linux-*
-          path: tmp/collected
-          merge-multiple: true
-
-      - name: Verify six internal packages and stage three public files
-        if: matrix.arch == 'amd64'
-        run: |
-          go run scripts/gen_release_assets.go aggregate --commit="$GITHUB_SHA" \
-            --dir=tmp/collected --out=tmp/release-assets
-          go run scripts/gen_release_assets.go verify --commit="$GITHUB_SHA" --dir=tmp/release-assets
-
-      - name: Upload binaries
-        if: matrix.arch == 'amd64'
-        id: upload_file_to_release
         uses: george012/upload_github_release_assets_action@latest
         with:
-          path: ./tmp/release-assets/*
+          path: ./tmp/from-release/SHA256SUMS
 
   RemoveOldRelease:
     # Kept as in the template, with proven-absence no-op cleanup; v0.0.2 is explicitly preserved.

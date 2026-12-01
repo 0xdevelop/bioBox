@@ -55,7 +55,7 @@ func main() {
 }
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: go run scripts/gen_release_assets.go version|arch|aggregate|verify|uploaded|self-test [flags]")
+		return errors.New("usage: go run scripts/gen_release_assets.go version|arch|aggregate|verify|complete|uploaded|self-test [flags]")
 	}
 	if args[0] == "self-test" {
 		if len(args) != 1 {
@@ -93,7 +93,7 @@ func run(args []string) error {
 			fmt.Println("[release-assets] all three public asset names/sizes PASS (not a remote content re-download)")
 		}
 		return err
-	case "arch", "aggregate", "verify":
+	case "arch", "aggregate", "verify", "complete":
 		if !shaRE.MatchString(*commit) {
 			return errors.New("full lowercase source commit required")
 		}
@@ -106,6 +106,8 @@ func run(args []string) error {
 			return errors.New("arch staging requires a matching native Linux Go host")
 		}
 		return prepareArch(*dir, *out, *arch, v, *commit)
+	case "complete":
+		return completePublic(*dir, v, *commit)
 	case "aggregate":
 		if err := exactFiles(*dir, archFileNames(v)); err != nil {
 			return err
@@ -555,6 +557,21 @@ func inspectZip(file, p, a, v, c string) error {
 func writeComplete(d string, m manifest) error {
 	return writeSums(d, "SHA256SUMS", publicZipNames(m.Version))
 }
+func completePublic(d, v, c string) error {
+	if err := exactFiles(d, publicZipNames(v)); err != nil {
+		return err
+	}
+	for _, a := range arches {
+		n := "bioBox_linux_" + a + "_release_" + v + ".zip"
+		if err := inspectZip(filepath.Join(d, n), "bioBox", a, v, c); err != nil {
+			return err
+		}
+	}
+	if err := writeComplete(d, manifest{Schema: 1, Version: v, Commit: c}); err != nil {
+		return err
+	}
+	return verifyComplete(d, v, c)
+}
 func verifyComplete(d, v, c string) error {
 	if err := exactFiles(d, completeNames(v)); err != nil {
 		return err
@@ -780,6 +797,23 @@ func selfTest() error {
 	if err = assert("public/fake-packages-rejected", verifyComplete(d, v, c) != nil); err != nil {
 		return err
 	}
+	fromRelease := filepath.Join(root, "from-release")
+	must(freshDir(fromRelease))
+	for _, n := range publicZipNames(v) {
+		must(copyFile(internalDir, fromRelease, n))
+	}
+	if err = assert("complete/fake-packages-rejected", completePublic(fromRelease, v, c) != nil); err != nil {
+		return err
+	}
+	_, sumStatErr := os.Stat(filepath.Join(fromRelease, "SHA256SUMS"))
+	if err = assert("complete/inspect-fail-leaves-no-sums", os.IsNotExist(sumStatErr)); err != nil {
+		return err
+	}
+	must(os.WriteFile(filepath.Join(fromRelease, "unexpected.zip"), []byte("fixture"), 0644))
+	if err = assert("complete/extra-file-rejected", completePublic(fromRelease, v, c) != nil); err != nil {
+		return err
+	}
+	must(os.Remove(filepath.Join(fromRelease, "unexpected.zip")))
 	must(os.WriteFile(filepath.Join(d, "release-manifest.json"), []byte("stale"), 0644))
 	if err = assert("public/stale-file-rejected", exactFiles(d, completeNames(v)) != nil); err != nil {
 		return err
@@ -892,7 +926,7 @@ func selfTest() error {
 		return err
 	}
 	checks++
-	for _, script := range []string{"git_tag.sh", "scripts/linux_release_pack.sh", "scripts/suites/protenix/install_prefix_protenix.sh", "scripts/suites/pxdesign/install_prefix_pxdesign.sh", "scripts/check_native_build.sh", "scripts/gen_pre_build_config.sh"} {
+	for _, script := range []string{"git_tag.sh", "scripts/linux_release_pack.sh", "scripts/suites/protenix/install_prefix_protenix.sh", "scripts/suites/pxdesign/install_prefix_pxdesign.sh", "scripts/check_native_build.sh", "scripts/gen_pre_build_config.sh", "scripts/collect_public_release_assets.sh"} {
 		if e := exec.Command("bash", "-n", script).Run(); e != nil {
 			return fmt.Errorf("shell syntax: %s", script)
 		}
@@ -951,28 +985,34 @@ func checkWorkflow() error {
 	if release.If != "" || build.If != "" || prune.If != "" {
 		return errors.New("workflow must not carry candidate conditional bypasses")
 	}
-	foundNativeTransfer := false
-	foundCollect := false
-	foundPublish := false
+	foundPublishZip := false
+	foundCollectAssets := false
+	foundPublishSums := false
 	for _, st := range build.Steps {
-		if st.Uses == "actions/upload-artifact@v7" && st.With["name"] == "release-packages-linux-${{ matrix.arch }}" {
-			foundNativeTransfer = st.If == "" && st.With["path"] == "tmp/arch-assets/*"
+		if strings.Contains(st.Uses, "actions/upload-artifact@") || strings.Contains(st.Uses, "actions/download-artifact@") {
+			return errors.New("Actions artifacts must not be used to transfer release packages")
 		}
-		if st.Uses == "actions/download-artifact@v8" && st.With["pattern"] == "release-packages-linux-*" {
-			foundCollect = st.If == "matrix.arch == 'amd64'" && st.With["path"] == "tmp/collected" && st.With["merge-multiple"] == "true"
-		}
-		if strings.HasPrefix(st.Uses, "george012/upload_github_release_assets_action@") {
-			if st.If != "matrix.arch == 'amd64'" || st.With["path"] != "./tmp/release-assets/*" {
-				return errors.New("Release asset upload must be the Build amd64 wrap-up of the verified public staging directory")
+		if strings.HasPrefix(st.Uses, "george012/upload_github_release_assets_action@") && st.With["path"] == "./tmp/release-assets/*" {
+			if st.If != "" {
+				return errors.New("each Build matrix leg must upload its public zip directly to Release assets")
 			}
-			foundPublish = true
+			foundPublishZip = true
+		}
+		if strings.Contains(st.Run, "scripts/collect_public_release_assets.sh") {
+			if st.If != "matrix.arch == 'amd64'" || !strings.Contains(st.Run, "gen_release_assets.go complete") {
+				return errors.New("SHA256SUMS wrap-up must wait on and read GitHub Release assets")
+			}
+			foundCollectAssets = true
+		}
+		if strings.HasPrefix(st.Uses, "george012/upload_github_release_assets_action@") && st.With["path"] == "./tmp/from-release/SHA256SUMS" {
+			if st.If != "matrix.arch == 'amd64'" {
+				return errors.New("SHA256SUMS must be uploaded from the amd64 wrap-up after reading Release assets")
+			}
+			foundPublishSums = true
 		}
 	}
-	if !foundNativeTransfer {
-		return errors.New("internal native arch transfer must upload tmp/arch-assets/* unconditionally")
-	}
-	if !foundCollect || !foundPublish {
-		return errors.New("Build amd64 wrap-up must collect both architectures and publish Release assets")
+	if !foundPublishZip || !foundCollectAssets || !foundPublishSums {
+		return errors.New("Build must upload each public zip to Release assets and publish SHA256SUMS after reading those assets")
 	}
 	if len(wf.Jobs) != 3 || release.Needs != "" || build.Needs != "release" || prune.Needs != "Build" {
 		return errors.New("workflow must keep release → Build → RemoveOldRelease, with native packaging inside Build")
@@ -1012,8 +1052,11 @@ func checkWorkflow() error {
 	}
 	for name, j := range wf.Jobs {
 		for _, s := range j.Steps {
-			if strings.HasPrefix(s.Uses, "george012/upload_github_release_assets_action@") && s.With["path"] != "./tmp/release-assets/*" {
-				return errors.New("upload must use the fresh verified public-only staging directory")
+			if strings.HasPrefix(s.Uses, "george012/upload_github_release_assets_action@") {
+				path := s.With["path"]
+				if path != "./tmp/release-assets/*" && path != "./tmp/from-release/SHA256SUMS" {
+					return errors.New("upload must publish public Release assets only, never the internal packing directory")
+				}
 			}
 			if s.Uses == "actions/setup-go@v6" && s.With["go-version-file"] != "go.mod" {
 				return errors.New("CI must provision the actual service Go toolchain")
@@ -1036,12 +1079,11 @@ func checkWorkflow() error {
 		"gen_release_assets.go self-test",
 		"check_native_build.sh",
 		"bash scripts/check_bundle_resources.sh",
-		"gen_release_assets.go aggregate",
-		"gen_release_assets.go verify",
-		"name: release-packages-linux-${{ matrix.arch }}",
-		"pattern: release-packages-linux-*",
-		"merge-multiple: true",
+		"scripts/collect_public_release_assets.sh",
+		"gen_release_assets.go complete",
 		"george012/upload_github_release_assets_action@latest",
+		"./tmp/release-assets/*",
+		"./tmp/from-release/SHA256SUMS",
 		"release_remove_old_if_present \"$APP_OLD_VERSION\" \"$GITHUB_REPOSITORY\"",
 		"v0.0.2 is preserved; no-op",
 		"if: runner.os == 'Linux'",
@@ -1051,11 +1093,24 @@ func checkWorkflow() error {
 			return errors.New("workflow template or necessary packaging contract missing")
 		}
 	}
+	for _, forbidden := range []string{"actions/upload-artifact@", "actions/download-artifact@", "release-packages-linux-", "artifacts?per_page"} {
+		if strings.Contains(text, forbidden) {
+			return errors.New("workflow must not transfer packages through Actions artifacts")
+		}
+	}
 	if strings.Contains(text, "--clobber") || strings.Contains(text, "gcc-aarch64-linux-gnu") || strings.Contains(text, "gh release create") || strings.Contains(text, "--draft") || strings.Contains(text, "candidate-") || strings.Contains(text, "stage_candidate_assets") || strings.Contains(text, "refs/heads/main") {
 		return errors.New("workflow must not reintroduce cross-compile or the previous draft-publish redesign")
 	}
 	if strings.Contains(text, "bash ./scripts/build.sh") || strings.Contains(text, "bash ./scripts/linux_release_pack.sh") || strings.Contains(text, "bash ./build.sh all") || strings.Contains(text, "bash ./build.sh pack test") {
 		return errors.New("Actions must call root build.sh pack release, not a stage script directly, all, or a test-mode pack")
+	}
+	collector, err := os.ReadFile("scripts/collect_public_release_assets.sh")
+	if err != nil {
+		return err
+	}
+	cs := string(collector)
+	if !strings.Contains(cs, "/releases/tags/") || strings.Contains(cs, "actions/runs/") || strings.Contains(cs, "upload-artifact") || strings.Contains(cs, "download-artifact") {
+		return errors.New("public asset collector must wait on GitHub Release assets, not Actions artifacts")
 	}
 	return nil
 }
