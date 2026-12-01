@@ -224,9 +224,13 @@ setup_world() {
   cp -f example_files/bioBox.service "$pkg/bioBox.service"
   mkdir -p "$pkg/example_test"
   printf 'example-asset\n' > "$pkg/example_test/README.md"
+  printf 'example-call\n' > "$pkg/example_test/bbcall.sh"
+  chmod a+x "$pkg/example_test/bbcall.sh"
+  printf 'version=fixture\ncommit=testdummy00\n' > "$pkg/BUILD_INFO.txt"
   cp -f example_files/install_bioBox.sh "$pkg/install_bioBox.sh"
   cp -f scripts/check_host_env.sh "$pkg/check_host_env.sh"
   chmod a+x "$pkg/install_bioBox.sh" "$pkg/check_host_env.sh"
+  bash "$repo/scripts/write_update_materials.sh" "$pkg"
   write_runtime_stub "$pkg/runtime/protenix/install_protenix.sh"
   write_runtime_stub "$pkg/runtime/pxdesign/install_pxdesign.sh"
   write_systemctl_stub "$bindir/systemctl"
@@ -650,11 +654,80 @@ rc=$(cat "$out/uninstall_clears_linger/installer.rc")
 grep -q 'disable-linger' "$out/uninstall_clears_linger/state/loginctl.log" || fail "authorized uninstall should call disable-linger"
 grep -q '关闭 lingering' "$out/uninstall_clears_linger/installer.log" || fail "authorized uninstall should report linger disabled"
 
+# Case 23: pack writer emits relative-path list and notes; configs are not listed.
+gen_root="$out/write_update_materials"
+rm -rf "$gen_root"
+mkdir -p "$gen_root/example_test" "$gen_root/conf" "$gen_root/data"
+printf 'bin\n' > "$gen_root/bioBox"
+chmod a+x "$gen_root/bioBox"
+printf '[Unit]\nDescription=fixture\n' > "$gen_root/bioBox.service"
+printf 'readme\n' > "$gen_root/example_test/README.md"
+printf 'call\n' > "$gen_root/example_test/bbcall.sh"
+printf 'version=0\ncommit=abc\n' > "$gen_root/BUILD_INFO.txt"
+printf 'DO-NOT-LIST\n' > "$gen_root/conf/config.yaml"
+printf 'weight\n' > "$gen_root/data/weights.bin"
+cp -f example_files/install_bioBox.sh "$gen_root/install_bioBox.sh"
+cp -f scripts/check_host_env.sh "$gen_root/check_host_env.sh"
+bash "$repo/scripts/write_update_materials.sh" "$gen_root"
+[[ -s "$gen_root/UPDATE_LIST.txt" ]] || fail "writer did not create UPDATE_LIST.txt"
+[[ -s "$gen_root/UPDATE_NOTES.txt" ]] || fail "writer did not create UPDATE_NOTES.txt"
+grep -qx 'bioBox' "$gen_root/UPDATE_LIST.txt" || fail "list missing binary path bioBox"
+grep -qx 'BUILD_INFO.txt' "$gen_root/UPDATE_LIST.txt" || fail "list missing BUILD_INFO.txt"
+grep -qx 'bioBox.service' "$gen_root/UPDATE_LIST.txt" || fail "list missing bioBox.service"
+grep -qx 'example_test/' "$gen_root/UPDATE_LIST.txt" || fail "list missing example_test/ directory"
+grep -qx 'example_test/README.md' "$gen_root/UPDATE_LIST.txt" || fail "list missing example_test/README.md"
+grep -qx 'example_test/bbcall.sh' "$gen_root/UPDATE_LIST.txt" || fail "list missing example_test/bbcall.sh"
+if grep -E 'conf/|config.yaml|data/|install_bioBox.sh|check_host_env.sh' "$gen_root/UPDATE_LIST.txt" | grep -v '^#'; then
+  fail "list must not include config, data, or installer scripts"
+fi
+grep -q '相对本目录' "$gen_root/UPDATE_LIST.txt" || fail "list must state paths are relative"
+grep -q 'conf/config.yaml' "$gen_root/UPDATE_NOTES.txt" || fail "notes must mention conf/config.yaml"
+grep -q '绝不覆盖现网配置' "$gen_root/UPDATE_NOTES.txt" || fail "notes must say production config is not overwritten"
+grep -q '必定更新' "$gen_root/UPDATE_NOTES.txt" || fail "notes must say the binary is always updated"
+grep -q 'install_bioBox.sh' "$gen_root/UPDATE_NOTES.txt" || fail "notes must name install_bioBox.sh as the upgrade entry"
+grep -q '手动' "$gen_root/UPDATE_NOTES.txt" || fail "notes must say config changes are manual"
+
+# Case 24: update follows the list; unlisted package files are not installed; extra prefix files stay.
+setup_world update_follows_list existing
+app_list=$(cat "$out/update_follows_list/binds/app_root")
+pkg_list=$(cat "$out/update_follows_list/binds/pkg")
+printf 'keep-extra-sentinel\n' > "$app_list/keep-extra.txt"
+mkdir -p "$app_list/example_test" "$pkg_list/conf"
+printf 'old-example\n' > "$app_list/example_test/README.md"
+printf 'not-in-list\n' > "$pkg_list/not_in_list.txt"
+printf 'package-config-should-not-apply\n' > "$pkg_list/conf/config.yaml"
+# leftover listed-but-protected path must be skipped
+printf 'conf/config.yaml\n' >> "$pkg_list/UPDATE_LIST.txt"
+run_update update_follows_list
+rc=$(cat "$out/update_follows_list/installer.rc")
+[[ "$rc" -eq 0 ]] || fail "update_follows_list exit $rc: $(cat "$out/update_follows_list/installer.log")"
+grep -qx new-binary "$app_list/bioBox" || fail "update_follows_list did not update bioBox"
+grep -qx keep-config-sentinel "$app_list/conf/config.yaml" || fail "update must not overwrite config.yaml even if listed"
+grep -qx keep-protenix-env "$app_list/runtime/protenix/conf/protenix.env" || fail "update must not overwrite protenix.env"
+grep -qx keep-extra-sentinel "$app_list/keep-extra.txt" || fail "update must not delete unlisted prefix files"
+[[ ! -e "$app_list/not_in_list.txt" ]] || fail "update installed a file that was not in the list"
+grep -qx example-asset "$app_list/example_test/README.md" || fail "update_follows_list did not refresh example_test"
+grep -qx 'version=fixture' "$app_list/BUILD_INFO.txt" || fail "update_follows_list did not install BUILD_INFO.txt"
+grep -q 'skip protected config path' "$out/update_follows_list/installer.log" || fail "update should skip a listed config path"
+grep -q '已按 UPDATE_LIST.txt 更新必要文件' "$out/update_follows_list/installer.log" || fail "update should report list-based apply"
+
+# Case 25: missing list fails update and restores the previous binary.
+setup_world update_missing_list_restores existing
+app_miss=$(cat "$out/update_missing_list_restores/binds/app_root")
+pkg_miss=$(cat "$out/update_missing_list_restores/binds/pkg")
+rm -f "$pkg_miss/UPDATE_LIST.txt"
+run_update update_missing_list_restores
+rc=$(cat "$out/update_missing_list_restores/installer.rc")
+[[ "$rc" -ne 0 ]] || fail "update_missing_list_restores unexpectedly succeeded"
+grep -qx old-binary "$app_miss/bioBox" || fail "missing list must restore previous binary"
+grep -qx keep-config-sentinel "$app_miss/conf/config.yaml" || fail "missing list path must not touch config"
+grep -q 'missing or empty update list' "$out/update_missing_list_restores/installer.log" || fail "missing list should be reported"
+
 {
   echo "fixture_only=true"
   echo "host_root_install=false"
-  echo "cases_passed=22"
+  echo "cases_passed=25"
 } > "$out/result.txt"
 
-echo "instance install/update legacy-preflight, config, linger, and restore fixtures PASS (22 cases)"
+echo "instance install/update legacy-preflight, config, linger, and restore fixtures PASS (25 cases)"
 cat "$out/result.txt"

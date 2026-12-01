@@ -28,8 +28,8 @@ Usage:
 Packs Linux release zips into build/upload_tmp_dir/：
             <app>_linux_<arch>_<mode>_<version>.zip（独立单产品包，protenix / pxdesign）
             bioBox_linux_<arch>_<mode>_<version>.zip（整合包：服务二进制 + install 脚本 +
-            用户级 systemd 单元模板 + example_test + runtime/{protenix,pxdesign}；
-            不含 conf/config.yaml，首次启动由程序生成）
+            用户级 systemd 单元模板 + example_test + runtime/{protenix,pxdesign} +
+            UPDATE_LIST.txt / UPDATE_NOTES.txt；不含 conf/config.yaml，首次启动由程序生成）
 Idempotency:
   已就绪则跳过。强制重做：FORCE_PROTENIX=1 / FORCE_PXDESIGN=1 / FORCE_PACK=1
   或 RECREATE_VENV=1 传给 protenix 安装脚本。
@@ -368,6 +368,7 @@ commit_head=${commit_hash}
 dirty=${commit_dirty}
 build_time=${build_time}
 SBINFO
+  bash "${project_path}/scripts/write_update_materials.sh" "${bundle}"
   local zip_name="${SERVICE_APP}_${GOOS_TARGET}_${GOARCH_TARGET}_${RUN_MODE}_${PROJECT_VERSION}.zip"
   local zip_path="${project_path}/${UPLOAD_TMP_DIR}/${zip_name}"
   rm -f "${zip_path}"
@@ -385,7 +386,9 @@ pack_ready() {
   bi="$(unzip -p "${zip_path}" "${s}/BUILD_INFO.txt" 2>/dev/null || true)"
   echo "${bi}" | grep -qx "commit=${commit_hash}" || return 1
   echo "${bi}" | grep -qx "dirty=0" || return 1
-  for f in "${s}/${s}" "${s}/${s}.service" "${s}/install_${s}.sh" "${s}/check_host_env.sh" "${s}/example_test/README.md" "${s}/example_test/bbcall.sh"; do
+  for f in "${s}/${s}" "${s}/${s}.service" "${s}/install_${s}.sh" "${s}/check_host_env.sh" \
+           "${s}/example_test/README.md" "${s}/example_test/bbcall.sh" \
+           "${s}/UPDATE_LIST.txt" "${s}/UPDATE_NOTES.txt"; do
     unzip -l "${zip_path}" "${f}" >/dev/null 2>&1 || return 1
   done
   for product in ${PRODUCT_NAMES}; do

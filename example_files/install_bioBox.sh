@@ -22,7 +22,8 @@
 # 配置：
 #   - 不把 config_example.yaml 拷进安装目录，也不覆盖已有 conf/config.yaml 或 runtime/<app>.env。
 #   - 首次安装若还没有 conf/config.yaml，留给程序启动时生成。
-#   - update 不动 config.yaml。
+#   - update 按发布包内 UPDATE_LIST.txt 只更新必要文件，不动 conf/config.yaml。
+#   - 自动更新项与需手动处理的配置见 UPDATE_NOTES.txt（打包时生成）。
 set -e
 
 APP_NAME=bioBox
@@ -463,6 +464,90 @@ function service_active() {
     systemctl_user is-active --quiet "${APP_NAME}.service" 2>/dev/null
 }
 
+
+UPDATE_LIST_NAME=UPDATE_LIST.txt
+UPDATE_NOTES_NAME=UPDATE_NOTES.txt
+
+function copy_file_as_owner() {
+    local src=$1 dest=$2 mode=${3:-0644}
+    owner_mkdir "$(dirname "${dest}")"
+    if [[ "$(id -u)" -eq 0 ]]; then
+        command install -o "${INSTALL_USER}" -g "${INSTALL_GROUP}" -m "${mode}" "${src}" "${dest}"
+    else
+        cp -f "${src}" "${dest}"
+        chmod "${mode}" "${dest}"
+    fi
+}
+
+function update_rel_protected() {
+    local rel=$1
+    case "${rel}" in
+        conf|conf/*|*/conf|*/conf/*) return 0 ;;
+        config.yaml|*/config.yaml) return 0 ;;
+        *.env) return 0 ;;
+        data|data/*|logs|logs/*) return 0 ;;
+    esac
+    return 1
+}
+
+function update_rel_safe() {
+    local rel=$1
+    if [[ -z "${rel}" || "${rel}" == /* || "${rel}" == *..* ]]; then
+        echo "unsafe update path: ${rel}" >&2
+        return 1
+    fi
+    return 0
+}
+
+# 按发布包 UPDATE_LIST.txt 更新必要文件。配置类即使被误写入清单也不覆盖。
+# $1=1 时，若已有用户单元则先备份到 UNIT_BAK。
+function apply_update_list() {
+    local backup_unit=${1:-0}
+    local list="${SCRIPT_DIR}/${UPDATE_LIST_NAME}"
+    local notes="${SCRIPT_DIR}/${UPDATE_NOTES_NAME}"
+    local line rel mode
+    local saw_binary=0
+    [[ -s "${list}" ]] || { echo "missing or empty update list: ${list}"; return 1; }
+    [[ -s "${notes}" ]] || { echo "missing or empty update notes: ${notes}"; return 1; }
+    while IFS= read -r line || [[ -n "${line}" ]]; do
+        line="${line%$'\r'}"
+        [[ -n "${line}" ]] || continue
+        [[ "${line}" == \#* ]] && continue
+        rel="${line}"
+        update_rel_safe "${rel}" || return 1
+        if update_rel_protected "${rel}"; then
+            echo "skip protected config path listed in ${UPDATE_LIST_NAME}: ${rel}"
+            continue
+        fi
+        if [[ "${rel}" == "${APP_NAME}.service" ]]; then
+            if [[ "${backup_unit}" -eq 1 && -f "${SYSTEMD_PATH}/${APP_NAME}.service" && -z "${UNIT_BAK:-}" ]]; then
+                UNIT_BAK="${SYSTEMD_PATH}/${APP_NAME}.service.bak_${TIMESTAMP}"
+                cp -f "${SYSTEMD_PATH}/${APP_NAME}.service" "${UNIT_BAK}"
+            fi
+            write_user_unit || return 1
+            continue
+        fi
+        if [[ "${rel}" == */ ]]; then
+            rel="${rel%/}"
+            [[ -d "${SCRIPT_DIR}/${rel}" ]] || { echo "update list directory missing in package: ${rel}"; return 1; }
+            copy_tree_as_owner "${SCRIPT_DIR}/${rel}" "${APP_DIR}/${rel}"
+            continue
+        fi
+        [[ -f "${SCRIPT_DIR}/${rel}" ]] || { echo "update list file missing in package: ${rel}"; return 1; }
+        mode=0644
+        if [[ "${rel}" == "${APP_NAME}" ]]; then
+            mode=0755
+            saw_binary=1
+        fi
+        copy_file_as_owner "${SCRIPT_DIR}/${rel}" "${APP_DIR}/${rel}" "${mode}"
+    done < "${list}"
+    if [[ "${saw_binary}" -ne 1 ]]; then
+        echo "${UPDATE_LIST_NAME} 未列出二进制 ${APP_NAME}，仍更新二进制。"
+        copy_file_as_owner "${SCRIPT_DIR}/${APP_NAME}" "${APP_DIR}/${APP_NAME}" 0755
+    fi
+    echo "已按 ${UPDATE_LIST_NAME} 更新必要文件。配置不自动覆盖，说明见 ${notes}"
+}
+
 function install_example_test() {
     if [[ -d "${SCRIPT_DIR}/example_test" ]]; then
         copy_tree_as_owner "${SCRIPT_DIR}/example_test" "${APP_DIR}/example_test"
@@ -497,16 +582,8 @@ function install() {
         if [[ -f "${APP_DIR}/${APP_NAME}" ]]; then
             mv "${APP_DIR}/${APP_NAME}" "${APP_DIR}/${APP_NAME}.bak_${TIMESTAMP}"
         fi
-        if [[ "$(id -u)" -eq 0 ]]; then
-            command install -o "${INSTALL_USER}" -g "${INSTALL_GROUP}" -m 0755 "${SCRIPT_DIR}/${APP_NAME}" "${APP_DIR}/${APP_NAME}"
-        else
-            cp -f "${SCRIPT_DIR}/${APP_NAME}" "${APP_DIR}/${APP_NAME}"
-            chmod a+x "${APP_DIR}/${APP_NAME}"
-        fi
-
         # 已有 conf/config.yaml 一律保留；没有则不拷贝，留给程序启动时生成。
-        install_example_test
-        write_user_unit
+        apply_update_list 0 || exit 1
         if [[ "${HAVE_BOOT_AUTH}" -eq 1 ]]; then
             loginctl enable-linger "${INSTALL_USER}"
         fi
@@ -550,22 +627,18 @@ function updateBinary() {
             BINARY_BAK="${APP_DIR}/${APP_NAME}.bak_${TIMESTAMP}"
             mv "${APP_DIR}/${APP_NAME}" "${BINARY_BAK}"
         fi
-        if [[ "$(id -u)" -eq 0 ]]; then
-            command install -o "${INSTALL_USER}" -g "${INSTALL_GROUP}" -m 0755 "${SCRIPT_DIR}/${APP_NAME}" "${APP_DIR}/${APP_NAME}"
-        else
-            cp -f "${SCRIPT_DIR}/${APP_NAME}" "${APP_DIR}/${APP_NAME}"
-            chmod a+x "${APP_DIR}/${APP_NAME}"
-        fi
-
-        # update 不动 conf/config.yaml，也不覆盖 runtime/<app>.env。
-        install_example_test
-        service_file=${SCRIPT_DIR}/${APP_NAME}.service
-        if [[ -f "${service_file}" ]]; then
-            if [[ -f "${SYSTEMD_PATH}/${APP_NAME}.service" ]]; then
-                UNIT_BAK="${SYSTEMD_PATH}/${APP_NAME}.service.bak_${TIMESTAMP}"
-                cp -f "${SYSTEMD_PATH}/${APP_NAME}.service" "${UNIT_BAK}"
+        # update 按清单更新必要文件，不动 conf/config.yaml，也不覆盖 runtime/<app>.env。
+        if ! apply_update_list 1; then
+            echo "update list apply failed; restoring previous ${APP_NAME} binary and unit"
+            restore_previous_update ""
+            if restore_updated_runtimes; then
+                restart_previous_if_restored 0 "update list apply failed; previous binary, unit, and runtimes restored"
+            else
+                restart_previous_if_restored 1 "update list apply failed; binary/unit may be restored but runtime restore incomplete"
             fi
-            write_user_unit
+            exit 1
+        fi
+        if [[ -f "${SCRIPT_DIR}/${APP_NAME}.service" ]]; then
             systemctl_user daemon-reload
             if ! systemctl_user restart "${APP_NAME}.service"; then
                 echo "update start failed; restoring previous ${APP_NAME} binary and unit"

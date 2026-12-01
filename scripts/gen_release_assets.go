@@ -482,7 +482,7 @@ func requiredPackageMaterials(p string) []string {
 		req = append(req, root+"scripts/check_host_env.sh")
 	}
 	if p == "bioBox" {
-		req = append(req, root+p+".service", root+"check_host_env.sh", root+"example_test/README.md", root+"example_test/bbcall.sh")
+		req = append(req, root+p+".service", root+"check_host_env.sh", root+"example_test/README.md", root+"example_test/bbcall.sh", root+"UPDATE_LIST.txt", root+"UPDATE_NOTES.txt")
 		for _, runtime := range []string{"protenix", "pxdesign"} {
 			r := root + "runtime/" + runtime + "/"
 			req = append(req, r+"install_"+runtime+".sh", r+"scripts/check_host_env.sh", r+"src/"+runtime+"/setup.py")
