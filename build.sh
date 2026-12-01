@@ -128,6 +128,8 @@ function toBuild() {
         && cp ./example_files/config_${extend_app}_example.yaml ${build_path}/${RUN_MODE}/${product_name}_${extend_app}/conf/config_${extend_app}.yaml
     done
 
+    bash ./bb_binarys/build_bb_binarys.sh
+
     package_files
 }
 
