@@ -942,41 +942,49 @@ func checkWorkflow() error {
 	if err = yaml.Unmarshal(b, &wf); err != nil {
 		return err
 	}
+	if _, ok := wf.Jobs["build_native"]; ok {
+		return errors.New("native packaging must live inside Build, not a parallel job")
+	}
 	release := wf.Jobs["release"]
-	native := wf.Jobs["build_native"]
 	build := wf.Jobs["Build"]
 	prune := wf.Jobs["RemoveOldRelease"]
-	if release.If != "" || native.If != "" || build.If != "" || prune.If != "" {
+	if release.If != "" || build.If != "" || prune.If != "" {
 		return errors.New("workflow must not carry candidate conditional bypasses")
 	}
 	foundNativeTransfer := false
-	for _, st := range native.Steps {
+	foundCollect := false
+	foundPublish := false
+	for _, st := range build.Steps {
 		if st.Uses == "actions/upload-artifact@v7" && st.With["name"] == "release-packages-linux-${{ matrix.arch }}" {
 			foundNativeTransfer = st.If == "" && st.With["path"] == "tmp/arch-assets/*"
+		}
+		if st.Uses == "actions/download-artifact@v8" && st.With["pattern"] == "release-packages-linux-*" {
+			foundCollect = st.If == "matrix.arch == 'amd64'" && st.With["path"] == "tmp/collected" && st.With["merge-multiple"] == "true"
+		}
+		if strings.HasPrefix(st.Uses, "george012/upload_github_release_assets_action@") {
+			if st.If != "matrix.arch == 'amd64'" || st.With["path"] != "./tmp/release-assets/*" {
+				return errors.New("Release asset upload must be the Build amd64 wrap-up of the verified public staging directory")
+			}
+			foundPublish = true
 		}
 	}
 	if !foundNativeTransfer {
 		return errors.New("internal native arch transfer must upload tmp/arch-assets/* unconditionally")
 	}
-	for _, st := range build.Steps {
-		if strings.HasPrefix(st.Uses, "actions/upload-artifact") {
-			return errors.New("Build stage must publish Release assets, not upload candidate artifacts")
-		}
-		if strings.HasPrefix(st.Uses, "george012/upload_github_release_assets_action@") && st.If != "" {
-			return errors.New("Release asset upload must follow the template Build stage")
-		}
+	if !foundCollect || !foundPublish {
+		return errors.New("Build amd64 wrap-up must collect both architectures and publish Release assets")
 	}
-	if len(wf.Jobs) != 4 || release.Needs != "" || native.Needs != "release" || build.Needs != "build_native" || prune.Needs != "Build" {
+	if len(wf.Jobs) != 3 || release.Needs != "" || build.Needs != "release" || prune.Needs != "Build" {
 		return errors.New("workflow must keep release → Build → RemoveOldRelease, with native packaging inside Build")
 	}
-	if release.RunsOn != "ubuntu-latest" || build.RunsOn != "ubuntu-latest" || prune.RunsOn != "ubuntu-latest" {
+	if release.RunsOn != "ubuntu-latest" || prune.RunsOn != "ubuntu-latest" {
 		return errors.New("template stage runners mismatch")
 	}
-	if native.RunsOn != "${{ matrix.runner }}" || native.Strategy.FailFast || len(native.Strategy.Matrix.Include) != 2 {
+	if build.RunsOn != "${{ matrix.runner }}" || build.Strategy.FailFast || len(build.Strategy.Matrix.Include) != 2 {
 		return errors.New("native matrix contract mismatch")
 	}
 	want := map[string]string{"amd64": "ubuntu-24.04", "arm64": "ubuntu-24.04-arm"}
-	for _, m := range native.Strategy.Matrix.Include {
+	for _, m := range build.Strategy.Matrix.Include {
 		if want[m.Arch] != m.Runner {
 			return errors.New("workflow runner mismatch")
 		}
@@ -1036,6 +1044,8 @@ func checkWorkflow() error {
 		"george012/upload_github_release_assets_action@latest",
 		"release_remove_old_if_present \"$APP_OLD_VERSION\" \"$GITHUB_REPOSITORY\"",
 		"v0.0.2 is preserved; no-op",
+		"if: runner.os == 'Linux'",
+		"if: matrix.arch == 'amd64'",
 	} {
 		if !strings.Contains(text, required) {
 			return errors.New("workflow template or necessary packaging contract missing")
