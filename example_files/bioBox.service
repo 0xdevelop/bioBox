@@ -5,7 +5,10 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-# User-level systemd already runs as the installing user. Do not set User=root.
+# User-level systemd already runs as the installing user. Do not set User=.
+# ExecStart and WorkingDirectory are filled at install time with the resolved
+# absolute path (default: that regular user's ~/.bioBox). Do not use ~ or %h here.
+# Default remains a user unit, not /etc/systemd/system.
 # If a system unit is used instead, User= and Group= must be that same regular user.
 KillMode=control-group
 Restart=on-failure

@@ -5,7 +5,7 @@
 两种用法互不干扰：
 
 - **独立使用**：单产品包，`install_<app>.sh` 装到 `~/.local/share/<app>`（`<APP>_PREFIX` 可改），不需要 sudo。
-- **与 Go 服务一起安装**：整合包由普通用户跑 `install_bioBox.sh`（沿用 Go 模板的 install / update / uninstall 菜单），默认装到 `~/.local/share/bioBox`（可用 `BIOBOX_PREFIX` 覆盖）。运行时目录由脚本显式传入。Python/uv/venv 不以 root 运行。开机未登录自启需要一次明确授权 `sudo loginctl enable-linger <用户>`，不是用户级单元的默认能力。
+- **与 Go 服务一起安装**：整合包由普通用户跑 `install_bioBox.sh`（沿用 Go 模板的 install / update / uninstall 菜单），默认装到该用户家目录下的 `.bioBox`（可用 `BIOBOX_PREFIX` 覆盖），不再用 `~/.local/share/bioBox`。运行时目录由脚本显式传入。Python/uv/venv 不以 root 运行。开机未登录自启需要一次明确授权 `sudo loginctl enable-linger <用户>`；授权一次即可，之后机器断电再开机也能自启。未授权时这不是用户级单元的默认能力。
 
 ## 运行流程
 
@@ -111,19 +111,19 @@ unzip pxdesign_linux_arm64_release_v*.zip && cd pxdesign
 ./install_bioBox.sh
 ```
 
-默认前缀是 `$HOME/.local/share/bioBox`，可用 `BIOBOX_PREFIX` 覆盖。单元写到 `~/.config/systemd/user/bioBox.service`，用 `systemctl --user` 管理。用户级单元只在该用户登录后启动，会话结束会停止。这不是开机未登录也能自启。
+默认前缀是该用户家目录下的 `.bioBox`（文档里写作 `$HOME/.bioBox`；脚本用 `getent` 解析家目录，不用 `$HOME` 当真源），可用 `BIOBOX_PREFIX` 覆盖。单元仍写到 `~/.config/systemd/user/bioBox.service`（不随应用目录改到 `.bioBox`），安装时把 `ExecStart` / `WorkingDirectory` 写成已解析的绝对路径，用 `systemctl --user` 管理，不写 `User=`。未授权 linger 时，用户级单元只在该用户登录后启动，会话结束会停止。
 
-若要开机未登录即可用，需要一次明确授权（脚本不会在没有授权时偷偷 sudo）：
+若要开机（包括断电再开机）未登录即可用，需要一次明确授权（脚本不会在没有授权时偷偷 sudo）：
 
 ```
 sudo loginctl enable-linger "$USER"
 ```
 
-也可以在安装时用该普通用户执行 `sudo ./install_bioBox.sh`：脚本会取 `SUDO_USER` 作为属主，Python/uv 仍以该用户运行，并在这次授权下 `enable-linger`。纯 root 且没有 `SUDO_USER` 会被拒绝。不要把默认改成向 `/etc/systemd/system` 写系统单元，也不要用 `User=root`。
+授权一次即可，以后机器断电再开机也能自启，不必再授权。也可以在安装时用该普通用户执行 `sudo ./install_bioBox.sh`：脚本会取 `SUDO_USER` 作为属主，家目录、安装前缀、用户单元都落在该用户下，Python/uv 仍以该用户运行，并在这次授权下 `enable-linger`。sudo 只用于这次授权，不把文件写到 `/root`，也不把默认改成向 `/etc/systemd/system` 写系统单元。纯 root 且没有有效 `SUDO_USER` 会被拒绝。不要用 `User=root`。
 
 | 菜单 | 作用 |
 |------|------|
-| 1 install | 安装或重装。先装/升级两个运行时（失败则不动二进制与配置，并恢复本次已改动的运行时）；再更新二进制和用户级单元，`systemctl --user enable` + `start`。不覆盖已有 `conf/config.yaml` 和 `runtime/<app>/conf/<app>.env`；没有配置文件时不拷贝，留给程序启动时生成。若这次有明确授权（sudo + SUDO_USER），才 `enable-linger`。 |
+| 1 install | 安装或重装。先装/升级两个运行时（失败则不动二进制与配置，并恢复本次已改动的运行时）；再更新二进制和用户级单元，`systemctl --user enable` + `start`。不覆盖已有 `conf/config.yaml` 和 `runtime/<app>/conf/<app>.env`；没有配置文件时不拷贝，留给程序启动时生成。若这次有明确授权（sudo + SUDO_USER），才 `enable-linger`（一次即可，断电再开机也能自启）。 |
 | 2 update | 换二进制并升级运行时，然后 `systemctl --user` 重启。不需要 root，不为升级去 sudo，也不改 lingering 或 `config.yaml`。失败则回退本次改动的二进制、单元和运行时。 |
 | 3 uninstall | 卸程序、数据、用户单元，不需要 root。只有要撤掉开机自启时才再要一次明确授权（`sudo loginctl disable-linger <用户>`）。若卸载时未授权撤 linger，不会把「留下 linger、单元已删」说成开机自启已完全清除。 |
 | 4 rollback | 运行时回退到 `previous` |
@@ -131,7 +131,7 @@ sudo loginctl enable-linger "$USER"
 
 ### 安装后的目录
 
-以下路径均相对于安装前缀（默认 `$HOME/.local/share/bioBox`）：
+以下路径均相对于安装前缀（默认 `$HOME/.bioBox`）：
 
 | 路径 | 内容 |
 |------|------|
@@ -188,7 +188,7 @@ Protenix 与 pxdesign 封装各自独立。同机时两条 `host` 留空，本�
 
 ## 两套 Python 环境不可合并
 
-`protenix` 用最新上游；`pxdesign` 链依赖官方钉死的 Protenix v0.5.0+pxd。两者始终是独立 venv：独立模式各自安装；同机整合安装放在安装前缀的 `runtime/` 下（默认 `~/.local/share/bioBox/runtime/`），这不是两条命令必须在同一台机器上的配置约束。
+`protenix` 用最新上游；`pxdesign` 链依赖官方钉死的 Protenix v0.5.0+pxd。两者始终是独立 venv：独立模式各自安装；同机整合安装放在安装前缀的 `runtime/` 下（默认 `$HOME/.bioBox/runtime/`），这不是两条命令必须在同一台机器上的配置约束。
 
 更多实现口径见 [系统设计](docs/bb_service/design.md)；机器验收记录见 `docs/bb_build/acceptance_*.md`。
 

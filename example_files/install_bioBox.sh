@@ -3,19 +3,24 @@
 # 并保留运行时安装、rollback、status。不另造一套流程。
 #
 # 身份与权限：
-#   - 默认前缀是该普通用户的 $HOME/.local/share/bioBox（可用 BIOBOX_PREFIX 覆盖）。
-#   - 不自动创建专用用户。
-#   - 纯 root 登录且没有 SUDO_USER 时直接拒绝。
-#   - Protenix/PXDesign 的 Python/uv/venv 始终以该普通用户运行，不以 root 跑。
-#   - 若用 sudo 调用，真实用户取 SUDO_USER：家目录、前缀、文件属主都用这个用户。
+#   - 默认前缀是该普通用户家目录下的 .bioBox，即 $INSTALL_HOME/.bioBox（可用 BIOBOX_PREFIX 覆盖）。
+#     家目录真源是 getent passwd，取不到再回退 ~用户名，不用 $HOME（sudo 下常变成 /root）。
+#     不再默认装到 ~/.local/share/bioBox。
+#   - 不自动创建专用用户。用户名是任意非 root 用户：本人执行用当前用户，sudo 取 SUDO_USER。
+#   - 纯 root 登录且没有有效 SUDO_USER 时直接拒绝。
+#   - 进程、文件属主、Protenix/PXDesign 的 Python/uv/venv、systemctl --user 启停/升级，始终以该普通用户运行，不以 root 跑。
+#   - 若用 sudo 调用，真实用户取 SUDO_USER：家目录、前缀、文件属主、用户单元都用这个用户。
+#     sudo 只用于这次明确授权的事项（如 enable-linger），不把安装目录、配置、用户单元、runtime、Python/uv/venv 写到 /root 或 /etc/systemd/system。
 #
 # 单元与开机自启：
-#   - 默认只写用户级 systemd 单元（~/.config/systemd/user/），用 systemctl --user。
+#   - 默认只写用户级 systemd 单元（$INSTALL_HOME/.config/systemd/user/，若当前就是该用户且已设 XDG_CONFIG_HOME 则用它），用 systemctl --user。
+#   - 单元里的 ExecStart / WorkingDirectory 在安装时写成已解析的绝对路径（默认是该用户家目录下的 .bioBox），不写 User=。
 #   - 不把默认改成写 /etc/systemd/system。
-#   - 用户级单元只在该用户登录后启动，会话结束会停；不是开机未登录也能自启。
-#   - 安排开机未登录自启需要一次明确授权：sudo loginctl enable-linger <普通用户>。
+#   - 未授权 linger 时，用户级单元只在该用户登录后启动，会话结束会停。
+#   - 开机未登录自启需要一次明确授权：sudo loginctl enable-linger <普通用户>。
+#     授权一次即可：之后机器断电再开机，用户级单元也会在未登录时拉起，不必再授权。
 #     仅当本脚本以 sudo（带 SUDO_USER）执行「安装」时才启用 linger；脚本不会在没有授权时偷偷 sudo。
-#   - 升级不需要 root，不为升级去 sudo，只用 systemctl --user 重启。
+#   - 升级不需要 root，不为升级去 sudo，只用 systemctl --user 重启，也不改 lingering。
 #   - 卸程序、数据和用户单元不需要 root。只有要撤掉开机自启（disable-linger）时才再要一次明确授权。
 #     若卸载时未授权撤 linger，不得把「留下 linger、单元已删」说成开机自启已完全清除。
 #
@@ -57,7 +62,7 @@ function resolve_install_identity() {
             echo "bioBox 的进程、文件和 Python/uv/venv 必须属于普通用户，不能用纯 root 登录来安装或启动。"
             echo "请用即将运行服务的普通用户执行本脚本；若要安排开机未登录自启，用该用户加一次明确授权："
             echo "  sudo -u <普通用户> 不可行；请由该用户执行 sudo ${SCRIPT_DIR}/install_${APP_NAME}.sh"
-            echo "这样 SUDO_USER 指向该普通用户。默认安装到该用户的 \$HOME/.local/share/${APP_NAME}（可用 BIOBOX_PREFIX 覆盖）。"
+            echo "这样 SUDO_USER 指向该普通用户。默认安装到该用户家目录下的 .${APP_NAME}（可用 BIOBOX_PREFIX 覆盖）。不要用纯 root，也不要把文件写到 /root。"
             exit 1
         fi
         if ! id -u "${SUDO_USER}" >/dev/null 2>&1; then
@@ -77,7 +82,7 @@ function resolve_install_identity() {
         HAVE_BOOT_AUTH=0
     fi
     INSTALL_HOME=$(owner_home "${INSTALL_USER}")
-    APP_DIR="${BIOBOX_PREFIX:-${INSTALL_HOME}/.local/share/${APP_NAME}}"
+    APP_DIR="${BIOBOX_PREFIX:-${INSTALL_HOME}/.${APP_NAME}}"
     if [[ "$(id -u)" -ne 0 && -n "${XDG_CONFIG_HOME:-}" ]]; then
         SYSTEMD_PATH="${XDG_CONFIG_HOME}/systemd/user"
     else
@@ -105,7 +110,8 @@ function systemctl_user() {
     if [[ "$(id -u)" -eq 0 ]]; then
         local uid
         uid=$(id -u "${INSTALL_USER}")
-        as_owner env "XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/${uid}}" systemctl --user "$@"
+        # Do not inherit root's XDG_RUNTIME_DIR; systemctl --user must talk to this regular user.
+        as_owner env "XDG_RUNTIME_DIR=/run/user/${uid}" systemctl --user "$@"
     else
         systemctl --user "$@"
     fi
@@ -161,14 +167,16 @@ function print_boot_autostart_note() {
     linger=$(linger_state)
     echo
     echo "已安装用户级 systemd 单元：${SYSTEMD_PATH}/${APP_NAME}.service"
-    echo "该单元只在 ${INSTALL_USER} 登录后启动，会话结束会停止。"
+    echo "单元里的 ExecStart / WorkingDirectory 已写成该普通用户下的绝对路径：${APP_DIR}"
     if [[ "${linger}" == "yes" ]]; then
-        echo "当前已对该用户开启 lingering，开机未登录时也可以由用户级单元拉起服务。"
+        echo "当前已对该用户开启 lingering。这次授权只需一次：之后机器断电再开机，用户级单元也会在未登录时拉起服务，不必再授权。"
+        echo "默认仍然只使用用户级单元，不会改成写 /etc/systemd/system。"
     else
-        echo "开机未登录自启不是用户级单元的默认能力，当前也尚未安排。"
-        echo "若要开机未登录即可用，需要一次明确授权（本脚本不会在没有授权时自行 sudo）："
+        echo "用户级单元默认只在 ${INSTALL_USER} 登录后启动，会话结束会停止。开机未登录自启不是用户级单元的默认能力，当前也尚未安排。"
+        echo "若要开机（包括断电再开机）未登录即可用，需要一次明确授权（本脚本不会在没有授权时自行 sudo）："
         echo "  sudo loginctl enable-linger ${INSTALL_USER}"
-        echo "同等安排是 lingering + 用户级单元；不要把「已安装用户单元」理解成已经能开机未登录自启。"
+        echo "授权一次即可，以后断电再开机也能自启；同等安排是 lingering + 用户级单元，不要改成写 /etc/systemd/system。"
+        echo "不要把「已安装用户单元」理解成已经能开机未登录自启。"
     fi
 }
 
@@ -707,7 +715,7 @@ function status() {
     local linger
     linger=$(linger_state)
     if [[ "${linger}" == "yes" ]]; then
-        echo "linger: yes (user units may start at boot without login)"
+        echo "linger: yes (one-time authorization; user units start at boot without login, including after power loss)"
     elif [[ "${linger}" == "no" ]]; then
         echo "linger: no (service is not set up to start at boot without login)"
     else

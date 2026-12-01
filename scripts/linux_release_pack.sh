@@ -5,7 +5,7 @@
 # 发布包（每个 arch）：
 #   独立单产品包 protenix_/pxdesign_linux_<arch>_<mode>_<version>.zip：install_<app>.sh，默认 ~/.local/share/<app>
 #   整合包 bioBox_linux_<arch>_<mode>_<version>.zip：普通用户跑 install_bioBox.sh，
-#   默认装到 ~/.local/share/bioBox；开机未登录自启需一次明确授权 enable-linger。
+#   默认装到该普通用户家目录下的 .bioBox；开机未登录自启需一次明确授权 enable-linger，授权一次后断电再开机也能自启。
 # 幂等：已就绪步骤跳过（FORCE_*=1 强制重做）。
 # PREFIX_ROOT：把双 prefix 装到 <PREFIX_ROOT>/{protenix,pxdesign}（默认 <repo>/bb_prefix）。
 set -euo pipefail

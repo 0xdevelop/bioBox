@@ -31,7 +31,7 @@ check   (default) Detect and print each item. Missing required dependencies
 install Same detection. Still never apt-installs NVIDIA drivers or the CUDA
         toolkit. If uv / Python 3.14 is missing, install them with the official
         uv installer into a user-writable prefix (BIOBOX_PREFIX, or
-        PROTENIX_PREFIX / PXDESIGN_PREFIX, or ~/.local/share/bioBox).
+        PROTENIX_PREFIX / PXDESIGN_PREFIX, or that user's ~/.bioBox).
 
 Environment:
   BIOBOX_PREFIX / HOST_ENV_PREFIX   uv install prefix (preferred)
@@ -156,27 +156,50 @@ print_uv_instructions() {
   log "Or run: bash $0 install"
 }
 
+owner_home() {
+  local user=$1 home=""
+  home=$(getent passwd "${user}" 2>/dev/null | cut -d: -f6 || true)
+  if [[ -z "${home}" ]]; then
+    home=$(eval "echo ~${user}")
+  fi
+  if [[ -z "${home}" || "${home}" == "~${user}" ]]; then
+    return 1
+  fi
+  printf '%s\n' "${home}"
+}
+
 resolve_prefix() {
-  local user home
+  local user home explicit
+  explicit="${HOST_ENV_PREFIX:-${BIOBOX_PREFIX:-${PROTENIX_PREFIX:-${PXDESIGN_PREFIX:-}}}}"
   if [[ "$(id -u)" -eq 0 ]]; then
     if [[ -z "${SUDO_USER:-}" || "${SUDO_USER}" == "root" ]]; then
       if [[ "${MODE}" == "install" ]]; then
         log "refusing to install uv as root without SUDO_USER; run as a regular user"
         return 1
       fi
+      if [[ -z "${explicit}" ]]; then
+        log "refusing to assume /root as the default prefix; run as the regular user (default is that user's ~/.bioBox) or set BIOBOX_PREFIX / HOST_ENV_PREFIX"
+        return 1
+      fi
+      # Detection only: an explicit prefix may be inspected, but nothing is installed as root.
       INSTALL_USER="root"
-      PREFIX="${HOST_ENV_PREFIX:-${BIOBOX_PREFIX:-${PROTENIX_PREFIX:-${PXDESIGN_PREFIX:-/root/.local/share/bioBox}}}}"
+      PREFIX="${explicit}"
       return 0
     fi
+    if ! id -u "${SUDO_USER}" >/dev/null 2>&1 || [[ "$(id -u "${SUDO_USER}")" -eq 0 ]]; then
+      log "refusing to use SUDO_USER=${SUDO_USER}: must be a valid regular user, not root"
+      return 1
+    fi
     user="${SUDO_USER}"
-    home="$(getent passwd "${user}" 2>/dev/null | cut -d: -f6 || true)"
-    home="${home:-/home/${user}}"
   else
     user="$(id -un)"
-    home="${HOME}"
   fi
-  INSTALL_USER="${user:-$(id -un)}"
-  PREFIX="${HOST_ENV_PREFIX:-${BIOBOX_PREFIX:-${PROTENIX_PREFIX:-${PXDESIGN_PREFIX:-${home}/.local/share/bioBox}}}}"
+  home=$(owner_home "${user}") || {
+    log "cannot resolve home directory for user ${user}"
+    return 1
+  }
+  INSTALL_USER="${user}"
+  PREFIX="${explicit:-${home}/.bioBox}"
 }
 
 as_install_user() {

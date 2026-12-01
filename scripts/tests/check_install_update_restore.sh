@@ -186,7 +186,7 @@ setup_world() {
   local root="$out/$world"
   rm -rf "$root"
   local home="$root/home"
-  local app_root="$home/.local/share/bioBox"
+  local app_root="$home/.bioBox"
   local systemd_user="$home/.config/systemd/user"
   local sys_systemd="$root/root/etc/systemd/system"
   local pkg="$root/pkg/bioBox"
@@ -424,9 +424,9 @@ run_install clean_install_ok
 rc=$(cat "$out/clean_install_ok/installer.rc")
 [[ "$rc" -eq 0 ]] || fail "clean_install_ok exit $rc: $(cat "$out/clean_install_ok/installer.log")"
 app_clean=$(cat "$out/clean_install_ok/binds/app_root")
-[[ "$app_clean" == *"/home/.local/share/bioBox" ]] || fail "expected default user prefix, got $app_clean"
+[[ "$app_clean" == *"/home/.bioBox" ]] || fail "expected default user prefix, got $app_clean"
 grep -qx new-binary "$app_clean/bioBox" || fail "clean_install_ok did not install bioBox"
-assert_user_unit "$(cat "$out/clean_install_ok/binds/systemd_dir")/bioBox.service" "/home/fixture/.local/share/bioBox"
+assert_user_unit "$(cat "$out/clean_install_ok/binds/systemd_dir")/bioBox.service" "/home/fixture/.bioBox"
 [[ ! -f "$app_clean/conf/config.yaml" ]] || fail "clean install must not copy config.yaml; program should generate it"
 [[ -d "$app_clean/data" ]] || fail "clean install should create data/"
 [[ -f "$app_clean/example_test/README.md" ]] || fail "clean install should install example_test"
@@ -446,7 +446,7 @@ app_upd=$(cat "$out/biobox_self_update_ok/binds/app_root")
 rc=$(cat "$out/biobox_self_update_ok/installer.rc")
 [[ "$rc" -eq 0 ]] || fail "biobox_self_update_ok exit $rc: $(cat "$out/biobox_self_update_ok/installer.log")"
 grep -qx new-binary "$app_upd/bioBox" || fail "biobox_self_update_ok did not update bioBox"
-assert_user_unit "$(cat "$out/biobox_self_update_ok/binds/systemd_dir")/bioBox.service" "/home/fixture/.local/share/bioBox"
+assert_user_unit "$(cat "$out/biobox_self_update_ok/binds/systemd_dir")/bioBox.service" "/home/fixture/.bioBox"
 grep -qx keep-config-sentinel "$app_upd/conf/config.yaml" || fail "update must not touch config.yaml"
 grep -qx keep-protenix-env "$app_upd/runtime/protenix/conf/protenix.env" || fail "update must not overwrite protenix.env"
 grep -qx 'sqlite-biobox-sentinel' "$app_upd/data/bioBox.db" || fail "biobox_self_update_ok modified bioBox.db"
@@ -605,8 +605,11 @@ rc=$(cat "$out/sudo_install_linger/installer.rc")
 [[ "$rc" -eq 0 ]] || fail "sudo_install_linger exit $rc: $(cat "$out/sudo_install_linger/installer.log")"
 app19=$(cat "$out/sudo_install_linger/binds/app_root")
 grep -qx new-binary "$app19/bioBox" || fail "sudo install did not write binary to user prefix"
-assert_user_unit "$(cat "$out/sudo_install_linger/binds/systemd_dir")/bioBox.service" "/home/fixture/.local/share/bioBox"
+assert_user_unit "$(cat "$out/sudo_install_linger/binds/systemd_dir")/bioBox.service" "/home/fixture/.bioBox"
+[[ "$app19" == *"/home/.bioBox" ]] || fail "sudo install must use the regular user's ~/.bioBox, got $app19"
 [[ ! -f "$(cat "$out/sudo_install_linger/binds/sys_systemd")/bioBox.service" ]] || fail "sudo install must not write /etc/systemd/system/bioBox.service"
+# bwrap tmpfs / means a mistaken /root prefix would not appear under the bound fixture home.
+[[ "$app19" != *"/root/"* ]] || fail "sudo install must not place the app under /root: $app19"
 grep -Eq 'enable-linger([[:space:]]+fixture)?$' "$out/sudo_install_linger/state/loginctl.log" || fail "sudo install should enable-linger fixture: $(cat "$out/sudo_install_linger/state/loginctl.log")"
 grep -q '开启 lingering' "$out/sudo_install_linger/installer.log" || fail "sudo install should report linger enabled"
 if grep -q 'runuser' "$out/sudo_install_linger/state/runuser.log" 2>/dev/null; then

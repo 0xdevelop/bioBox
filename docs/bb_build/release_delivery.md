@@ -24,7 +24,7 @@ Release workflow 只上传 `tmp/release-assets/*`，不再把它复制回有内�
 
 该选择源自本轮对已授权本机资源复用的执行范围，不是把本地基准改名成“官方清单”。精确16项 ID/size/SHA256、局部公开来源证据见 [原资源审查](../bb_upstream/resource_final_review.md#已授权用户既有本地资源现有可用方式)；运行时代码按稳定 ID 将整族路径编译到 runtime conf 根，避免在 YAML 反复写机器绝对路径。
 
-默认安装前缀是执行安装的普通用户下的 `~/.local/share/bioBox`（`BIOBOX_PREFIX` 可覆盖），单元是用户级 systemd（`~/.config/systemd/user/`），不以 `User=root` 运行，也不把系统单元写到 `/etc/systemd/system` 作为默认安排。Python/uv/venv 始终以该普通用户运行。宿主检测脚本是 `scripts/check_host_env.sh`（发布包里与 `install_bioBox.sh` 同目录，可独立运行）：默认只检测，系统级缺项（NVIDIA 驱动、CUDA 13）只打印当前架构的官方指令并非 0 退出、不自动 `apt`；`install` 模式会按官方方式把缺失的 uv / Python 3.14 装到用户前缀，不用 root 装 uv。开机未登录自启需要一次明确授权 `sudo loginctl enable-linger <用户>`，不是用户级单元的默认能力。生成的缺省配置里，binary 使用相对安装前缀的 `./runtime/<app>/bin/<app>-run`。`work_root` 使用二进制同根 `./data/cli_jobs`；自配 binary/资源/cache 的相对值同样以二进制/runtime根解析，绝不以调用者 cwd 解析。没有改全局环境、profile、sudoers；上游所需变量仍只传子进程。
+默认安装前缀是执行安装的普通用户家目录下的 `.bioBox`（文档里写作 `$HOME/.bioBox`，`BIOBOX_PREFIX` 可覆盖），不再是 `~/.local/share/bioBox`。单元是用户级 systemd（仍写到 `~/.config/systemd/user/`，不随应用目录改到 `.bioBox`），安装时把已解析的绝对路径写入单元，不以 `User=root` 运行，也不把系统单元写到 `/etc/systemd/system` 作为默认安排。Python/uv/venv 始终以该普通用户运行。宿主检测脚本是 `scripts/check_host_env.sh`（发布包里与 `install_bioBox.sh` 同目录，可独立运行）：默认只检测，系统级缺项（NVIDIA 驱动、CUDA 13）只打印当前架构的官方指令并非 0 退出、不自动 `apt`；`install` 模式会按官方方式把缺失的 uv / Python 3.14 装到用户前缀，不用 root 装 uv。开机未登录自启需要一次明确授权 `sudo loginctl enable-linger <用户>`；授权一次即可，之后机器断电再开机也能自启。未授权时这不是用户级单元的默认能力。生成的缺省配置里，binary 使用相对安装前缀的 `./runtime/<app>/bin/<app>-run`。`work_root` 使用二进制同根 `./data/cli_jobs`；自配 binary/资源/cache 的相对值同样以二进制/runtime根解析，绝不以调用者 cwd 解析。没有改全局环境、profile、sudoers；上游所需变量仍只传子进程。
 
 ### 操作者实际配置步骤（本切片没有执行正式安装）
 
@@ -502,7 +502,7 @@ L1工程：本地单测/race/build/发版契约检查；L2：唯一下载owner�
        - `bb_config/config.go`：`ProjectName="bioBox"`、`ProjectBundleID="com.bioBox.bioBox"`、`StorageCfg: bb_storage_config.Default("./data/bioBox.db")`（`ProjectVersion="v0.0.4"` 不变）；
        - `scripts/build.sh` `SERVICE_APP="bioBox"`；`scripts/gen_release_assets.go`、`scripts/check_bundle_resources.sh`、`scripts/tests/check_install_update_restore.sh`、`.github/workflows/release.yml`、`bb_suites/*/*-run`、`scripts/suites/*/install_prefix_*.sh`、`example_files/config_example.yaml`、`example_files/install_bb_service.sh` → `example_files/install_bioBox.sh`、`example_files/bb_service.service` → `example_files/bioBox.service`、`.run/bb_service-debug.run.xml` → `.run/bioBox-debug.run.xml`。
   - **旧 `bb_service` 安装身份 → 新 `bioBox` 升级/一致性风险记录**：
-    - 若目标机器历史上通过旧安装包部署了 `/bb_service/`、`bb_service.service` 与 `./data/bb_service.db`，新整合包的 `install_bioBox.sh`（默认前缀 `~/.local/share/bioBox`、用户级 `bioBox.service`）**不会**自动迁移或静默删除 `/bb_service/` 与 `/etc/systemd/system/bb_service.service`；检测到这些旧身份时会 fail-closed 拒绝继续。运维需先停旧 `bb_service.service`、显式迁移配置/数据库与权重数据。缺省端口是 `17168–17173`（只绑 127.0.0.1），不要再按示例文件里的 `13001–13006` 理解已安装配置。
+    - 若目标机器历史上通过旧安装包部署了 `/bb_service/`、`bb_service.service` 与 `./data/bb_service.db`，新整合包的 `install_bioBox.sh`（默认前缀 `$HOME/.bioBox`、用户级 `bioBox.service`）**不会**自动迁移或静默删除 `/bb_service/` 与 `/etc/systemd/system/bb_service.service`；检测到这些旧身份时会 fail-closed 拒绝继续。运维需先停旧 `bb_service.service`、显式迁移配置/数据库与权重数据。缺省端口是 `17168–17173`（只绑 127.0.0.1），不要再按示例文件里的 `13001–13006` 理解已安装配置。
 
 - **`2026-11-25 11:55 HKT`｜AT-1 阶段二实施完成与验收实证（52 个非 `main` `bb_*` 包全量落盘 + `build_srcs` + 默认入口 `bioBox`；未 commit/push/tag/安装）**：
   - **模板参照绑定（`2990acfdcac78f1847901629f2c7410dbd36cc5e`）**：
