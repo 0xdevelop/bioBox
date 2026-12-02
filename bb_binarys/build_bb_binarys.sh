@@ -62,13 +62,22 @@ gtgo_static_lib() {
 }
 
 embed_gtgo_if_needed() {
+    # pack 传入的 BUILD_MODE_ROOT 是相对仓库根的（如 build/release）。
+    # 下面会 cd 到临时目录再 ar，必须先把归档改成绝对路径，否则会出现
+    # ar: build/release/bb_sdk_server/libbb_sdk_server.a: No such file or directory
     local archive="$1"
+    if [[ "${archive}" != /* ]]; then
+        archive="${project_path}/${archive}"
+    fi
     if ! nm -P "${archive}" 2>/dev/null | awk '$1=="GT_MD5" && $2=="U" { found=1 } END { exit found?0:1 }'; then
         return 0
     fi
     local gtgo
     gtgo="$(gtgo_static_lib)" || { echo "SDK archive needs gtgo static lib for ${GOOS_TARGET}/${GOARCH_TARGET}, but it was not found" >&2; exit 1; }
     [[ -s "${gtgo}" ]] || { echo "missing ${gtgo}" >&2; exit 1; }
+    if [[ "${gtgo}" != /* ]]; then
+        gtgo="${project_path}/${gtgo}"
+    fi
     local tmp
     tmp="$(mktemp -d "${TMPDIR:-/tmp}/bb_sdk_gtgo.XXXXXX")"
     (
