@@ -1,8 +1,9 @@
 # Copied from project_template_go Release_Build (release → Build → RemoveOldRelease)
 # and incrementally adapted for this repository's two native linux packages.
 # Native packaging runs inside the original Build matrix; there is no parallel job.
-# Public files are uploaded directly to GitHub Release assets (apt-hub / fltk2go /
-# project_template_go). Actions artifacts are not used for package transfer.
+# Each runner packs release then test for its arch and uploads bioBox_*.zip
+# directly from build/upload_tmp_dir to GitHub Release assets.
+# Actions artifacts are not used for package transfer.
 name: Release_Build
 
 on:
@@ -90,7 +91,6 @@ jobs:
           else
             go run scripts/gen_release_assets.go version
           fi
-          go run scripts/gen_release_assets.go self-test
 
       - name: Build native API and SDK packages (no prefix installation)
         env:
@@ -99,15 +99,8 @@ jobs:
         run: |
           bash ./scripts/gen_pre_build_config.sh all
           chmod a+x ./build.sh \
-          && bash ./build.sh pack release "linux_$TARGET_ARCH"
-          go run scripts/gen_release_assets.go arch --arch="$TARGET_ARCH" \
-            --commit="$GITHUB_SHA" --dir=build/upload_tmp_dir --out=tmp/arch-assets
-          version=$(go run scripts/gen_release_assets.go version)
-          rm -rf tmp/release-assets
-          mkdir -p tmp/release-assets
-          cp "build/upload_tmp_dir/bioBox_linux_${TARGET_ARCH}_release_${version}.zip" tmp/release-assets/
-          cp "build/upload_tmp_dir/bioBox_sdk_server_linux_${TARGET_ARCH}_release_${version}.zip" tmp/release-assets/
-          cp "build/upload_tmp_dir/bioBox_sdk_client_linux_${TARGET_ARCH}_release_${version}.zip" tmp/release-assets/
+          && bash ./build.sh pack release "linux_$TARGET_ARCH" \
+          && bash ./build.sh pack test "linux_$TARGET_ARCH"
 
       - name: Rootless resource-gate smoke of the real native bundle
         env:
@@ -116,27 +109,11 @@ jobs:
           version=$(go run scripts/gen_release_assets.go version)
           bash scripts/check_bundle_resources.sh "build/upload_tmp_dir/bioBox_linux_${TARGET_ARCH}_release_${version}.zip"
 
-      - name: Upload this architecture public zips
+      - name: Upload to Assets
         id: upload_file_to_release
         uses: george012/upload_github_release_assets_action@latest
         with:
-          path: ./tmp/release-assets/*
-
-      - name: Wait for both architecture Release assets and seal SHA256SUMS
-        if: matrix.arch == 'amd64'
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          version=$(go run scripts/gen_release_assets.go version)
-          bash scripts/collect_public_release_assets.sh "${GITHUB_REF_NAME}" "${version}" tmp/from-release
-          go run scripts/gen_release_assets.go complete --commit="$GITHUB_SHA" --dir=tmp/from-release
-
-      - name: Upload SHA256SUMS
-        if: matrix.arch == 'amd64'
-        uses: george012/upload_github_release_assets_action@latest
-        with:
-          path: ./tmp/from-release/SHA256SUMS
+          path: ./build/upload_tmp_dir/bioBox_*.zip
 
   RemoveOldRelease:
     # Kept as in the template, with proven-absence no-op cleanup; v0.0.2 is explicitly preserved.
