@@ -31,6 +31,17 @@ import {
   tasksFromListPayload,
 } from "./tasks.ts";
 import { asRecord, isTaskDone, taskFromPayload } from "./task_view.ts";
+import {
+  emptyView,
+  errorView,
+  forbiddenView,
+  loadingView,
+  readyView,
+  renderResourcePanel,
+  setsFromPayload,
+  snapshotFromPayload,
+  type ResourceSnapshotView,
+} from "./resource_panel.ts";
 
 type JobName = "protenix" | "pxdesign";
 type JobView = {
@@ -80,6 +91,9 @@ const sceneReset = document.querySelector<HTMLButtonElement>("#scene-reset");
 const structureSelect = document.querySelector<HTMLSelectElement>("#structure-select");
 const instrumentLog = document.querySelector<HTMLElement>("#instrument-log");
 const instrumentResource = document.querySelector<HTMLElement>("#instrument-resource");
+const refreshBusinessResource = document.querySelector<HTMLButtonElement>("#refresh-business-resource");
+const dockTabs = document.querySelector<HTMLElement>("#dock-tabs");
+const instrumentDock = document.querySelector<HTMLElement>("#instrument-dock");
 const taskList = document.querySelector<HTMLElement>("#task-list");
 const taskDetail = document.querySelector<HTMLElement>("#task-detail");
 const refreshTasks = document.querySelector<HTMLButtonElement>("#refresh-tasks");
@@ -131,6 +145,9 @@ if (
   structureSelect === null ||
   instrumentLog === null ||
   instrumentResource === null ||
+  refreshBusinessResource === null ||
+  dockTabs === null ||
+  instrumentDock === null ||
   taskList === null ||
   taskDetail === null ||
   refreshTasks === null ||
@@ -242,7 +259,6 @@ function publishScene(): void {
   sceneCaption.textContent = "";
   sceneReset.hidden = state.structure === null;
   instrumentLog.textContent = state.logLines.length > 0 ? state.logLines.join("\n") : "";
-  instrumentResource.textContent = state.resourceNote;
   renderSceneMetrics(state.metrics);
 }
 
@@ -500,7 +516,9 @@ function applyRoute(): void {
     renderManagePage(allowed);
   } else {
     void loadTaskList();
+    void syncBusinessResource();
   }
+  syncDockLayout();
 }
 
 async function hydrateSession(): Promise<void> {
@@ -526,6 +544,90 @@ async function hydrateSession(): Promise<void> {
     clearVerifiedRole();
   }
   applyRoute();
+}
+
+
+let dockTab = "forms";
+let resourceRequest = 0;
+
+function syncDockLayout(): void {
+  const narrow = window.innerWidth <= 1280;
+  document.documentElement.dataset.dockMode = narrow ? "tabs" : "columns";
+  const panels = instrumentDock.querySelectorAll<HTMLElement>("[data-dock-panel]");
+  const tabs = dockTabs.querySelectorAll<HTMLButtonElement>("[data-dock]");
+  if (!narrow) {
+    dockTab = "forms";
+  }
+  for (const tab of tabs) {
+    const on = narrow && tab.dataset.dock === dockTab;
+    tab.setAttribute("aria-selected", on ? "true" : "false");
+  }
+  for (const panel of panels) {
+    const active = !narrow || panel.dataset.dockPanel === dockTab;
+    panel.classList.toggle("is-active", active);
+  }
+}
+
+function selectDockTab(name: string): void {
+  dockTab = name;
+  syncDockLayout();
+}
+
+async function syncBusinessResource(): Promise<void> {
+  if (!canManage()) {
+    refreshBusinessResource.hidden = true;
+    renderResourcePanel(instrumentResource, forbiddenView());
+    return;
+  }
+  refreshBusinessResource.hidden = false;
+  const ticket = ++resourceRequest;
+  renderResourcePanel(instrumentResource, loadingView());
+  try {
+    const setsOutcome = await callTool("resource.sets", {});
+    if (ticket !== resourceRequest) {
+      return;
+    }
+    if (setsOutcome.isError) {
+      renderResourcePanel(instrumentResource, errorView(errorText(setsOutcome.value, "无法列出资源集合")));
+      return;
+    }
+    const sets = setsFromPayload(setsOutcome.value);
+    if (sets.length === 0) {
+      renderResourcePanel(instrumentResource, emptyView());
+      return;
+    }
+    const rows: ResourceSnapshotView[] = [];
+    for (const id of sets) {
+      const status = await callTool("resource.status", { set: id });
+      if (ticket !== resourceRequest) {
+        return;
+      }
+      if (status.isError) {
+        rows.push({
+          set: id,
+          state: "error",
+          file: "—",
+          bytes: "—",
+          updatedAt: "—",
+          needsPrepare: false,
+        });
+        continue;
+      }
+      rows.push(snapshotFromPayload(status.value, id));
+    }
+    renderResourcePanel(instrumentResource, readyView(rows));
+  } catch (error: unknown) {
+    if (handleAuthFailure(error) || ticket !== resourceRequest) {
+      return;
+    }
+    renderResourcePanel(instrumentResource, errorView(error instanceof Error ? error.message : "无法查询资源状态"));
+  }
+}
+
+function errorText(value: unknown, fallback: string): string {
+  const body = asRecord(value);
+  const message = body?.message ?? body?.error ?? body?.error_msg;
+  return typeof message === "string" && message.trim() !== "" ? message : fallback;
 }
 
 function renderManagePage(allowed: boolean): void {
@@ -1670,3 +1772,17 @@ resourceStatus.addEventListener("click", () => {
 resourcePrepare.addEventListener("click", () => {
   void prepareResource();
 });
+
+refreshBusinessResource.addEventListener("click", () => {
+  void syncBusinessResource();
+});
+dockTabs.addEventListener("click", (event) => {
+  const btn = (event.target as HTMLElement | null)?.closest?.("button[data-dock]");
+  if (btn instanceof HTMLButtonElement && btn.dataset.dock) {
+    selectDockTab(btn.dataset.dock);
+  }
+});
+window.addEventListener("resize", () => {
+  syncDockLayout();
+});
+syncDockLayout();

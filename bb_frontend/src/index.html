@@ -50,7 +50,13 @@
           <p id="scene-fps" class="scene-fps" hidden>FPS —</p>
         </div>
         <div id="instrument-dock" class="instrument-dock">
-          <section class="inst inst-forms">
+          <div id="dock-tabs" class="dock-tabs" role="tablist" aria-label="底栏">
+            <button type="button" role="tab" data-dock="forms" aria-selected="true">参数</button>
+            <button type="button" role="tab" data-dock="tasks" aria-selected="false">任务流</button>
+            <button type="button" role="tab" data-dock="log" aria-selected="false">运行日志</button>
+            <button type="button" role="tab" data-dock="resource" aria-selected="false">资源</button>
+          </div>
+          <section class="inst inst-forms" data-dock-panel="forms">
             <h2>参数</h2>
             <div id="instrument-forms">
               <form class="job" id="protenix-form" novalidate>
@@ -95,7 +101,7 @@
                             </form>
             </div>
           </section>
-          <section class="inst inst-tasks" id="task-history" aria-label="我的任务">
+          <section class="inst inst-tasks" id="task-history" data-dock-panel="tasks" aria-label="我的任务">
             <div class="history-head">
               <h2>任务流</h2>
               <button id="refresh-tasks" type="button">刷新</button>
@@ -103,13 +109,16 @@
             <div id="task-list" class="task-list"></div>
             <pre id="task-detail"></pre>
           </section>
-          <section class="inst inst-log">
+          <section class="inst inst-log" data-dock-panel="log">
             <h2>运行日志</h2>
             <pre id="instrument-log"></pre>
           </section>
-          <section class="inst inst-resource">
-            <h2>资源</h2>
-            <pre id="instrument-resource">未查询</pre>
+          <section class="inst inst-resource" data-dock-panel="resource">
+            <div class="history-head">
+              <h2>资源</h2>
+              <button id="refresh-business-resource" type="button" hidden>刷新</button>
+            </div>
+            <div id="instrument-resource" class="resource-panel">资源查询仅管理员可调用</div>
           </section>
         </div>
         <select id="structure-select" hidden></select>

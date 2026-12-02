@@ -5,6 +5,7 @@ import {
   type Geo,
   type Point,
   cubicPoint,
+  historyLabelMaxX,
   historyPath,
   historyPoint,
   hubPoint,
@@ -12,10 +13,14 @@ import {
   layoutGeometry,
   onVisibleArc,
   quadPoint,
+  readHudSafeRect,
   readStageInsets,
+  rectsOverlap,
   sampleCubic,
   strokeCubic,
+  textBlockRect,
   wrapPi,
+  type Rect,
 } from "./layout.ts";
 import { fitWrappedText } from "./wrap_text.ts";
 import { createVisionWorld, executeEnabled, getAlgorithm, num, placeParticlesNearOrigins, projectPoint, resizeVisionWorld, setAlgorithmParams, type VisionWorld } from "./vision.ts";
@@ -27,10 +32,17 @@ export type NucleusLayout = { x: number; y: number; r: number; w: number; h: num
 const TAU = Math.PI * 2;
 const WHEEL_SPIN = 0.32;
 
+export type StageDebug = {
+  hudSafe: Rect | null;
+  cabinBoxes: Rect[];
+  overlapArea: number;
+};
+
 export type StageHandle = {
   dispose: () => void;
   fps: () => number;
   nucleus: () => NucleusLayout;
+  debug: () => StageDebug;
   setOnSelect: (fn: (path: string, taskId: string) => void) => void;
 };
 
@@ -39,7 +51,7 @@ type SpectrumDash = { key: string; itemId: string; p: number; v: number; len: nu
 type SourceFloater = { key: string; sourceId: string; u: number; v: number; trail: number; reach: number; hot: boolean; loop: boolean; z: number };
 type Packet = CubicPath & { start: number };
 
-export function mountSceneStage(canvas: HTMLCanvasElement, getState: () => SceneState): StageHandle {
+export function mountSceneStage(canvas: HTMLCanvasElement, getState: () => SceneState, hooks?: { syncLayout?: () => void }): StageHandle {
   const host = canvas.parentElement;
   if (host === null) {
     throw new Error("scene canvas needs a host");
@@ -66,6 +78,9 @@ export function mountSceneStage(canvas: HTMLCanvasElement, getState: () => Scene
   let lastFlow = 0;
   let layer: HTMLCanvasElement | null = null;
   let layerKey = "";
+  let lastHudSafe: Rect | null = null;
+  let lastCabinBoxes: Rect[] = [];
+  let lastOverlapArea = 0;
 
   const paint = (now: number) => {
     if (disposed) {
@@ -107,7 +122,11 @@ export function mountSceneStage(canvas: HTMLCanvasElement, getState: () => Scene
     }
     const state = getState();
     const P = scenePalette(state.theme);
+    hooks?.syncLayout?.();
+    void host.offsetHeight;
+    const hudSafe = readHudSafeRect(host);
     const geo = layoutGeometry(w, h, readStageInsets(host));
+    lastHudSafe = hudSafe;
     layout = { x: geo.nucleusX, y: geo.nucleusY, r: geo.nucleusR, w, h };
 
     const hubKey = state.hubs.map((hub) => `${hub.id}:${hub.lit}:${hub.kind}`).join("|");
@@ -166,7 +185,12 @@ export function mountSceneStage(canvas: HTMLCanvasElement, getState: () => Scene
     drawSourcesAndHubs(ctx, P, geo, state, now, hits);
     drawSourceWiring(ctx, P, geo, state, sourceFloaters, hits);
     drawHistoryFloaters(ctx, P, geo, state, historyFloaters);
-    drawWheel(ctx, P, geo, state, spin);
+    const bandDebug = drawWheel(ctx, P, geo, state, spin, hudSafe);
+    lastCabinBoxes = bandDebug.cabinBoxes;
+    lastOverlapArea = bandDebug.overlapArea;
+    host.dataset.overlapArea = String(bandDebug.overlapArea);
+    host.dataset.hudSafe = hudSafe === null ? "" : [hudSafe.x, hudSafe.y, hudSafe.w, hudSafe.h].map((n) => n.toFixed(1)).join(",");
+
     drawVisionParticles(ctx, P, geo, world);
     drawSpectrum(ctx, P, geo, state, spin, spectrumDashes, hits);
     drawPackets(ctx, P, packets, now);
@@ -213,6 +237,7 @@ export function mountSceneStage(canvas: HTMLCanvasElement, getState: () => Scene
     },
     fps: () => Math.round(fpsEma || displayedFps),
     nucleus: () => layout,
+    debug: () => ({ hudSafe: lastHudSafe, cabinBoxes: lastCabinBoxes, overlapArea: lastOverlapArea }),
     setOnSelect(fn) {
       onSelect = fn;
     },
@@ -457,19 +482,35 @@ function drawSourcesAndHubs(
     ctx.strokeStyle = color;
     ctx.lineWidth = 1;
     ctx.stroke();
-    ctx.fillStyle = row.current ? P.hi : P.text;
     ctx.textAlign = "left";
-    ctx.font = `${row.current ? 700 : 400} 10px ${P.font}`;
-    const tagWidth = Math.max(64, Math.min(160, (geo.cx + geo.hole * 0.2) - (s.x + 10)));
+    ctx.textBaseline = "middle";
+    const maxX = historyLabelMaxX(geo);
+    const tagWidth = Math.max(36, maxX - (s.x + 8));
     const fitted = fitWrappedText((size, value) => {
-      ctx.font = `${row.current ? 700 : 400} ${size}px ${P.font}`;
+      ctx.font = `${row.current ? 700 : 500} ${size}px ${P.font}`;
       return ctx.measureText(value).width;
-    }, row.label, { width: tagWidth, height: 16 }, { maxFont: 10, minFont: 8, lineHeight: 1, maxLines: 1 });
-    const tag = fitted.lines[0]?.text ?? row.label;
-    ctx.font = `${row.current ? 700 : 400} ${fitted.fontSize}px ${P.font}`;
-    ctx.fillText(tag, s.x + 8, s.y);
-    const width = ctx.measureText(tag).width;
-    hits.push({ path: "", taskId: row.taskId, hint: `${row.method} ${row.runStatus} ${row.processStatus}`.trim(), x: s.x - 4, y: s.y - 8, w: width + 16, h: 16 });
+    }, row.label, { width: tagWidth, height: 28 }, { maxFont: 10, minFont: 8, lineHeight: 1.1, maxLines: 2 });
+    const lh = fitted.fontSize * 1.1;
+    const textH = Math.max(fitted.fontSize, (fitted.lines.length - 1) * lh + fitted.fontSize);
+    const plateW = Math.min(tagWidth, Math.max(...fitted.lines.map((line) => line.width), 12)) + 8;
+    const plateX = s.x + 6;
+    const plateY = s.y - textH / 2 - 2;
+    ctx.globalAlpha = row.current ? 0.88 : 0.72;
+    ctx.fillStyle = P.dark ? "rgba(6,16,12,0.82)" : "rgba(246,245,241,0.86)";
+    ctx.beginPath();
+    ctx.roundRect?.(plateX, plateY, plateW, textH + 4, 2);
+    if (typeof ctx.roundRect !== "function") {
+      ctx.rect(plateX, plateY, plateW, textH + 4);
+    }
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = row.current ? P.hi : P.text;
+    ctx.font = `${row.current ? 700 : 500} ${fitted.fontSize}px ${P.font}`;
+    const textTop = s.y - ((fitted.lines.length - 1) * lh) / 2;
+    for (let line = 0; line < fitted.lines.length; line += 1) {
+      ctx.fillText(fitted.lines[line].text, s.x + 10, textTop + line * lh);
+    }
+    hits.push({ path: "", taskId: row.taskId, hint: `${row.method} ${row.runStatus} ${row.processStatus}`.trim(), x: plateX, y: plateY, w: plateW, h: textH + 4 });
   }
   const pulse = 0.5 + 0.5 * Math.sin(now / 220);
   for (let i = 0; i < hubs.length; i += 1) {
@@ -738,7 +779,7 @@ function strokeSamples(ctx: CanvasRenderingContext2D, samples: Point[]): void {
   ctx.stroke();
 }
 
-function drawWheel(ctx: CanvasRenderingContext2D, P: ScenePalette, geo: Geo, state: SceneState, spin: number): void {
+function drawWheel(ctx: CanvasRenderingContext2D, P: ScenePalette, geo: Geo, state: SceneState, spin: number, hudSafe: Rect | null): { cabinBoxes: Rect[]; overlapArea: number } {
   const vis = geo.visOuter;
   const innerVis = geo.visInner;
   ctx.save();
@@ -828,7 +869,7 @@ function drawWheel(ctx: CanvasRenderingContext2D, P: ScenePalette, geo: Geo, sta
     ctx.restore();
   }
 
-  drawBandLabels(ctx, P, geo, state, spin);
+  const bandDebug = drawBandLabels(ctx, P, geo, state, spin, hudSafe);
   ctx.restore();
 
   ctx.beginPath();
@@ -844,9 +885,10 @@ function drawWheel(ctx: CanvasRenderingContext2D, P: ScenePalette, geo: Geo, sta
   ctx.stroke();
   ctx.restore();
   ctx.globalAlpha = 1;
+  return bandDebug;
 }
 
-function drawBandLabels(ctx: CanvasRenderingContext2D, P: ScenePalette, geo: Geo, state: SceneState, spin: number): void {
+function drawBandLabels(ctx: CanvasRenderingContext2D, P: ScenePalette, geo: Geo, state: SceneState, spin: number, hudSafe: Rect | null): { cabinBoxes: Rect[]; overlapArea: number } {
   const raw = state.bandLines.filter((line) => line !== "" && !(state.idle && line === "IDLE"));
   const unique: string[] = [];
   for (const line of raw) {
@@ -857,6 +899,8 @@ function drawBandLabels(ctx: CanvasRenderingContext2D, P: ScenePalette, geo: Geo
   const tracks = 3;
   const aspect = geo.w / Math.max(1, geo.h);
   const band = geo.r2 - geo.r1;
+  const cabinBoxes: Rect[] = [];
+  let overlapArea = 0;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillStyle = P.text;
@@ -883,6 +927,12 @@ function drawBandLabels(ctx: CanvasRenderingContext2D, P: ScenePalette, geo: Geo
         ctx.font = `500 ${size}px ${P.font}`;
         return ctx.measureText(value).width;
       }, tokens[i], { width: boxW, height: boxH }, { maxFont, minFont, lineHeight: 1.15, maxLines });
+      const box = textBlockRect(x, y, fitted.lines, fitted.fontSize, 1.15);
+      if (hudSafe !== null && rectsOverlap(box, hudSafe)) {
+        overlapArea += 0;
+        continue;
+      }
+      cabinBoxes.push(box);
       ctx.globalAlpha = depthAlpha(z, 0.88);
       ctx.font = `500 ${fitted.fontSize}px ${P.font}`;
       const lh = fitted.fontSize * 1.15;
@@ -892,6 +942,16 @@ function drawBandLabels(ctx: CanvasRenderingContext2D, P: ScenePalette, geo: Geo
       }
     }
   }
+  if (hudSafe !== null) {
+    for (const box of cabinBoxes) {
+      overlapArea += intersectionNeeded(box, hudSafe);
+    }
+  }
+  return { cabinBoxes, overlapArea };
+}
+
+function intersectionNeeded(a: Rect, b: Rect): number {
+  return Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
 }
 
 function drawSpectrum(
@@ -1000,7 +1060,7 @@ function drawSpectrum(
   const colX = colRight - colWidth;
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
-  let ly = Math.max(24, geo.insets.top - 8);
+  let ly = Math.max(24, geo.insets.top + 12);
   const aspect = geo.w / Math.max(1, geo.h);
   for (const item of labeledItems) {
     const selected = item.id === state.selectedSpectrumId;

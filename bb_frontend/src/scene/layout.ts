@@ -1,5 +1,7 @@
 export type Point = { x: number; y: number };
 
+export type Rect = { x: number; y: number; w: number; h: number };
+
 export type StageInsets = {
   top: number;
   left: number;
@@ -20,14 +22,72 @@ export type Geo = {
   nucleusX: number;
   nucleusY: number;
   nucleusR: number;
+  historySlot: number;
 };
 
 export type CubicPath = { a: Point; c1: Point; c2: Point; b: Point };
 
 const TAU = Math.PI * 2;
+export const HUD_SAFE_PAD = 12;
 
 export function clamp(value: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, value));
+}
+
+export function expandRect(rect: Rect, pad: number): Rect {
+  return { x: rect.x - pad, y: rect.y - pad, w: rect.w + pad * 2, h: rect.h + pad * 2 };
+}
+
+export function unionRect(a: Rect, b: Rect): Rect {
+  const left = Math.min(a.x, b.x);
+  const top = Math.min(a.y, b.y);
+  const right = Math.max(a.x + a.w, b.x + b.w);
+  const bottom = Math.max(a.y + a.h, b.y + b.h);
+  return { x: left, y: top, w: right - left, h: bottom - top };
+}
+
+export function intersectionArea(a: Rect, b: Rect): number {
+  const w = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x));
+  const h = Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+  return w * h;
+}
+
+export function rectsOverlap(a: Rect, b: Rect): boolean {
+  return intersectionArea(a, b) > 0;
+}
+
+export function clientRectInHost(el: Element, host: DOMRect): Rect {
+  const box = el.getBoundingClientRect();
+  return { x: box.left - host.left, y: box.top - host.top, w: box.width, h: box.height };
+}
+
+export function readHudSafeRect(host: HTMLElement): Rect | null {
+  const root = host.getBoundingClientRect();
+  const brand = host.querySelector(".scene-brand");
+  const tools = host.querySelector(".scene-tools");
+  const parts: Rect[] = [];
+  if (brand !== null) {
+    parts.push(clientRectInHost(brand, root));
+  }
+  if (tools !== null) {
+    parts.push(clientRectInHost(tools, root));
+  }
+  if (parts.length === 0) {
+    return null;
+  }
+  let union = parts[0];
+  for (let i = 1; i < parts.length; i += 1) {
+    union = unionRect(union, parts[i]);
+  }
+  return expandRect(union, HUD_SAFE_PAD);
+}
+
+export function textBlockRect(cx: number, midY: number, lines: Array<{ width: number }>, fontSize: number, lineHeight = 1.15): Rect {
+  const lh = fontSize * lineHeight;
+  const width = Math.max(0, ...lines.map((line) => line.width));
+  const height = lines.length === 0 ? 0 : (lines.length - 1) * lh + fontSize;
+  const top = midY - ((lines.length - 1) * lh) / 2 - fontSize / 2;
+  return { x: cx - width / 2, y: top, w: width, h: height };
 }
 
 export function wrapPi(angle: number): number {
@@ -55,6 +115,7 @@ export function layoutGeometry(w: number, h: number, insets: StageInsets = { top
   const top = clamp(insets.top, 24, height * 0.48);
   const left = Math.max(8, insets.left);
   const right = Math.max(8, insets.right);
+  const historySlot = clamp(Math.min(width * 0.14, 120), 72, 120);
   const cy = clamp(height * 0.5, Math.min(height * 0.42, top * 0.25 + height * 0.18), height * 0.62);
   const vertical = Math.max(cy, height - cy);
   // Keep a circular half-arc that fills the stage height. Oversizing r2 past the
@@ -67,10 +128,9 @@ export function layoutGeometry(w: number, h: number, insets: StageInsets = { top
   const cx = clamp(Math.min(hole * 0.28, width * 0.12), -hole * 0.25, hole * 0.4);
   const visInner = visibleHalfAngle(r1, 16, cy, height);
   const visOuter = visibleHalfAngle(r2, 24, cy, height);
-  const visLeft = Math.max(0, cx - hole);
+  const visLeft = Math.max(historySlot, 0, cx - hole);
   const visRight = Math.min(width, cx + hole);
   const nucleusX = (visLeft + visRight) / 2;
-  const nucleusY = cy;
   const nucleusR = Math.max(48, Math.min(hole, visRight - nucleusX, nucleusX - visLeft, cy - 8, height - cy - 8) * 0.92);
   return {
     cx,
@@ -84,8 +144,9 @@ export function layoutGeometry(w: number, h: number, insets: StageInsets = { top
     visInner,
     visOuter,
     nucleusX,
-    nucleusY,
+    nucleusY: cy,
     nucleusR,
+    historySlot,
   };
 }
 
@@ -121,6 +182,11 @@ export function historyPoint(geo: Geo, index: number, total: number): Point {
   const bot = geo.h - 12;
   const t = n === 1 ? 0.5 : index / (n - 1);
   return { x: geo.insets.left, y: top + (bot - top) * t };
+}
+
+export function historyLabelMaxX(geo: Geo): number {
+  const wellLeft = geo.nucleusX - geo.nucleusR;
+  return Math.min(geo.historySlot, wellLeft - 4);
 }
 
 export function hubPointById(geo: Geo, hubs: { id: string }[], id: string): Point | null {
@@ -183,7 +249,11 @@ export function readStageInsets(host: HTMLElement): StageInsets {
   const tools = host.querySelector(".scene-tools");
   let top = clamp(72000 / Math.max(root.width, 1), 96, 220);
   if (brand !== null) {
-    top = Math.ceil(brand.getBoundingClientRect().bottom - root.top + 10);
+    top = Math.ceil(brand.getBoundingClientRect().bottom - root.top + HUD_SAFE_PAD);
+  }
+  const safe = readHudSafeRect(host);
+  if (safe !== null) {
+    top = Math.max(top, Math.ceil(safe.y + safe.h));
   }
   let right = 12;
   if (tools !== null) {

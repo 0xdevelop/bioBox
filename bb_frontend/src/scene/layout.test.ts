@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { cubicPoint, historyPath, layoutGeometry, onVisibleArc, wrapPi } from "./layout.ts";
+import { cubicPoint, historyLabelMaxX, historyPath, historyPoint, intersectionArea, layoutGeometry, onVisibleArc, textBlockRect, unionRect, wrapPi, type Rect } from "./layout.ts";
 
 describe("layoutGeometry", () => {
   test("wide stage is a left-shifted half arc, not a centered full ring", () => {
@@ -49,5 +49,41 @@ describe("curves", () => {
   test("wrapPi keeps angles in the signed half-turn", () => {
     expect(Math.abs(wrapPi(Math.PI * 3))).toBeCloseTo(Math.PI, 6);
     expect(wrapPi(-Math.PI * 2)).toBeCloseTo(0, 6);
+  });
+});
+
+
+describe("hud and history slot", () => {
+  test("intersectionArea is zero when boxes only touch or miss", () => {
+    const a: Rect = { x: 0, y: 0, w: 10, h: 10 };
+    const b: Rect = { x: 10, y: 0, w: 10, h: 10 };
+    const c: Rect = { x: 4, y: 4, w: 4, h: 4 };
+    expect(intersectionArea(a, b)).toBe(0);
+    expect(intersectionArea(a, c)).toBe(16);
+    const u = unionRect(a, b);
+    expect(u).toEqual({ x: 0, y: 0, w: 20, h: 10 });
+  });
+
+  test("textBlockRect is a horizontal box centered on the cabin", () => {
+    const box = textBlockRect(100, 50, [{ width: 40 }, { width: 20 }], 10, 1.15);
+    expect(box.x).toBe(80);
+    expect(box.w).toBe(40);
+    expect(box.h).toBeCloseTo(10 + 11.5, 6);
+    expect(box.y + box.h / 2).toBeCloseTo(50, 5);
+  });
+
+  test("history labels stay left of the well on acceptance widths", () => {
+    for (const [w, h, top] of [[1000, 461, 200], [1280, 561, 160], [1920, 841, 140], [2400, 561, 120]] as const) {
+      const geo = layoutGeometry(w, h, { top, left: 18, right: 80 });
+      const maxX = historyLabelMaxX(geo);
+      const wellLeft = geo.nucleusX - geo.nucleusR;
+      expect(maxX).toBeLessThanOrEqual(wellLeft - 4 + 1e-6);
+      expect(maxX).toBeGreaterThan(40);
+      const start = historyPoint(geo, 0, 3);
+      expect(start.x).toBeLessThan(maxX);
+      expect(geo.nucleusR).toBeGreaterThan(40);
+      expect(geo.r2).toBeGreaterThan(Math.max(geo.cy, geo.h - geo.cy) * 0.95);
+      expect(onVisibleArc(geo, Math.PI, geo.r2)).toBe(false);
+    }
   });
 });

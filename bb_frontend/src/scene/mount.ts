@@ -25,7 +25,26 @@ export function mountDispatchScene(
   hooks: { onSelectSpectrum?: (path: string, taskId: string) => void; onError?: (message: string) => void },
 ): DispatchScene {
   let current = emptySceneState("dark");
-  const stage: StageHandle = mountSceneStage(canvas, () => current);
+  const titleEl = root.querySelector<HTMLElement>(".scene-title h1");
+  const sourceTitle = (titleEl?.textContent ?? "").replace(/\s+/g, " ").trim();
+  const fitTitle = () => {
+    if (titleEl === null || sourceTitle === "") {
+      return;
+    }
+    const brand = root.querySelector<HTMLElement>(".scene-brand");
+    const box = root.getBoundingClientRect();
+    const brandW = brand?.getBoundingClientRect().width ?? box.width;
+    const aspect = box.width / Math.max(1, box.height);
+    const maxFont = Math.min(36, Math.max(20, box.width * 0.022));
+    fitDomTextBox(titleEl, sourceTitle, Math.max(80, brandW), {
+      maxFont,
+      minFont: 16,
+      lineHeight: 1.15,
+      maxLines: aspect < 1.35 ? 3 : 2,
+    });
+    void root.offsetHeight;
+  };
+  const stage: StageHandle = mountSceneStage(canvas, () => current, { syncLayout: fitTitle });
   if (hooks.onSelectSpectrum) {
     stage.setOnSelect(hooks.onSelectSpectrum);
   }
@@ -47,24 +66,6 @@ export function mountDispatchScene(
     layoutTimer = requestAnimationFrame(tickPlace);
   };
   tickPlace();
-  const titleEl = root.querySelector<HTMLElement>(".scene-title h1");
-  const sourceTitle = (titleEl?.textContent ?? "").replace(/\s+/g, " ").trim();
-  const fitTitle = () => {
-    if (titleEl === null || sourceTitle === "") {
-      return;
-    }
-    const brand = root.querySelector<HTMLElement>(".scene-brand");
-    const box = root.getBoundingClientRect();
-    const brandW = brand?.getBoundingClientRect().width ?? box.width;
-    const aspect = box.width / Math.max(1, box.height);
-    const maxFont = Math.min(36, Math.max(20, box.width * 0.022));
-    fitDomTextBox(titleEl, sourceTitle, Math.max(80, brandW), {
-      maxFont,
-      minFont: 16,
-      lineHeight: 1.15,
-      maxLines: aspect < 1.35 ? 3 : 2,
-    });
-  };
   fitTitle();
   const titleObs = new ResizeObserver(() => fitTitle());
   titleObs.observe(root);
