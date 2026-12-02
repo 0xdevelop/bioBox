@@ -1,6 +1,6 @@
 #!/bin/bash
 # Poll the current GitHub Release assets (not Actions artifacts) until both
-# public bioBox zips are listed, then download them into a fresh directory.
+# public API and SDK zips are listed, then download them into a fresh directory.
 # This wait exists to absorb GitHub/CDN visibility delay.
 set -euo pipefail
 
@@ -20,17 +20,21 @@ fi
 
 amd="bioBox_linux_amd64_release_${version}.zip"
 arm="bioBox_linux_arm64_release_${version}.zip"
+sdk_server_amd="bioBox_sdk_server_linux_amd64_release_${version}.zip"
+sdk_server_arm="bioBox_sdk_server_linux_arm64_release_${version}.zip"
+sdk_client_amd="bioBox_sdk_client_linux_amd64_release_${version}.zip"
+sdk_client_arm="bioBox_sdk_client_linux_arm64_release_${version}.zip"
 api="https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/${tag}"
 
 rm -rf "${out}"
 mkdir -p "${out}"
 
-python3 - "${amd}" "${arm}" "${out}" "${api}" <<'PY'
+python3 - "${amd}" "${arm}" "${sdk_server_amd}" "${sdk_server_arm}" "${sdk_client_amd}" "${sdk_client_arm}" "${out}" "${api}" <<'PY'
 import os, json, sys, time, urllib.request
 
-amd, arm, out, api = sys.argv[1:]
+amd, arm, sdk_server_amd, sdk_server_arm, sdk_client_amd, sdk_client_arm, out, api = sys.argv[1:]
 token = os.environ["GITHUB_TOKEN"]
-need = {amd, arm}
+need = {amd, arm, sdk_server_amd, sdk_server_arm, sdk_client_amd, sdk_client_arm}
 timeout_rounds = 180
 sleep_s = 30
 

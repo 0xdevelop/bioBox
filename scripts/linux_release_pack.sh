@@ -6,6 +6,7 @@
 #   独立单产品包 protenix_/pxdesign_linux_<arch>_<mode>_<version>.zip：install_<app>.sh，默认 ~/.local/share/<app>
 #   整合包 bioBox_linux_<arch>_<mode>_<version>.zip：普通用户跑 install_bioBox.sh，
 #   默认装到该普通用户家目录下的 .bioBox；开机未登录自启需一次明确授权 enable-linger，授权一次后断电再开机也能自启。
+#   独立 SDK 包 bioBox_sdk_{server,client}_linux_<arch>_<mode>_<version>.zip：.a/.h，不含在整合包内。
 # 幂等：已就绪步骤跳过（FORCE_*=1 强制重做）。
 # PREFIX_ROOT：把双 prefix 装到 <PREFIX_ROOT>/{protenix,pxdesign}（默认 <repo>/bb_prefix）。
 set -euo pipefail
@@ -29,7 +30,10 @@ Packs Linux release zips into build/upload_tmp_dir/：
             <app>_linux_<arch>_<mode>_<version>.zip（独立单产品包，protenix / pxdesign）
             bioBox_linux_<arch>_<mode>_<version>.zip（整合包：服务二进制 + install 脚本 +
             用户级 systemd 单元模板 + example_test + runtime/{protenix,pxdesign} +
-            UPDATE_LIST.txt / UPDATE_NOTES.txt；不含 conf/config.yaml，首次启动由程序生成）
+            UPDATE_LIST.txt / UPDATE_NOTES.txt；不含 conf/config.yaml，首次启动由程序生成，
+            也不含 SDK）
+            bioBox_sdk_{server,client}_linux_<arch>_<mode>_<version>.zip（独立 SDK 包：
+            .a / .h，与服务整合包路径和依赖分开，拷走不影响 API 程序）
 Idempotency:
   已就绪则跳过。强制重做：FORCE_PROTENIX=1 / FORCE_PXDESIGN=1 / FORCE_PACK=1
   或 RECREATE_VENV=1 传给 protenix 安装脚本。
@@ -376,6 +380,28 @@ SBINFO
   echo "${TAG} packed ${UPLOAD_TMP_DIR}/${zip_name}"
 }
 
+# SDK 与 API 服务包分开构建、分开打包：产物在 bb_sdk_{server,client}/，不写入 bioBox/。
+pack_sdk_libraries() {
+  echo "${TAG} build SDK c-archives ${GOOS_TARGET}/${GOARCH_TARGET}"
+  CC="$(service_cc)" GOOS_TARGET="${GOOS_TARGET}" GOARCH_TARGET="${GOARCH_TARGET}" \
+    RUN_MODE="${RUN_MODE}" BUILD_MODE_ROOT="${BUILD_MODE_ROOT}" \
+    commit_hash="${commit_hash}" commit_for_info="${commit_for_info}" commit_dirty="${commit_dirty}" \
+    build_time="${build_time}" \
+    bash "${project_path}/bb_binarys/build_bb_binarys.sh"
+  local kind subdir zip_name zip_path
+  for kind in server client; do
+    subdir="bb_sdk_${kind}"
+    zip_name="${SERVICE_APP}_sdk_${kind}_${GOOS_TARGET}_${GOARCH_TARGET}_${RUN_MODE}_${PROJECT_VERSION}.zip"
+    zip_path="${project_path}/${UPLOAD_TMP_DIR}/${zip_name}"
+    [[ -d "${BUILD_MODE_ROOT}/${subdir}" ]] || { echo "${TAG} missing ${subdir}" >&2; exit 1; }
+    [[ -s "${BUILD_MODE_ROOT}/${subdir}/libbb_sdk_${kind}.a" ]] || { echo "${TAG} missing ${subdir} archive" >&2; exit 1; }
+    [[ -s "${BUILD_MODE_ROOT}/${subdir}/libbb_sdk_${kind}.h" ]] || { echo "${TAG} missing ${subdir} header" >&2; exit 1; }
+    rm -f "${zip_path}"
+    ( cd "${BUILD_MODE_ROOT}" && zip -qr "${zip_path}" "${subdir}" )
+    echo "${TAG} packed ${UPLOAD_TMP_DIR}/${zip_name}"
+  done
+}
+
 pack_ready() {
   local mode="$1"
   [[ "${FORCE_PACK:-0}" == "1" ]] && return 1
@@ -409,6 +435,16 @@ pack_ready() {
     unzip -l "${pzip}" "${subdir}/install_${product}.sh" >/dev/null 2>&1 || return 1
     unzip -l "${pzip}" "${subdir}/src/${product}/setup.py" >/dev/null 2>&1 || return 1
   done
+  local kind szk szi
+  for kind in server client; do
+    szk="${UPLOAD_TMP_DIR}/${SERVICE_APP}_sdk_${kind}_${GOOS_TARGET}_${GOARCH_TARGET}_${mode}_${PROJECT_VERSION}.zip"
+    [[ -s "${szk}" ]] || return 1
+    szi="$(unzip -p "${szk}" "bb_sdk_${kind}/BUILD_INFO.txt" 2>/dev/null || true)"
+    echo "${szi}" | grep -qx "commit=${commit_hash}" || return 1
+    echo "${szi}" | grep -qx "dirty=0" || return 1
+    unzip -l "${szk}" "bb_sdk_${kind}/libbb_sdk_${kind}.a" >/dev/null 2>&1 || return 1
+    unzip -l "${szk}" "bb_sdk_${kind}/libbb_sdk_${kind}.h" >/dev/null 2>&1 || return 1
+  done
   return 0
 }
 
@@ -428,6 +464,7 @@ build_pack_one() {
     pack_one_product "${product}"
   done
   pack_service_bundle
+  pack_sdk_libraries
   if [[ "${commit_dirty}" == "1" ]]; then
     echo "${TAG} WARN: working tree dirty -> BUILD_INFO.commit=${commit_for_info}; commit then FORCE_PACK=1" >&2
   fi

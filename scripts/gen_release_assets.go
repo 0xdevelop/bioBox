@@ -90,7 +90,7 @@ func run(args []string) error {
 	case "uploaded":
 		err := uploaded(*dir, *remote, v)
 		if err == nil {
-			fmt.Println("[release-assets] all three public asset names/sizes PASS (not a remote content re-download)")
+			fmt.Println("[release-assets] all public asset names/sizes PASS (not a remote content re-download)")
 		}
 		return err
 	case "arch", "aggregate", "verify", "complete":
@@ -207,9 +207,19 @@ func publicZipNames(v string) []string {
 	var ns []string
 	for _, a := range arches {
 		ns = append(ns, "bioBox_linux_"+a+"_release_"+v+".zip")
+		ns = append(ns, "bioBox_sdk_client_linux_"+a+"_release_"+v+".zip")
+		ns = append(ns, "bioBox_sdk_server_linux_"+a+"_release_"+v+".zip")
 	}
+	sort.Strings(ns)
 	return ns
 }
+
+func sdkPublicZipName(kind, a, v string) string {
+	return "bioBox_sdk_" + kind + "_linux_" + a + "_release_" + v + ".zip"
+}
+
+func sdkDirName(kind string) string { return "bb_sdk_" + kind }
+
 func completeNames(v string) []string { return append(publicZipNames(v), "SHA256SUMS") }
 func freshDir(d string) error {
 	if d == "" {
@@ -494,6 +504,46 @@ func requiredPackageMaterials(p string) []string {
 	return append(req, root+"bin/"+p+"-run", root+"scripts/install_prefix_"+p+".sh", root+"deps/"+p+".txt", root+"src/"+p+"/setup.py")
 }
 
+func writeSDKFixtureZip(file, kind string, info []byte, validArchive, validHeader bool) error {
+	p := sdkDirName(kind)
+	prefix := "BB_S_"
+	if kind == "client" {
+		prefix = "BB_C_"
+	}
+	archive := []byte("not-an-archive")
+	if validArchive {
+		archive = []byte("!<arch>\nfixture")
+	}
+	header := []byte("/* missing symbols */")
+	if validHeader {
+		header = []byte("extern int " + prefix + "Version(char **out);\n")
+	}
+	f, err := os.Create(file)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	w := zip.NewWriter(f)
+	members := map[string][]byte{
+		p + "/BUILD_INFO.txt": info,
+		p + "/lib" + p + ".a": archive,
+		p + "/lib" + p + ".h": header,
+		p + "/README.md":      []byte("fixture"),
+	}
+	for name, body := range members {
+		zw, err := w.Create(name)
+		if err != nil {
+			_ = w.Close()
+			return err
+		}
+		if _, err = zw.Write(body); err != nil {
+			_ = w.Close()
+			return err
+		}
+	}
+	return w.Close()
+}
+
 func fixturePackageMembers(p string, info []byte) map[string][]byte {
 	members := map[string][]byte{p + "/BUILD_INFO.txt": info}
 	for _, n := range requiredPackageMaterials(p) {
@@ -554,6 +604,84 @@ func inspectZip(file, p, a, v, c string) error {
 	}
 	return nil
 }
+func inspectSDKZip(file, kind, a, v, c string) error {
+	p := sdkDirName(kind)
+	prefix := "BB_S_"
+	if kind == "client" {
+		prefix = "BB_C_"
+	}
+	z, err := zip.OpenReader(file)
+	if err != nil {
+		return err
+	}
+	defer z.Close()
+	members := map[string]*zip.File{}
+	for _, f := range z.File {
+		n := strings.TrimSuffix(f.Name, "/")
+		if path.Clean(n) != n || !strings.HasPrefix(n, p+"/") && n != p {
+			return errors.New("unsafe package member path")
+		}
+		if _, ok := members[f.Name]; ok {
+			return errors.New("duplicate package member")
+		}
+		members[f.Name] = f
+	}
+	root := p + "/"
+	bi, err := readEntry(members[root+"BUILD_INFO.txt"], 1<<20)
+	if err != nil {
+		return err
+	}
+	if err = checkBI(bi, p, a, v, c); err != nil {
+		return err
+	}
+	archive, err := readEntry(members[root+"lib"+p+".a"], 512<<20)
+	if err != nil {
+		return err
+	}
+	if !bytes.HasPrefix(archive, []byte("!<arch>\n")) {
+		return errors.New("SDK archive is not a static .a")
+	}
+	header, err := readEntry(members[root+"lib"+p+".h"], 1<<20)
+	if err != nil {
+		return err
+	}
+	if !bytes.Contains(header, []byte(prefix)) {
+		return errors.New("SDK header missing public symbols")
+	}
+	allowed := map[string]bool{
+		root + "BUILD_INFO.txt": true,
+		root + "lib" + p + ".a": true,
+		root + "lib" + p + ".h": true,
+		root + "README.md":      true,
+		p + "/":                 true,
+		p:                       true,
+	}
+	for name, f := range members {
+		key := name
+		if f.FileInfo().IsDir() {
+			continue
+		}
+		if !allowed[key] {
+			return errors.New("unexpected SDK package member")
+		}
+	}
+	return nil
+}
+
+func inspectPublicZips(d, v, c string) error {
+	for _, a := range arches {
+		if err := inspectZip(filepath.Join(d, "bioBox_linux_"+a+"_release_"+v+".zip"), "bioBox", a, v, c); err != nil {
+			return err
+		}
+		for _, kind := range []string{"server", "client"} {
+			if err := inspectSDKZip(filepath.Join(d, sdkPublicZipName(kind, a, v)), kind, a, v, c); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func writeComplete(d string, m manifest) error {
 	return writeSums(d, "SHA256SUMS", publicZipNames(m.Version))
 }
@@ -561,11 +689,8 @@ func completePublic(d, v, c string) error {
 	if err := exactFiles(d, publicZipNames(v)); err != nil {
 		return err
 	}
-	for _, a := range arches {
-		n := "bioBox_linux_" + a + "_release_" + v + ".zip"
-		if err := inspectZip(filepath.Join(d, n), "bioBox", a, v, c); err != nil {
-			return err
-		}
+	if err := inspectPublicZips(d, v, c); err != nil {
+		return err
 	}
 	if err := writeComplete(d, manifest{Schema: 1, Version: v, Commit: c}); err != nil {
 		return err
@@ -576,11 +701,8 @@ func verifyComplete(d, v, c string) error {
 	if err := exactFiles(d, completeNames(v)); err != nil {
 		return err
 	}
-	for _, a := range arches {
-		n := "bioBox_linux_" + a + "_release_" + v + ".zip"
-		if err := inspectZip(filepath.Join(d, n), "bioBox", a, v, c); err != nil {
-			return err
-		}
+	if err := inspectPublicZips(d, v, c); err != nil {
+		return err
 	}
 	sums, err := checksumBytes(d, publicZipNames(v))
 	if err != nil {
@@ -593,7 +715,7 @@ func verifyComplete(d, v, c string) error {
 	if !bytes.Equal(actual, sums) {
 		return errors.New("public release checksums mismatch")
 	}
-	fmt.Println("[release-assets] two service packages, source commit, ELF/CGo and checksums PASS")
+	fmt.Println("[release-assets] service and SDK packages, source commit, ELF/CGo and checksums PASS")
 	return nil
 }
 func uploaded(d, remote, v string) error {
@@ -683,6 +805,22 @@ func selfTest() error {
 	if err = assert("BUILD_INFO/duplicate", checkBI(append(bi("protenix", "arm64"), []byte("dirty=0\n")...), "protenix", "arm64", v, c) != nil); err != nil {
 		return err
 	}
+	sdkZip := filepath.Join(root, "sdk-server-arm64.zip")
+	must(writeSDKFixtureZip(sdkZip, "server", bi("bb_sdk_server", "arm64"), true, true))
+	if err = assert("sdk/valid-archive", inspectSDKZip(sdkZip, "server", "arm64", v, c) == nil); err != nil {
+		return err
+	}
+	badHdr := filepath.Join(root, "sdk-server-bad-header.zip")
+	must(writeSDKFixtureZip(badHdr, "server", bi("bb_sdk_server", "arm64"), true, false))
+	if err = assert("sdk/missing-symbols", inspectSDKZip(badHdr, "server", "arm64", v, c) != nil); err != nil {
+		return err
+	}
+	badAr := filepath.Join(root, "sdk-server-bad-archive.zip")
+	must(writeSDKFixtureZip(badAr, "server", bi("bb_sdk_server", "arm64"), false, true))
+	if err = assert("sdk/not-static-archive", inspectSDKZip(badAr, "server", "arm64", v, c) != nil); err != nil {
+		return err
+	}
+
 	for _, tc := range []struct {
 		name, raw string
 		valid     bool
@@ -780,18 +918,21 @@ func selfTest() error {
 	d = filepath.Join(root, "public")
 	must(freshDir(d))
 	for _, n := range publicZipNames(v) {
+		if _, statErr := os.Stat(filepath.Join(internalDir, n)); statErr != nil {
+			must(os.WriteFile(filepath.Join(internalDir, n), []byte("manifest-contract-fixture-not-a-package"), 0644))
+		}
 		must(copyFile(internalDir, d, n))
 	}
 	must(writeComplete(d, m))
-	if err = assert("inventory/three-public-files", exactFiles(d, completeNames(v)) == nil); err != nil {
+	if err = assert("inventory/public-complete-files", exactFiles(d, completeNames(v)) == nil); err != nil {
 		return err
 	}
-	wantPublic := []string{"bioBox_linux_amd64_release_" + v + ".zip", "bioBox_linux_arm64_release_" + v + ".zip", "SHA256SUMS"}
-	if err = assert("public/exact-delivery-contract", reflect.DeepEqual(completeNames(v), wantPublic)); err != nil {
+	wantPublic := append(publicZipNames(v), "SHA256SUMS")
+	if err = assert("public/exact-delivery-contract", reflect.DeepEqual(completeNames(v), wantPublic) && len(publicZipNames(v)) == 6); err != nil {
 		return err
 	}
 	sums, sumErr := os.ReadFile(filepath.Join(d, "SHA256SUMS"))
-	if err = assert("public/two-checksum-lines", sumErr == nil && len(strings.Split(strings.TrimSpace(string(sums)), "\n")) == 2 && !bytes.Contains(sums, []byte("manifest"))); err != nil {
+	if err = assert("public/checksum-lines", sumErr == nil && len(strings.Split(strings.TrimSpace(string(sums)), "\n")) == len(publicZipNames(v)) && !bytes.Contains(sums, []byte("manifest"))); err != nil {
 		return err
 	}
 	if err = assert("public/fake-packages-rejected", verifyComplete(d, v, c) != nil); err != nil {
@@ -926,7 +1067,7 @@ func selfTest() error {
 		return err
 	}
 	checks++
-	for _, script := range []string{"git_tag.sh", "scripts/linux_release_pack.sh", "scripts/suites/protenix/install_prefix_protenix.sh", "scripts/suites/pxdesign/install_prefix_pxdesign.sh", "scripts/check_native_build.sh", "scripts/gen_pre_build_config.sh", "scripts/collect_public_release_assets.sh"} {
+	for _, script := range []string{"git_tag.sh", "scripts/linux_release_pack.sh", "bb_binarys/build_bb_binarys.sh", "scripts/suites/protenix/install_prefix_protenix.sh", "scripts/suites/pxdesign/install_prefix_pxdesign.sh", "scripts/check_native_build.sh", "scripts/gen_pre_build_config.sh", "scripts/collect_public_release_assets.sh"} {
 		if e := exec.Command("bash", "-n", script).Run(); e != nil {
 			return fmt.Errorf("shell syntax: %s", script)
 		}

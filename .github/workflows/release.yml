@@ -92,7 +92,7 @@ jobs:
           fi
           go run scripts/gen_release_assets.go self-test
 
-      - name: Build three native packages (no prefix installation)
+      - name: Build native API and SDK packages (no prefix installation)
         env:
           TARGET_ARCH: ${{ matrix.arch }}
           FORCE_PACK: '1'
@@ -106,6 +106,8 @@ jobs:
           rm -rf tmp/release-assets
           mkdir -p tmp/release-assets
           cp "build/upload_tmp_dir/bioBox_linux_${TARGET_ARCH}_release_${version}.zip" tmp/release-assets/
+          cp "build/upload_tmp_dir/bioBox_sdk_server_linux_${TARGET_ARCH}_release_${version}.zip" tmp/release-assets/
+          cp "build/upload_tmp_dir/bioBox_sdk_client_linux_${TARGET_ARCH}_release_${version}.zip" tmp/release-assets/
 
       - name: Rootless resource-gate smoke of the real native bundle
         env:
@@ -114,7 +116,7 @@ jobs:
           version=$(go run scripts/gen_release_assets.go version)
           bash scripts/check_bundle_resources.sh "build/upload_tmp_dir/bioBox_linux_${TARGET_ARCH}_release_${version}.zip"
 
-      - name: Upload this architecture public zip
+      - name: Upload this architecture public zips
         id: upload_file_to_release
         uses: george012/upload_github_release_assets_action@latest
         with:

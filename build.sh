@@ -128,7 +128,7 @@ function toBuild() {
         && cp ./example_files/config_${extend_app}_example.yaml ${build_path}/${RUN_MODE}/${product_name}_${extend_app}/conf/config_${extend_app}.yaml
     done
 
-    bash ./bb_binarys/build_bb_binarys.sh
+    RUN_MODE="${RUN_MODE}" bash ./bb_binarys/build_bb_binarys.sh
 
     package_files
 }
@@ -138,11 +138,15 @@ function package_files(){
     cd ${build_path}/${RUN_MODE} \
     && if [[ "$OS_TYPE" == "Windows" ]]; then
             7z a ./${product_name}_${OS_TYPE_LOWER}_${RUN_MODE}_${CURRENT_VERSION}.zip ./${product_name} >/dev/null 2>&1
+            7z a ./${product_name}_sdk_server_${OS_TYPE_LOWER}_${RUN_MODE}_${CURRENT_VERSION}.zip ./bb_sdk_server >/dev/null 2>&1
+            7z a ./${product_name}_sdk_client_${OS_TYPE_LOWER}_${RUN_MODE}_${CURRENT_VERSION}.zip ./bb_sdk_client >/dev/null 2>&1
         else
             zip -r ./${product_name}_${OS_TYPE_LOWER}_${RUN_MODE}_${CURRENT_VERSION}.zip ./${product_name}
             for extend_app in "${extend_app_names[@]}"; do
                 zip -r ./${product_name}_${extend_app}_${OS_TYPE_LOWER}_${RUN_MODE}_${CURRENT_VERSION}.zip ./${product_name}_${extend_app}
             done
+            zip -r ./${product_name}_sdk_server_${OS_TYPE_LOWER}_${RUN_MODE}_${CURRENT_VERSION}.zip ./bb_sdk_server
+            zip -r ./${product_name}_sdk_client_${OS_TYPE_LOWER}_${RUN_MODE}_${CURRENT_VERSION}.zip ./bb_sdk_client
         fi \
     && mkdir -p ../${UPLOAD_TMP_DIR} \
     && mv *.zip ../${UPLOAD_TMP_DIR} \
