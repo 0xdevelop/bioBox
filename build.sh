@@ -20,10 +20,98 @@ EOF
     exit 0
 fi
 
+# SDK 总构建脚本只允许由本文件调用。pack 先按 arch 构建 SDK，再交给
+# linux_release_pack.sh 只打包已有产物（它不得直接调用 bb_binarys）。
+sdk_cc() {
+    local goos="$1" goarch="$2"
+    local host_os host_arch
+    host_os="$(go env GOHOSTOS)"
+    host_arch="$(go env GOHOSTARCH)"
+    if [[ "${host_os}" == "${goos}" && "${host_arch}" == "${goarch}" ]]; then
+        if [[ -n "${CC:-}" ]]; then
+            echo "${CC}"
+        elif [[ "${goos}" == "linux" ]]; then
+            echo "gcc"
+        else
+            echo "cc"
+        fi
+        return 0
+    fi
+    local var="CC_${goos}_${goarch}" cc
+    case "${goarch}" in
+        amd64) cc="${!var:-x86_64-linux-gnu-gcc}" ;;
+        arm64) cc="${!var:-aarch64-linux-gnu-gcc}" ;;
+        *) echo "no cross compiler mapping for ${goarch}" >&2; exit 1 ;;
+    esac
+    command -v "${cc}" >/dev/null 2>&1 \
+        || { echo "cross compiler ${cc} not found for ${goos}/${goarch} (set ${var})" >&2; exit 1; }
+    echo "${cc}"
+}
+
+pack_arch_from_arg() {
+    local arg="$1"
+    case "${arg}" in
+        linux_amd64|linux_arm64) echo "${arg}" ;;
+        both) echo "both" ;;
+        *linux_amd64*) echo "linux_amd64" ;;
+        *linux_arm64*) echo "linux_arm64" ;;
+        *)
+            echo "cannot derive linux arch from ${arg}; use linux_amd64 or linux_arm64" >&2
+            exit 2
+            ;;
+    esac
+}
+
+# 对每个目标 arch：先经本脚本调用 bb_binarys/build_bb_binarys.sh，再只打包。
+invoke_linux_pack() {
+    local mode="release"
+    local arch_args=()
+    local a t targets=() seen cc goarch
+    for a in "$@"; do
+        case "${a}" in
+            pack) ;;
+            release|test|debug) mode="${a}" ;;
+            linux_amd64|linux_arm64|both|*.yaml|*.yml) arch_args+=("${a}") ;;
+            *)
+                echo "unknown pack arg: ${a}" >&2
+                exit 2
+                ;;
+        esac
+    done
+    if [[ ${#arch_args[@]} -eq 0 ]]; then
+        arch_args=(linux_amd64 linux_arm64)
+    fi
+    for a in "${arch_args[@]}"; do
+        t="$(pack_arch_from_arg "${a}")"
+        if [[ "${t}" == "both" ]]; then
+            targets+=(linux_amd64 linux_arm64)
+        else
+            targets+=("${t}")
+        fi
+    done
+    local dedup=()
+    for t in "${targets[@]}"; do
+        seen=0
+        for d in "${dedup[@]:-}"; do
+            [[ "${d}" == "${t}" ]] && seen=1 && break
+        done
+        [[ ${seen} -eq 0 ]] && dedup+=("${t}")
+    done
+    for t in "${dedup[@]}"; do
+        goarch="${t#linux_}"
+        cc="$(sdk_cc linux "${goarch}")"
+        echo "build SDK c-archives linux/${goarch} via bb_binarys/"
+        RUN_MODE="${mode}" GOOS_TARGET="linux" GOARCH_TARGET="${goarch}" CC="${cc}" \
+            bash ./bb_binarys/build_bb_binarys.sh
+        bash ./scripts/linux_release_pack.sh "${mode}" "${t}"
+    done
+}
+
 case "${1:-}" in
     pack)
         shift
-        exec bash ./scripts/linux_release_pack.sh "$@"
+        invoke_linux_pack "$@"
+        exit 0
         ;;
     protenix)
         shift
@@ -35,13 +123,14 @@ case "${1:-}" in
         ;;
     all)
         shift
-        bash ./scripts/linux_release_pack.sh "$@"
+        invoke_linux_pack "$@"
         bash ./scripts/suites/protenix/install_prefix_protenix.sh
         bash ./scripts/suites/pxdesign/install_prefix_pxdesign.sh
         exit 0
         ;;
     linux_amd64|linux_arm64|both|*.yaml|*.yml)
-        exec bash ./scripts/linux_release_pack.sh "$@"
+        invoke_linux_pack "$@"
+        exit 0
         ;;
 esac
 

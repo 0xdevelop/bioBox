@@ -1,16 +1,16 @@
 #!/bin/bash
 # 构建 SDK（server / client）的无系统依赖 C 归档：.a + .h。
-# 从仓库根或本目录调用均可；产物写到 build/<mode>/bb_sdk_{server,client}/，
-# 不进入 API 服务程序目录，拷走也不影响服务包。
+# 以本脚本所在目录（bb_binarys/）为基准，经 ../ 引用主项目：../bb_config、../build。
+# 不先 cd 到仓库根，也不把路径改成 ./bb_config。
+# 产物写到 ../build/<mode>/bb_sdk_{server,client}/，不进入 API 服务程序目录，拷走也不影响服务包。
+# 只由仓库根的 build.sh 调用；也可在本目录直接执行。
 set -euo pipefail
 
-script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-project_path=$(cd "${script_dir}/.." && pwd)
-cd "${project_path}"
+cd "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-product_name=$(sed -nE 's/^[[:space:]]*ProjectName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' ./bb_config/config.go | head -n1)
+product_name=$(sed -nE 's/^[[:space:]]*ProjectName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' ../bb_config/config.go | head -n1)
 Product_version_key="ProjectVersion"
-VersionFile=./bb_config/config.go
+VersionFile=../bb_config/config.go
 CURRENT_VERSION=$(sed -nE "s/^[[:space:]]*${Product_version_key}[[:space:]]*=[[:space:]]*\"([^\"]+)\".*/\\1/p" "$VersionFile" | head -n1)
 
 if [[ -z "$product_name" || -z "$CURRENT_VERSION" ]]; then
@@ -19,8 +19,8 @@ if [[ -z "$product_name" || -z "$CURRENT_VERSION" ]]; then
 fi
 
 RUN_MODE="${RUN_MODE:-release}"
-build_path="${project_path}/build"
-BUILD_MODE_ROOT="${BUILD_MODE_ROOT:-${build_path}/${RUN_MODE}}"
+build_path=../build
+BUILD_MODE_ROOT="${build_path}/${RUN_MODE}"
 
 if [[ -z "${GOOS_TARGET:-}" ]]; then
     GOOS_TARGET="$(go env GOOS)"
@@ -45,9 +45,10 @@ if [[ -z "${commit_dirty:-}" || -z "${commit_for_info:-}" ]]; then
     fi
 fi
 
+# go 命令需要主项目模块根（本目录的 ../），用 -C 而不改变本脚本的工作目录。
 gtgo_static_lib() {
     local dir
-    dir="$(go list -m -f '{{.Dir}}' github.com/george012/gtbox 2>/dev/null || true)"
+    dir="$(go list -C .. -m -f '{{.Dir}}' github.com/george012/gtbox 2>/dev/null || true)"
     if [[ -z "${dir}" ]]; then
         return 1
     fi
@@ -61,35 +62,36 @@ gtgo_static_lib() {
     esac
 }
 
+# 先进入产物目录，再对该目录里的相对路径做 ar（与 package_files / zip 一样）。
+# 不要 cd 到临时目录后再对上一层的相对路径做 ar。
 embed_gtgo_if_needed() {
-    # pack 传入的 BUILD_MODE_ROOT 是相对仓库根的（如 build/release）。
-    # 下面会 cd 到临时目录再 ar，必须先把归档改成绝对路径，否则会出现
-    # ar: build/release/bb_sdk_server/libbb_sdk_server.a: No such file or directory
-    local archive="$1"
-    if [[ "${archive}" != /* ]]; then
-        archive="${project_path}/${archive}"
-    fi
-    if ! nm -P "${archive}" 2>/dev/null | awk '$1=="GT_MD5" && $2=="U" { found=1 } END { exit found?0:1 }'; then
+    local kind="$1"
+    local out_dir="${BUILD_MODE_ROOT}/bb_sdk_${kind}"
+    local archive="libbb_sdk_${kind}.a"
+    local here="$PWD"
+    local gtgo extract_dir
+
+    cd "${out_dir}"
+    if ! nm -P "./${archive}" 2>/dev/null | awk '$1=="GT_MD5" && $2=="U" { found=1 } END { exit found?0:1 }'; then
+        cd "${here}"
         return 0
     fi
-    local gtgo
+    cd "${here}"
+
     gtgo="$(gtgo_static_lib)" || { echo "SDK archive needs gtgo static lib for ${GOOS_TARGET}/${GOARCH_TARGET}, but it was not found" >&2; exit 1; }
     [[ -s "${gtgo}" ]] || { echo "missing ${gtgo}" >&2; exit 1; }
-    if [[ "${gtgo}" != /* ]]; then
-        gtgo="${project_path}/${gtgo}"
-    fi
-    local tmp
-    tmp="$(mktemp -d "${TMPDIR:-/tmp}/bb_sdk_gtgo.XXXXXX")"
-    (
-        cd "${tmp}"
-        ar x "${gtgo}"
-        ar rs "${archive}" ./*.o
-    )
-    rm -rf "${tmp}"
-    if ! nm -P "${archive}" 2>/dev/null | awk '$1=="GT_MD5" && $2 ~ /^[TtDdRr]/ { found=1 } END { exit found?0:1 }'; then
-        echo "failed to embed gtgo symbols into ${archive}" >&2
+
+    cd "${out_dir}"
+    extract_dir="$(mktemp -d ./gtgo_objs.XXXXXX)"
+    ( cd "${extract_dir}" && ar x "${gtgo}" )
+    ar rs "./${archive}" "${extract_dir}"/*.o
+    rm -rf "${extract_dir}"
+    if ! nm -P "./${archive}" 2>/dev/null | awk '$1=="GT_MD5" && $2 ~ /^[TtDdRr]/ { found=1 } END { exit found?0:1 }'; then
+        cd "${here}"
+        echo "failed to embed gtgo symbols into ./${archive}" >&2
         exit 1
     fi
+    cd "${here}"
 }
 
 write_sdk_readme() {
@@ -122,9 +124,11 @@ INFO
 build_one_sdk() {
     local kind="$1"
     local prefix="$2"
-    local pkg="./bb_binarys/bb_sdk_${kind}"
     local out_dir="${BUILD_MODE_ROOT}/bb_sdk_${kind}"
     local libname="libbb_sdk_${kind}.a"
+    # -o 相对模块根（../）；包路径也相对模块根。
+    local out_from_mod="build/${RUN_MODE}/bb_sdk_${kind}/${libname}"
+    local pkg="./bb_binarys/bb_sdk_${kind}"
 
     mkdir -p "${out_dir}"
     rm -f "${out_dir}/libbb_sdk_${kind}.a" "${out_dir}/libbb_sdk_${kind}.h" "${out_dir}/BUILD_INFO.txt" "${out_dir}/README.md"
@@ -136,10 +140,10 @@ build_one_sdk() {
     echo "build bb_sdk_${kind} ${GOOS_TARGET}/${GOARCH_TARGET} c-archive ${RUN_MODE}"
     if [[ -n "${CC:-}" ]]; then
         CGO_ENABLED=1 GOOS="${GOOS_TARGET}" GOARCH="${GOARCH_TARGET}" CC="${CC}" \
-            go build -buildmode=c-archive -o "${out_dir}/${libname}" -trimpath -ldflags "${ld_flags}" "${pkg}"
+            go build -C .. -buildmode=c-archive -o "${out_from_mod}" -trimpath -ldflags "${ld_flags}" "${pkg}"
     else
         CGO_ENABLED=1 GOOS="${GOOS_TARGET}" GOARCH="${GOARCH_TARGET}" \
-            go build -buildmode=c-archive -o "${out_dir}/${libname}" -trimpath -ldflags "${ld_flags}" "${pkg}"
+            go build -C .. -buildmode=c-archive -o "${out_from_mod}" -trimpath -ldflags "${ld_flags}" "${pkg}"
     fi
 
     if [[ ! -s "${out_dir}/${libname}" || ! -s "${out_dir}/libbb_sdk_${kind}.h" ]]; then
@@ -148,7 +152,7 @@ build_one_sdk() {
     fi
     # c-archive 不会把 #cgo LDFLAGS 里的静态库打进 .a；把本仓已依赖的 gtgo 静态库并进去，
     # 保证拷走的 SDK 归档可独立链接，不额外依赖系统里的 gtgo。
-    embed_gtgo_if_needed "${out_dir}/${libname}"
+    embed_gtgo_if_needed "${kind}"
     if ! grep -q "${prefix}_" "${out_dir}/libbb_sdk_${kind}.h"; then
         echo "generated header missing public ${prefix}_ symbols" >&2
         exit 1

@@ -381,21 +381,17 @@ SBINFO
 }
 
 # SDK 与 API 服务包分开构建、分开打包：产物在 bb_sdk_{server,client}/，不写入 bioBox/。
+# SDK 归档须由仓库根 ./build.sh pack 预先构建。本脚本只打包已有产物。
 pack_sdk_libraries() {
-  echo "${TAG} build SDK c-archives ${GOOS_TARGET}/${GOARCH_TARGET}"
-  CC="$(service_cc)" GOOS_TARGET="${GOOS_TARGET}" GOARCH_TARGET="${GOARCH_TARGET}" \
-    RUN_MODE="${RUN_MODE}" BUILD_MODE_ROOT="${BUILD_MODE_ROOT}" \
-    commit_hash="${commit_hash}" commit_for_info="${commit_for_info}" commit_dirty="${commit_dirty}" \
-    build_time="${build_time}" \
-    bash "${project_path}/bb_binarys/build_bb_binarys.sh"
+  echo "${TAG} pack SDK libraries ${GOOS_TARGET}/${GOARCH_TARGET}"
   local kind subdir zip_name zip_path
   for kind in server client; do
     subdir="bb_sdk_${kind}"
     zip_name="${SERVICE_APP}_sdk_${kind}_${GOOS_TARGET}_${GOARCH_TARGET}_${RUN_MODE}_${PROJECT_VERSION}.zip"
     zip_path="${project_path}/${UPLOAD_TMP_DIR}/${zip_name}"
-    [[ -d "${BUILD_MODE_ROOT}/${subdir}" ]] || { echo "${TAG} missing ${subdir}" >&2; exit 1; }
-    [[ -s "${BUILD_MODE_ROOT}/${subdir}/libbb_sdk_${kind}.a" ]] || { echo "${TAG} missing ${subdir} archive" >&2; exit 1; }
-    [[ -s "${BUILD_MODE_ROOT}/${subdir}/libbb_sdk_${kind}.h" ]] || { echo "${TAG} missing ${subdir} header" >&2; exit 1; }
+    [[ -d "${BUILD_MODE_ROOT}/${subdir}" ]] || { echo "${TAG} missing ${subdir}; build SDK first via ./build.sh pack" >&2; exit 1; }
+    [[ -s "${BUILD_MODE_ROOT}/${subdir}/libbb_sdk_${kind}.a" ]] || { echo "${TAG} missing ${subdir} archive; build SDK first via ./build.sh pack" >&2; exit 1; }
+    [[ -s "${BUILD_MODE_ROOT}/${subdir}/libbb_sdk_${kind}.h" ]] || { echo "${TAG} missing ${subdir} header; build SDK first via ./build.sh pack" >&2; exit 1; }
     rm -f "${zip_path}"
     ( cd "${BUILD_MODE_ROOT}" && zip -qr "${zip_path}" "${subdir}" )
     echo "${TAG} packed ${UPLOAD_TMP_DIR}/${zip_name}"
