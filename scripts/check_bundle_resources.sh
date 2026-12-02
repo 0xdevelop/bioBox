@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# Native, rootless validation of the real service release zip. No upstream Python,
-# environment installation, weight download, systemd or GPU.
-# 发布包不再内置 conf/config.yaml；resource 子命令在缺配置时由程序生成缺省文件。
+
 set -euo pipefail
 archive="$1"
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)

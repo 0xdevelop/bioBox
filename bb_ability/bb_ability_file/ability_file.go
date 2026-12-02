@@ -1,6 +1,3 @@
-// Package bb_ability_file 注册行业文件基础方法 file.upload/get/list/delete。
-// 只接收 PDB/CIF/SDF/MOL/MOL2/A3M；其他业务输入一律走参数，不传文件。
-// 业务参数用 "bbfile:<file_id>" 引用文件，引用只对上传者本人有效。
 package bb_ability_file
 
 import (

@@ -1,7 +1,5 @@
 #!/bin/bash
-# 在已组装的整合包目录里生成 UPDATE_LIST.txt 与 UPDATE_NOTES.txt。
-# 用法：bash scripts/write_update_materials.sh <bundle_dir>
-# 清单中的路径都相对 bundle_dir（发布包里的 bioBox/）。
+
 set -euo pipefail
 
 TAG="[write-update-materials]"

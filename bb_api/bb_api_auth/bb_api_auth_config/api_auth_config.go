@@ -1,4 +1,3 @@
-// Package api_auth_config defines Auth configuration loaded by config.
 package bb_api_auth_config
 
 import (

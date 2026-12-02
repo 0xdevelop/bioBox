@@ -1,7 +1,5 @@
 #!/bin/bash
-# Fixture checks for scripts/check_host_env.sh: detect-only vs missing
-# items, official instruction text, no invented uv apt package.
-# Isolated with bwrap so the real host NVIDIA stack cannot satisfy checks.
+
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"

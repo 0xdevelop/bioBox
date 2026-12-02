@@ -1,5 +1,3 @@
-// docs_api 子功能页：渲染由 test_ui 服务在 /docs_api 页面内注入的两份对外文档（REST 面 / MCP 面）；
-// 文档唯一事实源在仓库 docs/ 目录（gen_api_docs.sh 生成），对外不提供任何原始文件路由。
 import "./docs_api.css";
 
 interface TocItem {

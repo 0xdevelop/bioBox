@@ -1,8 +1,5 @@
 //go:build ignore
 
-// gen_api_docs.go 是 build-tag 隔离的文档生成器（与 tools.go 同款隔离方式，不属于任何包、
-// 不进任何构建），只由 gen_api_docs.sh 经 `go run gen_api_docs.go [version]` 调用。
-// 它从 bb_api_supported_methods 方法注册表生成对外文档 bb_docs/api_methods.md；生成物禁止手改。
 package main
 
 import (

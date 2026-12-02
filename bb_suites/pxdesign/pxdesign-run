@@ -1,8 +1,5 @@
 #!/bin/bash
-# PXDesign 命令入口：加载 conf/pxdesign.env 和当前版本的 venv，再执行上游 pxdesign。
-#   pxdesign-run pipeline --preset preview -i task.yaml -o out_dir [其它参数]
-# pipeline 未给时自动补：--load_checkpoint_dir（配置里的权重目录）、--use_fast_ln False、--num_workers 0。
-# 输出目录下出现 ERR/ 时返回 3（上游此时可能仍返回 0）。
+
 set -euo pipefail
 
 PREFIX="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"

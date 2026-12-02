@@ -1,8 +1,6 @@
 import type { FlowHub } from "./flow_events.ts";
 
-// Visual language follows bb_test_ui/flow_debug.html hubs/fiber, and the full-window
-// stage proportion of show_yeah MainStage. Labels are never scrambled. Packets only
-// travel when a real hub newly lights.
+// 标签不打乱。只有枢纽新点亮时才沿轨道发数据包。
 
 export function mountFlowRail(canvas: HTMLCanvasElement, readHubs: () => FlowHub[]): () => void {
   let frame = 0;

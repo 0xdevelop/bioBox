@@ -1,4 +1,3 @@
-// Package api_error_code defines stable business errors returned by API methods.
 package bb_api_error_code
 
 import "errors"

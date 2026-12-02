@@ -12,8 +12,7 @@ import (
 	"time"
 )
 
-// Controller exposes only operator-configured sets, never caller supplied URLs/paths.
-// Async work is owned by the existing task worker, not a goroutine in this package.
+// Controller 只暴露运营方已配置的资源集合，不接受调用方传入的 URL 或路径。异步工作交给已有 task worker，本包不另起 goroutine。
 type Controller struct {
 	Root string
 	Sets map[string]*Config

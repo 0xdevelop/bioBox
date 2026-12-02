@@ -1,5 +1,3 @@
-// Package api_supported_methods stores protocol-neutral API method definitions.
-// 方法注册表同时是 API 文档的唯一事实源：新增方法后执行根目录 gen_api_docs.sh 重新生成方法清单。
 package bb_api_supported_methods
 
 import (
@@ -66,8 +64,7 @@ func describeComposite(method *SupportedMethod) {
 
 const GateTokenArgument = "jwt_token"
 
-// jwtTokenSchema 是统一准入门禁的 wire 契约形状，与 AuthenticateRequest 的 1..8192 校验对齐。
-// 字面量内联在注册表：门禁 wire 契约归 API 层，注册表保持零业务包依赖。
+// jwtTokenSchema 是非 Public 方法 jwt_token 入参的 schema，长度 1..8192，与 AuthenticateRequest 校验一致。
 func jwtTokenSchema() map[string]interface{} {
 	return map[string]interface{}{
 		"type":        "string",
@@ -77,8 +74,7 @@ func jwtTokenSchema() map[string]interface{} {
 	}
 }
 
-// injectGateTokenSchema 给非 Public 方法注入可选的 jwt_token 入参 schema；
-// 业务注册禁止自带 jwt_token，违者启动即 panic（fail-fast，防回退旧写法）。
+// injectGateTokenSchema 给非 Public 方法注入可选的 jwt_token 入参 schema；注册时若自带同名字段，启动即 panic。
 func injectGateTokenSchema(method *SupportedMethod) {
 	if method.Public {
 		return

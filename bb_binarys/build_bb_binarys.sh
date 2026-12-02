@@ -1,9 +1,5 @@
 #!/bin/bash
-# 构建 SDK（server / client）的无系统依赖 C 归档：.a + .h。
-# 以本脚本所在目录（bb_binarys/）为基准，经 ../ 引用主项目：../bb_config、../build。
-# 不先 cd 到仓库根，也不把路径改成 ./bb_config。
-# 产物写到 ../build/<mode>/bb_sdk_{server,client}/，不进入 API 服务程序目录，拷走也不影响服务包。
-# 只由仓库根的 build.sh 调用；也可在本目录直接执行。
+
 set -euo pipefail
 
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

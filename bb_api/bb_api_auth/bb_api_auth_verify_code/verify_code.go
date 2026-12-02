@@ -1,4 +1,3 @@
-// Package api_auth_verify_code implements verification code abilities for email and SMS channels.
 package bb_api_auth_verify_code
 
 import (

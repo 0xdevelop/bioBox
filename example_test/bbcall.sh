@@ -1,15 +1,5 @@
 #!/bin/bash
-# bioBox 统一调用客户端（curl + jq）。
-#
-# 用法:
-#   bbcall.sh [--proto jsonrpc|mcp] <method> [arguments-json | @file.json]
-#   bbcall.sh [--proto jsonrpc|mcp] --upload <file>    # 即 file.upload {name, content: base64(file)}
-#   bbcall.sh [--proto jsonrpc|mcp] tools/list
-# 环境变量:
-#   BIOBOX_HOST (缺省 127.0.0.1)  BIOBOX_JSONRPC_PORT (17168)  BIOBOX_MCP_PORT (17169)
-#   BIOBOX_TOKEN  Bearer 凭证（JWT 或 ptxk_ API key），Public 方法可不带
-# 输出: content[0].text 的 JSON（tools/list 输出 result）。
-# 退出码: 0 成功, 2 业务错误(isError=true), 1 协议/网络错误。
+
 set -euo pipefail
 
 PROTOCOL_VERSION="2026-07-28"
@@ -19,7 +9,17 @@ if [[ "${1:-}" == "--proto" ]]; then
   shift 2
 fi
 if [[ $# -lt 1 ]]; then
-  sed -n '2,12p' "$0" >&2
+  cat <<'EOF' >&2
+用法:
+  bbcall.sh [--proto jsonrpc|mcp] <method> [arguments-json | @file.json]
+  bbcall.sh [--proto jsonrpc|mcp] --upload <file>    # 即 file.upload {name, content: base64(file)}
+  bbcall.sh [--proto jsonrpc|mcp] tools/list
+环境变量:
+  BIOBOX_HOST (缺省 127.0.0.1)  BIOBOX_JSONRPC_PORT (17168)  BIOBOX_MCP_PORT (17169)
+  BIOBOX_TOKEN  Bearer 凭证（JWT 或 ptxk_ API key），Public 方法可不带
+输出: content[0].text 的 JSON（tools/list 输出 result）。
+退出码: 0 成功, 2 业务错误(isError=true), 1 协议/网络错误。
+EOF
   exit 1
 fi
 

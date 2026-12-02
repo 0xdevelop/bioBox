@@ -20,9 +20,7 @@ func controller() (bb_resource.Controller, error) {
 	return bb_resource.Controller{Root: root, Sets: bb_config.ConfiguredResourceSets()}, err
 }
 
-// requireAdminForPrepare：受理前 APIExecuter 已按在线身份检查 RequireAdmin。
-// Worker 的 context 没有在线会话，只有任务属主；这里按属主当前库内 role 复核，
-// 属主此时已被降权则拒绝，不信任受理时的快照。同步直调仍走在线身份。
+// requireAdminForPrepare：Worker 按任务属主当前库内 role 复核，属主已被降权则拒绝；同步直调仍用在线身份。
 func requireAdminForPrepare(ctx context.Context) error {
 	info, ok := bb_ability_task.AsyncTaskInfoFromContext(ctx)
 	if !ok {

@@ -34,9 +34,7 @@ var (
 	cropText    = regexp.MustCompile(`^(\d+)-(\d+)$`)
 )
 
-// ValidateInput 是 pxdesign 入参的唯一校验函数：pxdesign.input.validate、Worker 的 input_preparation、
-// 组合方法都调用它。input_data 是上游面向用户的 YAML 结构（binder_length、task_name?、target{file, chains}），
-// target.file 只接受 bbfile:<file_id>（pdb/cif）。返回规范化 input_data（引用未展开）与摘要。
+// ValidateInput 校验并规范化 pxdesign 入参。target.file 只接受 bbfile:<file_id>（pdb/cif）；返回未展开引用的 input_data 与摘要。
 func ValidateInput(ctx context.Context, input interface{}) (map[string]interface{}, map[string]interface{}, error) {
 	params, ok := bb_api_auth_common.InputObject(input)
 	if !ok {

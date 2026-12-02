@@ -1,8 +1,6 @@
 #!/bin/bash
 set -e
 
-# 总入口：无参数或 release|test|debug 按本机编译主包；pack / protenix / pxdesign / all 进入对应阶段脚本。
-
 if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
     cat <<'EOF'
 Usage: bash ./build.sh [release|test|debug]

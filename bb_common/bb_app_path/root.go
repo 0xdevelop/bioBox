@@ -1,4 +1,3 @@
-// Package app_path resolves owned resource paths without changing cwd or environment.
 package bb_app_path
 
 import (

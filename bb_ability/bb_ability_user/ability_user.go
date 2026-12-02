@@ -1,4 +1,3 @@
-// Package ability_user implements protocol-neutral User abilities.
 package bb_ability_user
 
 import (

@@ -1,4 +1,3 @@
-// Package main (bioBox)
 package main
 
 import (

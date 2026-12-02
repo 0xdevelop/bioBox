@@ -1,4 +1,3 @@
-// Package ability_user_model ability/ability_user/ability_user_model/ability_user_model.go
 package bb_ability_user_model
 
 import (

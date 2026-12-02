@@ -1,10 +1,5 @@
 import "./styles.css";
 
-// 开发期 API 控制台（各 Go 服务共用同一份源码）。目录全部来自 /api/config 运行期投影：
-// 本服务方法表 + 可选的聚合后端工具 + 可选的 REST 路由；来源标签、端点、gRPC 服务名与文档页签都由
-// Go 侧注入，页面不写死任何方法、任何项目名。
-// 请求编辑器是一份 JSON：{ headers, body }（REST 再带 method / path / query），发送前拆开交 proxy。
-
 type Protocol = "jsonrpc" | "mcp" | "websocket" | "grpc" | "rest";
 
 type APIMethod = {

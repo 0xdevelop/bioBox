@@ -1,5 +1,3 @@
-// Package ability_pxdesign 注册固定功能入口 pxdesign（MCP tools/call 的 name）。
-// preset、输入输出等一律放在 arguments，不进入 URL 或方法路径。
 package bb_ability_pxdesign
 
 import (

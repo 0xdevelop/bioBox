@@ -1,0 +1,42 @@
+# 目录与包职责
+
+短介绍见根目录 [README.md](../../README.md) 的目录树。装配、协议和存储的强制规则以 [AGENTS.md](../../AGENTS.md) 为准，本页不重复契约全文。
+
+## 服务入口
+
+`main.go`、`resource_cmd.go`、`config_path.go` 是 Go 服务入口。`resource` 子命令在缺配置时生成缺省文件。debug 读当前工作目录下的示例配置，test/release 读 `setupApp` 选出的可执行文件目录中的配置。
+
+## bb_ability
+
+领域能力的唯一装配入口：父包显式加载直属子包，子包在 `LoadAPIMethods()` 里注册方法。新子包必须由直属父包加入加载调用。
+
+- `bb_ability_protenix` / `bb_ability_pxdesign`：两个计算能力及其入参校验
+- `bb_ability_adapter_protenix` / `bb_ability_adapter_pxdesign`：由父包显式 `Load()`，不注册 API 方法
+- `bb_ability_flow`：组合方法按序调用基础方法的同一批函数；失败消息以出错的基础方法名开头；提交类组合先校验再入队，入队即返回 `task_id`
+- `bb_ability_task` / `bb_ability_file` / `bb_ability_user` / `bb_ability_admin` / `bb_ability_resource`：任务、行业文件、用户、管理与资源准备
+
+各域对外方法与流程见 [docs/bb_service](../bb_service/)。
+
+## bb_api
+
+协议适配和唯一业务执行入口。JSON-RPC、MCP、WebSocket、gRPC 只解析本协议外壳，交给 `bb_api_executer.APIExecuter`。`bb_api_supported_methods` 只承载共享方法结构，不引用 `bb_ability`。鉴权在 `bb_api/bb_api_auth`，不进 `bb_ability`。
+
+完整目标契约见 [docs/bb_service/api_description.md](../bb_service/api_description.md)。
+
+## 其它包
+
+| 路径 | 职责 |
+|---|---|
+| `bb_cli_proc/` | 两个计算能力共用的命令/进程执行基础设施，不放进 `bb_ability` |
+| `bb_common/bb_app_path` | 在不改 cwd 和环境变量的前提下解析本服务拥有的路径 |
+| `bb_common/bb_resource` | 在消费方启动前准备并校验资源文件 |
+| `bb_config/` | 服务配置与缺省资源清单 |
+| `bb_custom_cmd/` | 自定义命令 |
+| `bb_docs/` | 只 embed `gen_api_docs.sh` 生成的 `api_methods.md`，内部契约不进包 |
+| `bb_frontend/` | 带登录的业务 Web；管理页仅 admin 可见 |
+| `bb_policy/` | 策略与周期维护调度 |
+| `bb_runtime_resource/` | 已安装运行时资源的契约 |
+| `bb_storage/` | 唯一存储入口，业务经 `GormDB` / `GormAutoMigrate` |
+| `bb_test_ui/` | 多协议 API 调试台；`GET /docs_api` 是对外文档的唯一渲染页 |
+| `bb_binarys/` | SDK server/client 的 C 归档入口，构建规则见 [build.md](build.md#sdk) |
+| `example_test/` | 正式测试资产与 `bbcall.sh`；用法见 [example_test/README.md](../../example_test/README.md) |

@@ -1,4 +1,3 @@
-// Package bb_test_ui provides the development-only API test console.
 package bb_test_ui
 
 import (
@@ -220,10 +219,7 @@ func embeddedTestUIStatic() (fs.FS, error) {
 	return fs.Sub(embeddedWeb, "web/dist")
 }
 
-// attachTestUIStatic serves files that exist in webFS, including the bundled
-// Three.js stage at /structure_stage.js. Unknown paths use the same neutral
-// Home handler as the rest of the API surface, instead of FileServer's
-// default "404 page not found" body.
+// attachTestUIStatic 提供 webFS 中已有的静态文件。未知路径走与 API 相同的 Home 中性空响应，不用 FileServer 默认 404 正文。
 func attachTestUIStatic(mux *http.ServeMux, webFS fs.FS) {
 	fileServer := http.FileServer(http.FS(webFS))
 	mux.Handle("/", http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -260,9 +256,7 @@ func grpcServiceFullName() string {
 	return string(services.Get(0).FullName())
 }
 
-// handleAPIDocPage 把对外方法文档注入 docs 页返回；对外不提供任何原始文件路由。
-// 文档内容在仓库 checkout 内优先读磁盘（编辑即生效），离仓运行时回落到随包 embed 的副本；
-// 任一失败路径与 API 侧一致，返回 Home 中性空响应，不输出任何提示信息。
+// handleAPIDocPage 把对外方法文档注入 docs 页返回，不提供原始文件路由。仓库内优先读磁盘，离仓时回落 embed；失败时返回 Home 中性空响应。
 func handleAPIDocPage(writer http.ResponseWriter, request *http.Request, webFS fs.FS) {
 	page, err := fs.ReadFile(webFS, "docs_api.html")
 	if err != nil {

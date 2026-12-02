@@ -1,14 +1,5 @@
 #!/bin/bash
-# 在独立 prefix 用 uv 建 Python 3.14 venv，装 torch(cu130) + Protenix。
-# 可用场景：
-#   1) 仓库内：./build.sh protenix 或本脚本（经 scripts/repo_src_defaults.sh 定位 submodule）
-#   2) 发布包内：包已含 src/ + deps/，只使用包内文件（仍需联网拉 pip 依赖与公开权重）
-#
-# 可选环境变量：
-#   PREFIX_ROOT / PROTENIX_PREFIX / PROTENIX_SRC / PROTENIX_OVERRIDES / PROTENIX_PYTHON
-#   UV / CUDA_HOME / TORCH_INDEX_URL / PYPI_INDEX_URL / RECREATE_VENV / LAYERNORM_TYPE
-#   PROTENIX_MODEL（默认 v1；v2 需本地授权权重）/ SKIP_WEIGHTS
-#   PROTENIX_ENV_FILE（默认 <prefix>/conf/protenix.env；install_protenix.sh 指向安装目录的共用配置）
+
 set -euo pipefail
 
 _SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

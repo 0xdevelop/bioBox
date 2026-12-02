@@ -1,5 +1,3 @@
-// Package ability_protenix 注册固定功能入口 protenix（MCP tools/call 的 name）。
-// 版本、模型、输入输出等一律放在 arguments，不进入 URL 或方法路径。
 package bb_ability_protenix
 
 import (

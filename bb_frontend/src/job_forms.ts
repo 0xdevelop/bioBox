@@ -1,6 +1,3 @@
-// 17173 业务页参数表单：表单值 → flow.* arguments。纯函数，DOM 接线在 index.ts。
-// 字段语义以服务端 protenix.input.validate / pxdesign.input.validate 为准，这里只做形状组装与明显缺失提示。
-
 export type EntityKind = "proteinChain" | "dnaSequence" | "rnaSequence" | "ligand" | "ion";
 
 export const entityKinds: ReadonlyArray<{ kind: EntityKind; label: string; placeholder: string }> = [

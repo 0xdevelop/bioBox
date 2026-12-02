@@ -1,4 +1,3 @@
-// Package api_auth implements protocol-neutral Auth abilities.
 package bb_api_auth
 
 import (

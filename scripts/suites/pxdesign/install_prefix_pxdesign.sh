@@ -1,14 +1,5 @@
 #!/bin/bash
-# 在独立 prefix 用 uv 建 Python 3.14 venv，安装 PXDesign 及其依赖链。
-# 可用场景：
-#   1) 仓库内：./build.sh pxdesign 或本脚本（经 scripts/repo_src_defaults.sh 定位 submodule）
-#   2) 发布包内：包已含 src/ + deps/ + patches/，只使用包内文件（仍需联网拉 pip 依赖与权重）
-#
-# 运行时需：LAYERNORM_TYPE=torch、TOOL_WEIGHTS_ROOT、PROTENIX_DATA_ROOT_DIR，
-# 以及 pipeline 参数 --num_workers 0 --use_fast_ln False --load_checkpoint_dir <数据目录>/release_data/checkpoint
-#
-# 权重/数据根来自 runtime conf；唯一模型下载者为整合包官方服务二进制。
-# 既有文件使用配置/目录软链接复用；不从开发 prefix 隐式复制。
+
 set -euo pipefail
 
 _SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

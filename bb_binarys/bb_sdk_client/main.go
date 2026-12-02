@@ -1,4 +1,3 @@
-// Package main is the bioBox SDK client C archive entry (bb_binarys/bb_sdk_client).
 package main
 
 /*

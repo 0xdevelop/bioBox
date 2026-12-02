@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Shared release cleanup. Absence is success only after an exact successful
-# inventory query. Transport/auth/server/deletion failures remain failures.
+
 release_delete_local_tag_if_present() {
     local tag="$1" rc
     if git show-ref --verify --quiet "refs/tags/${tag}"; then

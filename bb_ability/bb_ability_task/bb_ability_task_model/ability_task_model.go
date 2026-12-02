@@ -1,4 +1,3 @@
-// Package ability_task_model stores durable asynchronous task records.
 package bb_ability_task_model
 
 import (
@@ -7,10 +6,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// AsyncTask 状态三字段核心：RunStatus（程序级）+ ProcessStatus（业务级）+ Progress（量化进度）。
-// 两层状态值域零交集：RunStatus 只表达调度生命周期，ProcessStatus 只表达业务处理结局；
-// RunStatus=done 是唯一终态，且 done ⟺ ProcessStatus 非空。
-// 枚举值与 ability_task 包内 RunStatus* / ProcessStatus* 常量及列 comment 三处同步维护。
+// AsyncTask：RunStatus 是调度生命周期，ProcessStatus 是处理结局，Progress 是量化进度。done 是唯一终态，且与 ProcessStatus 非空互推。
 type AsyncTask struct {
 	gorm.Model
 	TaskID           string     `gorm:"type:char(36);not null;uniqueIndex" json:"task_id"`
@@ -31,9 +27,7 @@ type AsyncTask struct {
 	WritebackPending bool       `gorm:"not null;default:false;comment:Execute 已结束但终态写回未完成，禁止当作孤儿重跑" json:"writeback_pending"`
 }
 
-// AsyncTaskStep 是任务的步进记录（只追加、只读回看）：每行一个阶段，按 (task_id, step_seq) 唯一。
-// RunStatus（程序级）只由 Go 引擎写；BusinessStatuses（业务级字符串枚举阵列）只由业务 Execute 经引擎 API 追加。
-// 枚举值与 ability_task 包内 StepKind* / RunStatus* / EngineStep* 常量及 docs/ability_task.md 三处同步维护。
+// AsyncTaskStep 是只追加的步进记录，按 (task_id, step_seq) 唯一。RunStatus 由引擎写，BusinessStatuses 由业务 Execute 经引擎 API 追加。
 type AsyncTaskStep struct {
 	gorm.Model
 	TaskID           string     `gorm:"type:char(36);not null;uniqueIndex:idx_async_task_step_seq,priority:1" json:"task_id"`

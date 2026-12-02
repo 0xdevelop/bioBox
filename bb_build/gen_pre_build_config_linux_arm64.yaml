@@ -1,6 +1,3 @@
-# 由 gen_pre_build_config 固化：linux/arm64
-# 双环境策略见 env_strategy_note；本文件可手改后由工具 -validate 校验。
-
 project:
   name: bioBox
   version: v0.0.11

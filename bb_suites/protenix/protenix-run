@@ -1,8 +1,5 @@
 #!/bin/bash
-# Protenix 命令入口：加载 conf/protenix.env 和当前版本的 venv，再执行上游 protenix。
-#   protenix-run pred -i input.json -o out_dir [其它 protenix pred 参数]
-# pred 未给 -n 时自动用配置里的 PROTENIX_MODEL。
-# 上游 pred 在样本出错时仍返回 0、只写 <out_dir>/ERR/；这里检测到 ERR/ 就返回 3。
+
 set -euo pipefail
 
 PREFIX="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"

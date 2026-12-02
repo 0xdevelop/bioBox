@@ -186,11 +186,7 @@ func TestMCPStatelessHTTPUsesProtocol20260728(t *testing.T) {
 	}
 }
 
-// TestMCPInitializeWithoutProtocolVersionHeader 是握手回归防线：按 MCP 规范，
-// initialize 请求不携带 Mcp-Protocol-Version 头（该头是协商完成之后的请求才带），
-// handler 必须照常完成握手。曾有按该头做写死版本号等值判断的实现把握手本身
-// 挡在外面，标准客户端第一步就收到非 MCP 响应（官方 TS SDK 报
-// `Unexpected content type: null`）。
+// TestMCPInitializeWithoutProtocolVersionHeader：initialize 不带 Mcp-Protocol-Version 头时，handler 仍须完成握手。该头只用于协商之后的请求。
 func TestMCPInitializeWithoutProtocolVersionHeader(t *testing.T) {
 	bb_ability.LoadAbilityAPIMethods()
 	const requestID = "mcp-initialize-request-id"

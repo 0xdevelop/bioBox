@@ -1,5 +1,3 @@
-// Package bb_ability_adapter_pxdesign 提供 pxdesign 这一条的前置检查参数。
-// 现阶段只有一套阈值，与 Protenix 共用同一套检查。
 package bb_ability_adapter_pxdesign
 
 import (

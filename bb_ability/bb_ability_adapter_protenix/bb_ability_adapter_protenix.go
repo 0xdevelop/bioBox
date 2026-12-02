@@ -1,5 +1,3 @@
-// Package bb_ability_adapter_protenix 提供 Protenix 这一条的前置检查参数。
-// v1/v2 是同一套检查里的版本阈值，不是两套检查。
 package bb_ability_adapter_protenix
 
 import (

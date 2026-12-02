@@ -1,4 +1,3 @@
-// Reused from bb_test_ui/web/src/structure_stage.ts (17170 structure stage). Keep behavior aligned; do not invent a second renderer.
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";

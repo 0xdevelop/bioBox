@@ -29,9 +29,7 @@ func validateArchive(a *TarSource) error {
 	return nil
 }
 
-// prepareTar is called under the canonical destination lock. The verified archive
-// cache sits beside its destination family; two AF2 members share one payload and
-// one blob lock even when installer and daemon executables live in different dirs.
+// prepareTar 在目标路径锁内执行。已校验的归档缓存在目标族目录旁；同一份 payload 的多个成员共用一把 blob 锁。
 func (p Preparer) prepareTar(ctx context.Context, dest string, f File, o Options) error {
 	a := f.Archive
 	if err := validateArchive(a); err != nil {

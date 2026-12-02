@@ -1,4 +1,3 @@
-// Package ability ability/ability.go
 package bb_ability
 
 import (

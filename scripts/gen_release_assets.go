@@ -1,6 +1,5 @@
 //go:build ignore
 
-// Release packaging gate, invoked explicitly with go run; never installs or publishes.
 package main
 
 import (

@@ -1,4 +1,3 @@
-// Package runtime_resource owns pinned Python resource knowledge, not the task engine.
 package bb_runtime_resource
 
 import (

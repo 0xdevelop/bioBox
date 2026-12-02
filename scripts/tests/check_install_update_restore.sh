@@ -1,7 +1,5 @@
 #!/bin/bash
-# Isolated bwrap fixtures for install/update: user prefix, user systemd,
-# linger authorization, config preservation, and legacy preflight.
-# No host systemd, no /bioBox install, no /bb_service modification, no lingering on the host.
+
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$repo"

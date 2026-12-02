@@ -1,4 +1,3 @@
-// Package api api/api_services.go
 package bb_api
 
 import (

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Packaging preflight only: no install, network, tag or release side effects.
+
 set -euo pipefail
 [[ $# == 1 ]] || { echo 'Usage: check_native_build.sh amd64|arm64' >&2; exit 2; }
 arch="$1"

@@ -1,15 +1,5 @@
 #!/bin/bash
-# Host-environment preflight for bioBox / Protenix / PXDesign.
-# Default (check): detect only, print each item, and exit non-zero if a
-# required dependency is missing. Missing system packages (NVIDIA driver,
-# CUDA 13 toolkit/nvcc) get official apt/LTS instructions only; this script
-# never apt-installs them, never uses Docker/conda, never tags or releases,
-# and never writes or overwrites conf/config.yaml.
-# Mode "install": same detection; still never apt-installs system packages;
-# if uv (able to resolve Python 3.14) is missing, install uv with the official
-# standalone installer into a user-writable prefix and say what is being
-# installed and where. uv is not in Ubuntu LTS apt; do not invent an apt
-# package, and do not install uv as root.
+
 set -euo pipefail
 
 TAG="[host-env]"

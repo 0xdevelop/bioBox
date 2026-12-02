@@ -1,4 +1,3 @@
-// Package api_auth_model api/api_auth/api_auth_model/api_auth_model.go
 package bb_api_auth_model
 
 import (
@@ -16,9 +15,7 @@ type AuthSession struct {
 	RevokedAt        *time.Time `gorm:"index"`
 }
 
-// AuthAPIKey 是用户级长期凭证。明文只在签发时返回一次，库中存 sha256。
-// APIKeyID 是签发时另生成的 UUID 行句柄，不是调用方身份；身份是 UserID。
-// 调用方一次只带一种凭证：Authorization: Bearer ptxk_…，或兼容字段 arguments.jwt_token。
+// AuthAPIKey 是用户级长期凭证。明文只在签发时返回一次，库中存 sha256。APIKeyID 是行句柄，身份是 UserID。
 type AuthAPIKey struct {
 	gorm.Model
 	APIKeyID   string `gorm:"type:char(36);not null;uniqueIndex"`

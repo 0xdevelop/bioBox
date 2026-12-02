@@ -1,6 +1,3 @@
-// Package api_auth_api_key 签发、列出、吊销与删除用户级 API key（auth.api_key.*）。
-// 携带入口是 Authorization: Bearer ptxk_…，或兼容字段 arguments.jwt_token（一次只带一种）。
-// 校验是 sha256 查库，不是 JWT 校验。
 package bb_api_auth_api_key
 
 import (

@@ -1,6 +1,3 @@
-// CIF/PDB parser taken from bb_test_ui/flow_debug.html (PARSE_CIF_BEGIN/END).
-// Coordinates come only from the file text; this does not invent atoms.
-
 export type ParsedAtom = {
   x: number;
   y: number;

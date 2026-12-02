@@ -1,5 +1,3 @@
-// Package policy 是统一策略调度域：周期从持久化排队区认领异步任务，
-// 按 CPU 倍率限制全局执行数，并异步派发各项周期维护任务。
 package bb_policy
 
 import (

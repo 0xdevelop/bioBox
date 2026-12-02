@@ -2,11 +2,7 @@ package bb_config
 
 import "github.com/0xdevelop/bioBox/bb_common/bb_resource"
 
-// defaultPinnedResourceInventory is the documented USER_EXISTING_LOCAL_SNAPSHOT_ONLY
-// (2026-11-23) content pin used in generated default config. SHA256 values come
-// from that local snapshot review, not a ByteDance official digest or scientific
-// quality claim. Download stays off until the operator explicitly enables it.
-// AF2 items have no URL and still require existing local files.
+// defaultResourceConfig 生成默认资源配置：下载默认关闭；无 URL 的项只使用本地已有文件。
 func defaultResourceConfig(files []bb_resource.File) *bb_resource.Config {
 	return &bb_resource.Config{
 		Enabled: true,

@@ -1,4 +1,3 @@
-// Package bb_ability_file_model stores uploaded industry file metadata.
 package bb_ability_file_model
 
 import "gorm.io/gorm"

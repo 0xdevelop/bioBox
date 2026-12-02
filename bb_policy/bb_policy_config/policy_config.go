@@ -1,4 +1,3 @@
-// Package policy_config defines maintenance scheduling configuration loaded by config.
 package bb_policy_config
 
 import (

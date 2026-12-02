@@ -1,7 +1,3 @@
-// Package api_auth_bridge 是 auth_type=bridge 形态的验签与本地令牌管理件：
-// 令牌由外部 IdP 签发，本服务用 IdP 公钥本地验签（ES256，纯标准库实现，不引 JWT 库），
-// 并在本地管理这批外部令牌（登出吊销，见 revocation.go）。
-// 门禁分发在 api_auth_session.AuthenticateRequest，本包不感知协议层。
 package bb_api_auth_bridge
 
 import (
@@ -176,8 +172,7 @@ func decodeJWTPart(s string) ([]byte, error) {
 	return base64.StdEncoding.DecodeString(s)
 }
 
-// jwtSubjectString 归一 sub：数字型转十进制字符串，字符串型去空白；
-// 空值拒绝，长度上限 128（模板不强制数字 uid——那是具体 IdP 的实例约定）。
+// jwtSubjectString 把 sub 收成字符串：数字转十进制，字符串去空白；空值拒绝，最长 128。
 func jwtSubjectString(sub json.RawMessage) (string, error) {
 	var id int64
 	if err := json.Unmarshal(sub, &id); err == nil {

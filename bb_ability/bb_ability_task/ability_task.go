@@ -1,6 +1,3 @@
-// Package ability_task manages durable asynchronous task state:
-// 受理（APIExecuter Async 一次性接入的唯一收口）、Worker 执行、重启恢复与任务查询。
-// 状态三字段核心 run_status/process_status/progress，枚举与 model 列 comment、契约文档三处同步。
 package bb_ability_task
 
 import (
@@ -181,8 +178,7 @@ func AcceptAsyncTask(ctx context.Context, methodName string, abilityParams inter
 	}, nil
 }
 
-// AsyncTaskInfo 是 Worker 注入业务 Execute context 的任务身份快照；
-// 与门禁在线身份（AuthenticatedUser）语义分离：异步执行不要求受理时的 session 仍存活。
+// AsyncTaskInfo 是 Worker 注入业务 Execute context 的任务身份快照。
 type AsyncTaskInfo struct {
 	TaskID         string
 	UserID         *string
@@ -471,10 +467,7 @@ func finishTask(ctx context.Context, taskID string, processStatus string, result
 	}
 }
 
-// RequeueOrphanedTasks 侦测未尽之事：把 DB 中 running 但不在本进程 in-flight 执行集合的孤儿任务
-// 重置回 queued 拉起来继续。进程重启后第一轮侦测即捞回全部死进程遗留（此时 in-flight 为空）；
-// 运行中意外产生的孤儿同样每轮自愈。重跑兜底依赖异步 Execute 幂等（契约明记，责任归业务函数）。
-// 由 policy 周期维护大循环调用。
+// RequeueOrphanedTasks 把库中 running、但不在本进程 in-flight 集合里的任务重置为 queued，供后续继续执行。
 func RequeueOrphanedTasks(ctx context.Context) error {
 	taskLifecycleMutex.Lock()
 	defer taskLifecycleMutex.Unlock()

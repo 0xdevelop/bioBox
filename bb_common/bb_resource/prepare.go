@@ -1,5 +1,3 @@
-// Package resource prepares verified files before a consumer is allowed to start.
-// It knows nothing about model names, task scheduling, or inference progress.
 package bb_resource
 
 import (
@@ -25,10 +23,7 @@ var (
 	errRangeIgnored         = errors.New("server ignored range")
 )
 
-// File's digest must be supplied by a trusted manifest or explicitly pinned by
-// the operator. A locally computed digest is not an upstream authenticity claim.
-// TarSource describes a plain tar payload and a single regular-file member.
-// Both the archive and the published member need separately trusted digests.
+// TarSource 描述一份普通 tar 和其中一个常规文件成员。归档与该成员都需要各自受信任的摘要；本地现算的摘要不能当作上游来源证明。
 type TarSource struct {
 	URL    string `json:"url" yaml:"url" toml:"url"`
 	SHA256 string `json:"sha256" yaml:"sha256" toml:"sha256"`
@@ -140,9 +135,7 @@ func canonicalDestination(path string) (string, error) {
 	}
 }
 
-// Prepare never reads stdin. A daemon returns ErrConfirmationRequired; a CLI or
-// frontend must record an explicit confirmation before calling with Confirmed.
-// Consumers must not modify a ready file; resource ownership is exclusive.
+// Prepare 不读 stdin。守护进程在需要确认时返回 ErrConfirmationRequired；调用方必须先记下明确确认，再带 Confirmed 调用。已就绪文件由本包独占，调用方不得改。
 func (p Preparer) Prepare(ctx context.Context, f File, o Options) error {
 	digest, err := hex.DecodeString(f.SHA256)
 	if err != nil || len(digest) != sha256.Size {
@@ -210,9 +203,7 @@ func (p Preparer) Prepare(ctx context.Context, f File, o Options) error {
 	return err
 }
 
-// WithReady is the only ordering gate: no consumer is called on pending,
-// cancelled, unknown-integrity, or failed resources. Callers provide the complete
-// domain resource set; an incomplete manifest cannot prevent upstream downloads.
+// WithReady 仅在资源已就绪时调用 start；pending、cancelled、完整性未知或失败的资源不会进入消费方。
 func (p Preparer) WithReady(ctx context.Context, files []File, o Options, start func(context.Context) error) error {
 	if len(files) == 0 {
 		return errors.New("resource manifest is empty")

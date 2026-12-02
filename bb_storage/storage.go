@@ -1,4 +1,3 @@
-// Package storage 按配置打开已启用的存储。关系库和 Redis 可以同时开。
 package bb_storage
 
 import (

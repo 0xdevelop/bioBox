@@ -1,18 +1,3 @@
-# bioBox (bb_build) 预构建参数模板。
-# 用法：./scripts/gen_pre_build_config.sh <linux_amd64|linux_arm64|all>
-# 固化产物：bb_build/gen_pre_build_config_<os>_<arch>.yaml
-#
-# 交付：zip 发布包，解压后 install_bioBox.sh / install_<suite>.sh 安装为原生服务与命令行工具（非 Docker）。
-# 编排：仅 Go + shell；上游源码在 build_srcs/，上游 Python 环境只装在 bb_prefix/ 内。
-#
-# 双环境策略（不可合并）：
-# - bb_prefix/protenix：最新 Protenix submodule（Python 3.14 + torch 2.14.1+cu130，覆盖见 bb_suites/protenix/deps.txt）
-# - bb_prefix/pxdesign：官方钉死 Protenix v0.5.0+pxd + torch 2.14.1+cu130（独立 venv）
-#   （不要用最新 submodule 填 pxdesign env）
-#
-# 目标运行栈（用户硬约束）：CUDA 13 / Python 3.14 / Node 24 LTS。
-# 上游官方旧 pin（torch 版本等）与目标栈冲突时记为待收敛债务，不得覆写硬约束。
-
 project:
   name: bioBox
   version: v0.0.11

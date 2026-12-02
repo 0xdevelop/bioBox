@@ -19,12 +19,36 @@ test_ui 是多协议 API 调试台。`bb_frontend` 是带登录的业务 Web，�
 
 ## 仓库目录结构
 
-- 根目录为 `bioBox` Go 服务源码（`main.go`、`resource_cmd.go`、`go.mod`、`bb_ability/`、`bb_api/`、`bb_cli_proc/`、`bb_common/`、`bb_config/`、`bb_custom_cmd/`、`bb_docs/`、`bb_frontend/`、`bb_policy/`、`bb_runtime_resource/`、`bb_storage/`、`bb_test_ui/`、`example_files/`）。`bb_ability` 注册领域能力；`bb_cli_proc` 是这两个计算能力共用的进程执行基础设施，不放进 `bb_ability`。
-- `bb_build/`：构建与预构建配置模板及双架构清单（`pre_build_config_template.yaml`、`gen_pre_build_config_linux_{amd64,arm64}.yaml`）。
-- `build_srcs/`：上游源码 git submodule（`protenix`、`pxdesign`），不修改内部源码。
-- `bb_suites/`：Protenix / PXDesign 的依赖覆盖、包装入口、安装脚本与补丁，不是 Go 领域包。
-- `scripts/`：只留 Linux 打包、前缀安装和检查。`gen_frontend.sh`、`gen_proto.sh`、`git_tag.sh` 在仓库根。根目录 `build.sh` 是总入口。
-- `docs/`：按归属分为 `docs/bb_service/`（服务与 API）、`docs/bb_build/`（构建、发版与验收记录）、`docs/bb_upstream/`（上游资源与单包说明）。
+每一项只写短介绍。需要展开的开发细节见 [`docs/dev`](docs/dev/README.md)。`docs/bb_service`、`docs/bb_build`、`docs/bb_upstream` 仍是成品文档，不搬家。
+
+- `main.go` / `resource_cmd.go` / `config_path.go` — 服务入口与 resource 子命令；[详情](docs/dev/layout.md#服务入口)
+- `bb_ability/` — 领域能力注册与装配；[详情](docs/dev/layout.md#bb_ability)
+- `bb_api/` — 协议适配与唯一执行入口；[详情](docs/dev/layout.md#bb_api)
+- `bb_cli_proc/` — 计算能力共用的进程执行基础设施；[详情](docs/dev/layout.md#其它包)
+- `bb_common/` — 路径解析与资源准备等通用件；[详情](docs/dev/layout.md#其它包)
+- `bb_config/` — 服务配置
+- `bb_custom_cmd/` — 自定义命令
+- `bb_docs/` — 对外 API 文档的 embed
+- `bb_frontend/` — 带登录的业务 Web
+- `bb_policy/` — 策略与周期维护调度
+- `bb_runtime_resource/` — 已安装运行时资源契约
+- `bb_storage/` — 唯一存储入口
+- `bb_test_ui/` — 多协议 API 调试台
+- `bb_binarys/` — SDK server/client 的 C 归档；[详情](docs/dev/build.md#sdk)
+- `bb_build/` — 预构建配置模板与双架构固化清单；[详情](docs/dev/build.md)
+- `bb_suites/` — Protenix / PXDesign 包装、依赖与安装脚本；[详情](docs/dev/suites.md)
+- `build_srcs/` — 上游源码 submodule，不改内部源码
+- `build.sh` / `git_tag.sh` / `gen_*.sh` — 构建、发版与生成入口；[详情](docs/dev/build.md)
+- `scripts/` — Linux 打包、前缀安装与检查；[详情](docs/dev/build.md#脚本与生成器)
+- `example_files/` — 安装脚本与配置示例；[安装规则](docs/dev/install.md)
+- `example_test/` — 正式测试资产；[用法](example_test/README.md)
+- `docs/`
+  - `bb_service/` — 服务与 API 成品文档
+  - `bb_build/` — 构建、发版与验收记录
+  - `bb_upstream/` — 上游资源与单包说明
+  - `dev/` — 开发详情（与本目录树联动）；[索引](docs/dev/README.md)
+- `AGENTS.md` / `CLAUDE.md` — 项目契约
+- `changelog/` — 已发布版本说明
 
 ## 交付物
 

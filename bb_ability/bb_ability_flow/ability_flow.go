@@ -1,6 +1,3 @@
-// Package bb_ability_flow 注册组合接口 flow.*：每个组合方法按序直接调用基础方法的同一批 Go 函数，
-// 失败时 error_msg 以出错的基础方法名开头、错误码保持该步原值。提交类组合先跑与基础方法相同的校验，
-// 再经同一 AcceptAsyncTask 入队，入队即返回 task_id；推理只在 Worker 中执行。
 package bb_ability_flow
 
 import (

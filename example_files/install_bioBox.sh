@@ -1,34 +1,5 @@
 #!/bin/bash
-# bioBox 安装脚本。沿用 project_template_go 的 install / update / uninstall 菜单，
-# 并保留运行时安装、rollback、status。不另造一套流程。
-#
-# 身份与权限：
-#   - 默认前缀是该普通用户家目录下的 .bioBox，即 $INSTALL_HOME/.bioBox（可用 BIOBOX_PREFIX 覆盖）。
-#     家目录真源是 getent passwd，取不到再回退 ~用户名，不用 $HOME（sudo 下常变成 /root）。
-#     不再默认装到 ~/.local/share/bioBox。
-#   - 不自动创建专用用户。用户名是任意非 root 用户：本人执行用当前用户，sudo 取 SUDO_USER。
-#   - 纯 root 登录且没有有效 SUDO_USER 时直接拒绝。
-#   - 进程、文件属主、Protenix/PXDesign 的 Python/uv/venv、systemctl --user 启停/升级，始终以该普通用户运行，不以 root 跑。
-#   - 若用 sudo 调用，真实用户取 SUDO_USER：家目录、前缀、文件属主、用户单元都用这个用户。
-#     sudo 只用于这次明确授权的事项（如 enable-linger），不把安装目录、配置、用户单元、runtime、Python/uv/venv 写到 /root 或 /etc/systemd/system。
-#
-# 单元与开机自启：
-#   - 默认只写用户级 systemd 单元（$INSTALL_HOME/.config/systemd/user/，若当前就是该用户且已设 XDG_CONFIG_HOME 则用它），用 systemctl --user。
-#   - 单元里的 ExecStart / WorkingDirectory 在安装时写成已解析的绝对路径（默认是该用户家目录下的 .bioBox），不写 User=。
-#   - 不把默认改成写 /etc/systemd/system。
-#   - 未授权 linger 时，用户级单元只在该用户登录后启动，会话结束会停。
-#   - 开机未登录自启需要一次明确授权：sudo loginctl enable-linger <普通用户>。
-#     授权一次即可：之后机器断电再开机，用户级单元也会在未登录时拉起，不必再授权。
-#     仅当本脚本以 sudo（带 SUDO_USER）执行「安装」时才启用 linger；脚本不会在没有授权时偷偷 sudo。
-#   - 升级不需要 root，不为升级去 sudo，只用 systemctl --user 重启，也不改 lingering。
-#   - 卸程序、数据和用户单元不需要 root。只有要撤掉开机自启（disable-linger）时才再要一次明确授权。
-#     若卸载时未授权撤 linger，不得把「留下 linger、单元已删」说成开机自启已完全清除。
-#
-# 配置：
-#   - 不把 config_example.yaml 拷进安装目录，也不覆盖已有 conf/config.yaml 或 runtime/<app>.env。
-#   - 首次安装若还没有 conf/config.yaml，留给程序启动时生成。
-#   - update 按发布包内 UPDATE_LIST.txt 只更新必要文件，不动 conf/config.yaml。
-#   - 自动更新项与需手动处理的配置见 UPDATE_NOTES.txt（打包时生成）。
+
 set -e
 
 APP_NAME=bioBox

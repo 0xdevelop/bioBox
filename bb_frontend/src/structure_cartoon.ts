@@ -1,4 +1,3 @@
-// Reused from bb_test_ui/web/src/structure_cartoon.ts (17170 structure stage). Keep behavior aligned; do not invent a second renderer.
 import * as THREE from "three";
 
 // Cartoon (ribbon) support for the real-coordinate structure stage.

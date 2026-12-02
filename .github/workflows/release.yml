@@ -1,9 +1,3 @@
-# Copied from project_template_go Release_Build (release → Build → RemoveOldRelease)
-# and incrementally adapted for this repository's two native linux packages.
-# Native packaging runs inside the original Build matrix; there is no parallel job.
-# Each runner packs release then test for its arch and uploads bioBox_*.zip
-# directly from build/upload_tmp_dir to GitHub Release assets.
-# Actions artifacts are not used for package transfer.
 name: Release_Build
 
 on:

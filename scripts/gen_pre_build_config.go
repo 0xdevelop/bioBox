@@ -1,7 +1,5 @@
 //go:build ignore
 
-// gen_pre_build_config.go：从模板生成/校验固化 YAML，或导出供 build.sh source 的 shell 变量。
-// 只由 gen_pre_build_config.sh 经 `go run` 调用；不进任何服务二进制。
 package main
 
 import (
@@ -144,8 +142,6 @@ func generateFromTemplate(root, goos, goarch, outPath string) error {
 	text := string(raw)
 	text = strings.ReplaceAll(text, "{{GOOS}}", goos)
 	text = strings.ReplaceAll(text, "{{GOARCH}}", goarch)
-	header := fmt.Sprintf("# 由 gen_pre_build_config 固化：%s/%s\n# 双环境策略见 env_strategy_note；本文件可手改后由工具 -validate 校验。\n\n", goos, goarch)
-	// 去掉模板头注释块，避免与固化头重复堆叠
 	lines := strings.Split(text, "\n")
 	start := 0
 	for start < len(lines) {
@@ -157,7 +153,7 @@ func generateFromTemplate(root, goos, goarch, outPath string) error {
 		break
 	}
 	body := strings.Join(lines[start:], "\n")
-	return os.WriteFile(outPath, []byte(header+body), 0o644)
+	return os.WriteFile(outPath, []byte(body), 0o644)
 }
 
 func loadConfig(path string) (*preBuildConfig, error) {

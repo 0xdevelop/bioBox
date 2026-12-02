@@ -1,6 +1,5 @@
 //go:build tools
 
-// Package tools pins code generation and build-script tools in go.mod without adding them to runtime builds.
 package tools
 
 import (

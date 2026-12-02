@@ -1,4 +1,3 @@
-// Package api_executer api/api_executer/api_executer.go
 package bb_api_executer
 
 import (

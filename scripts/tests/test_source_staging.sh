@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Regression: explicit source provenance must not depend on enclosing Git repos.
+
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 mkdir -p "${ROOT}/tmp"

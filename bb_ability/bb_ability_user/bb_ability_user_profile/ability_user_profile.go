@@ -1,5 +1,3 @@
-// Package ability_user_profile 注册用户资料自管理的对外方法（昵称修改等）。
-// UserName 是注册必填主标识，不提供修改接口；NickName 创建时默认取 UserName，可改。
 package bb_ability_user_profile
 
 import (

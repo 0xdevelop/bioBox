@@ -1,17 +1,5 @@
 #!/bin/bash
-# install_<app>.sh 的共用逻辑：install / update / rollback / uninstall / status。
-# 调用方先设置：APP（protenix|pxdesign）、PKG（发布包解压目录）、CLI（上游命令名），再 source 本文件并调用 main "$@"。
-#
-# 安装目录（默认 ~/.local/share/<app>，用 <APP>_PREFIX 覆盖）。
-# 与 bioBox 一起安装时，install_bioBox.sh 会显式传入
-# <APP>_PREFIX=/bioBox/runtime/<app>，不依赖调用者环境：
-#   bin/<app>-run          命令入口
-#   conf/<app>.env         运行配置（update 保留）
-#   data/                  权重与数据（update 保留；uninstall 默认保留，--purge 删除）
-#   releases/<版本>/        每个版本一份：venv、源码快照、安装日志
-#   current -> releases/…  当前版本
-#   previous -> releases/… 上一版本（rollback 用）
-#   .installed_by          安装标记；uninstall --purge 只删带此标记的目录
+
 set -euo pipefail
 
 APP_UPPER="$(echo "${APP}" | tr 'a-z' 'A-Z')"

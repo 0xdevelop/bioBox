@@ -1,7 +1,5 @@
 #!/bin/bash
-# Poll the current GitHub Release assets (not Actions artifacts) until both
-# public API and SDK zips are listed, then download them into a fresh directory.
-# This wait exists to absorb GitHub/CDN visibility delay.
+
 set -euo pipefail
 
 if [ "$#" -ne 3 ]; then

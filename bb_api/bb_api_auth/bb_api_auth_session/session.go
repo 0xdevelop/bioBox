@@ -535,11 +535,7 @@ func AuthenticatedCaller(ctx context.Context) (*AuthCaller, error) {
 	return callerFromIdentity(identity), nil
 }
 
-// AuthenticateRequest 是 APIExecuter 统一准入门禁入口：按 auth_cfg.auth_type 分发。
-// jwt 按前缀把凭证交给各自的校验（ptxk_ 走 API key，其余走自签 JWT），通过后才共路加载用户。
-// bridge 只验外部 IdP 令牌，不接受 ptxk_，身份是 claims。
-// 非 Public 方法在门禁启用时 Execute 前必经此函数；失败统一返回业务错误，不区分 token 缺失与无效。
-// 验证通过后 jwt_token 由 APIExecuter 从 arguments 移除，业务层零感知。
+// AuthenticateRequest 按 auth_cfg.auth_type 做统一准入。jwt：ptxk_ 走 API key，其余走自签 JWT，通过后加载用户。bridge：只验外部 IdP 令牌，身份为 claims。失败返回业务错误，不区分令牌缺失与无效。
 func AuthenticateRequest(ctx context.Context, abilityParams interface{}) (context.Context, error) {
 	authType, err := bb_api_auth_config.CurrentAuthType()
 	if err != nil {
@@ -587,9 +583,7 @@ func InitializeBridge() error {
 	return nil
 }
 
-// authenticateRequestWithBridge 是 bridge 类型的门禁实现：
-// 取凭证（arguments.jwt_token 或 Bearer 头）→ 验签 → 查本地吊销 → claims 身份下传 context。
-// jwt_token 由 APIExecuter 在返回后统一从 arguments 移除，业务层零感知。
+// authenticateRequestWithBridge：从 arguments.jwt_token 或 Bearer 头取凭证，验签并查本地吊销后，把 claims 写入 context。
 func authenticateRequestWithBridge(ctx context.Context, abilityParams interface{}) (context.Context, error) {
 	params, ok := abilityParams.(map[string]interface{})
 	if !ok {

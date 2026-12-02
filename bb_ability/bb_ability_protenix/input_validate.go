@@ -41,9 +41,7 @@ var (
 	entityTypes = []string{"proteinChain", "dnaSequence", "rnaSequence", "ligand", "ion"}
 )
 
-// ValidateInput 是 protenix 入参的唯一校验函数：protenix.input.validate、Worker 的 input_preparation、
-// 组合方法都调用它。返回规范化后的作业数组（bbfile 引用已核对归属但未展开路径）与摘要。
-// 失败统一 10003，消息以 JSON 指针定位，如 input_data[0].sequences[1].proteinChain.sequence: invalid residue 'B' at 7。
+// ValidateInput 校验并规范化 protenix 入参；bbfile 引用已核对归属但未展开路径。失败返回 10003，消息以 JSON 指针定位。
 func ValidateInput(ctx context.Context, input interface{}) ([]interface{}, map[string]interface{}, error) {
 	params, ok := bb_api_auth_common.InputObject(input)
 	if !ok {
