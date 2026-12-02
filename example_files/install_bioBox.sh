@@ -107,6 +107,31 @@ function as_owner() {
 }
 
 function systemctl_user() {
+    local unit_file="${SYSTEMD_PATH}/${APP_NAME}.service"
+    case "${1:-}" in
+        stop)
+            echo "停止用户级单元 ${APP_NAME}.service（${unit_file}）"
+            ;;
+        start)
+            echo "启动用户级单元 ${APP_NAME}.service（${unit_file}）"
+            ;;
+        enable)
+            echo "启用用户级单元 ${APP_NAME}.service（${unit_file}）"
+            ;;
+        disable)
+            if [[ "${2:-}" == "--now" ]]; then
+                echo "停止并禁用用户级单元 ${APP_NAME}.service（${unit_file}）"
+            else
+                echo "禁用用户级单元 ${APP_NAME}.service（${unit_file}）"
+            fi
+            ;;
+        restart)
+            echo "重启用户级单元 ${APP_NAME}.service（${unit_file}）"
+            ;;
+        daemon-reload)
+            echo "重新加载用户级 systemd（daemon-reload），单元目录：${SYSTEMD_PATH}"
+            ;;
+    esac
     if [[ "$(id -u)" -eq 0 ]]; then
         local uid
         uid=$(id -u "${INSTALL_USER}")
@@ -120,6 +145,7 @@ function systemctl_user() {
 function owner_mkdir() {
     local d
     for d in "$@"; do
+        echo "创建目录：${d}"
         if [[ "$(id -u)" -eq 0 ]]; then
             command install -d -o "${INSTALL_USER}" -g "${INSTALL_GROUP}" -m 0755 "${d}"
         else
@@ -134,6 +160,7 @@ function write_user_unit() {
     local tmp
     [[ -f "${src}" ]] || { echo "missing unit template: ${src}"; return 1; }
     owner_mkdir "${SYSTEMD_PATH}"
+    echo "写入用户单元文件：${dest}（模板：${src}，ExecStart/WorkingDirectory=${APP_DIR}）"
     tmp=$(mktemp "${TMPDIR:-/tmp}/${APP_NAME}.unit.XXXXXX") || return 1
     sed -e "s|__APP_DIR__|${APP_DIR}|g" "${src}" | grep -v -E '^[[:space:]]*User=' > "${tmp}"
     if [[ "$(id -u)" -eq 0 ]]; then
@@ -147,6 +174,7 @@ function write_user_unit() {
 
 function copy_tree_as_owner() {
     local src=$1 dest=$2
+    echo "将删除并重建目录：${dest}（来源：${src}）"
     rm -rf "${dest}"
     cp -a "${src}" "${dest}"
     if [[ "$(id -u)" -eq 0 ]]; then
@@ -194,9 +222,11 @@ resolve_install_identity
 
 function clear_install_files() {
     if [ -d "${PARENT_DIR}" ]; then
-        find "${PARENT_DIR}" -type f -name "${APP_NAME}*" -exec rm -f {} \;
-        find "${PARENT_DIR}" -type d -name "${APP_NAME}*" -empty -delete
-        rm -rf ${SCRIPT_DIR}
+        echo "清理发布包：删除 ${PARENT_DIR} 下名为 ${APP_NAME}* 的文件和空目录，并删除发布包目录 ${SCRIPT_DIR}"
+        find "${PARENT_DIR}" -type f -name "${APP_NAME}*" -print -exec rm -f {} \;
+        find "${PARENT_DIR}" -type d -name "${APP_NAME}*" -empty -print -delete
+        echo "删除发布包目录：${SCRIPT_DIR}"
+        rm -rf "${SCRIPT_DIR}"
     fi
 }
 
@@ -303,6 +333,7 @@ function restore_updated_runtimes() {
 function restore_previous_update() {
     local restart_old=$1
     if [[ -n "${BINARY_BAK:-}" && -f "${BINARY_BAK}" ]]; then
+        echo "恢复备份二进制 ${BINARY_BAK} → ${APP_DIR}/${APP_NAME}"
         mv -f "${BINARY_BAK}" "${APP_DIR}/${APP_NAME}"
         if [[ "$(id -u)" -eq 0 ]]; then
             chown "${INSTALL_USER}:${INSTALL_GROUP}" "${APP_DIR}/${APP_NAME}"
@@ -310,6 +341,7 @@ function restore_previous_update() {
         BINARY_BAK=""
     fi
     if [[ -n "${UNIT_BAK:-}" && -f "${UNIT_BAK}" ]]; then
+        echo "恢复备份用户单元 ${UNIT_BAK} → ${SYSTEMD_PATH}/${APP_NAME}.service"
         mv -f "${UNIT_BAK}" "${SYSTEMD_PATH}/${APP_NAME}.service"
         if [[ "$(id -u)" -eq 0 ]]; then
             chown "${INSTALL_USER}:${INSTALL_GROUP}" "${SYSTEMD_PATH}/${APP_NAME}.service"
@@ -524,12 +556,13 @@ function apply_update_list() {
         rel="${line}"
         update_rel_safe "${rel}" || return 1
         if update_rel_protected "${rel}"; then
-            echo "skip protected config path listed in ${UPDATE_LIST_NAME}: ${rel}"
+            echo "skip protected config path listed in ${UPDATE_LIST_NAME}: ${rel}（不覆盖 ${APP_DIR}/${rel}）"
             continue
         fi
         if [[ "${rel}" == "${APP_NAME}.service" ]]; then
             if [[ "${backup_unit}" -eq 1 && -f "${SYSTEMD_PATH}/${APP_NAME}.service" && -z "${UNIT_BAK:-}" ]]; then
                 UNIT_BAK="${SYSTEMD_PATH}/${APP_NAME}.service.bak_${TIMESTAMP}"
+                echo "备份用户单元 ${SYSTEMD_PATH}/${APP_NAME}.service → ${UNIT_BAK}"
                 cp -f "${SYSTEMD_PATH}/${APP_NAME}.service" "${UNIT_BAK}"
             fi
             write_user_unit || return 1
@@ -538,6 +571,7 @@ function apply_update_list() {
         if [[ "${rel}" == */ ]]; then
             rel="${rel%/}"
             [[ -d "${SCRIPT_DIR}/${rel}" ]] || { echo "update list directory missing in package: ${rel}"; return 1; }
+            echo "按清单替换目录 ${rel}：${SCRIPT_DIR}/${rel} → ${APP_DIR}/${rel}"
             copy_tree_as_owner "${SCRIPT_DIR}/${rel}" "${APP_DIR}/${rel}"
             continue
         fi
@@ -547,10 +581,12 @@ function apply_update_list() {
             mode=0755
             saw_binary=1
         fi
+        echo "更新文件 ${SCRIPT_DIR}/${rel} → ${APP_DIR}/${rel}"
         copy_file_as_owner "${SCRIPT_DIR}/${rel}" "${APP_DIR}/${rel}" "${mode}"
     done < "${list}"
     if [[ "${saw_binary}" -ne 1 ]]; then
         echo "${UPDATE_LIST_NAME} 未列出二进制 ${APP_NAME}，仍更新二进制。"
+        echo "更新文件 ${SCRIPT_DIR}/${APP_NAME} → ${APP_DIR}/${APP_NAME}"
         copy_file_as_owner "${SCRIPT_DIR}/${APP_NAME}" "${APP_DIR}/${APP_NAME}" 0755
     fi
     echo "已按 ${UPDATE_LIST_NAME} 更新必要文件。配置不自动覆盖，说明见 ${notes}"
@@ -566,6 +602,7 @@ function install() {
     if [[ -f ${SCRIPT_DIR}/${APP_NAME} ]] && [[ -f ${SCRIPT_DIR}/${APP_NAME}.service ]] && runtime_pkg_ok; then
         legacy_identity_preflight || exit 1
         host_env_ok install || exit 1
+        echo "开始安装 ${APP_NAME}：安装目录 ${APP_DIR}，用户单元 ${SYSTEMD_PATH}/${APP_NAME}.service，用户 ${INSTALL_USER}"
         owner_mkdir "${APP_DIR}" "${APP_DIR}/logs" "${APP_DIR}/conf" "${APP_DIR}/data"
 
         TIMESTAMP=$(date +"%Y-%m-%d_%H-%M-%S")
@@ -588,11 +625,13 @@ function install() {
         fi
 
         if [[ -f "${APP_DIR}/${APP_NAME}" ]]; then
+            echo "备份旧二进制 ${APP_DIR}/${APP_NAME} → ${APP_DIR}/${APP_NAME}.bak_${TIMESTAMP}"
             mv "${APP_DIR}/${APP_NAME}" "${APP_DIR}/${APP_NAME}.bak_${TIMESTAMP}"
         fi
         # 已有 conf/config.yaml 一律保留；没有则不拷贝，留给程序启动时生成。
         apply_update_list 0 || exit 1
         if [[ "${HAVE_BOOT_AUTH}" -eq 1 ]]; then
+            echo "enable-linger ${INSTALL_USER}（授权开机未登录自启）"
             loginctl enable-linger "${INSTALL_USER}"
         fi
         systemctl_user daemon-reload
@@ -613,6 +652,7 @@ function updateBinary() {
     if [ -z $flag ]; then
         echo "input error" && exit 1
     elif [ "$flag" = "yes" -o "$flag" = "ye" -o "$flag" = "y" ]; then
+        echo "开始更新 ${APP_NAME}：安装目录 ${APP_DIR}，用户单元 ${SYSTEMD_PATH}/${APP_NAME}.service，用户 ${INSTALL_USER}"
         runtime_pkg_ok || exit 1
         legacy_identity_preflight || exit 1
         host_env_ok install || exit 1
@@ -633,6 +673,7 @@ function updateBinary() {
 
         if [[ -f "${APP_DIR}/${APP_NAME}" ]]; then
             BINARY_BAK="${APP_DIR}/${APP_NAME}.bak_${TIMESTAMP}"
+            echo "备份旧二进制 ${APP_DIR}/${APP_NAME} → ${BINARY_BAK}"
             mv "${APP_DIR}/${APP_NAME}" "${BINARY_BAK}"
         fi
         # update 按清单更新必要文件，不动 conf/config.yaml，也不覆盖 runtime/<app>.env。
@@ -667,14 +708,18 @@ function uninstall() {
     if [ -z "$flag" ]; then
         echo "input error" && exit 1
     elif [ "$flag" = "yes" ] || [ "$flag" = "ye" ] || [ "$flag" = "y" ]; then
+        echo "开始卸载 ${APP_NAME}：将停止并禁用用户级单元 ${SYSTEMD_PATH}/${APP_NAME}.service，并删除安装目录 ${APP_DIR}"
         if systemctl_user is-active --quiet "${APP_NAME}.service" 2>/dev/null || systemctl_user is-enabled --quiet "${APP_NAME}.service" 2>/dev/null; then
             systemctl_user disable --now "${APP_NAME}.service" || true
         fi
+        echo "删除用户单元文件：${SYSTEMD_PATH}/${APP_NAME}.service"
         rm -f "${SYSTEMD_PATH}/${APP_NAME}.service"
         systemctl_user daemon-reload || true
+        echo "删除安装目录：${APP_DIR}（程序、数据、日志、runtime 和权重）"
         rm -rf "${APP_DIR}"
         echo "uninstall ${APP_NAME} success (program, data, and user unit removed from ${APP_DIR})"
         if [[ "${HAVE_BOOT_AUTH}" -eq 1 ]]; then
+            echo "disable-linger ${INSTALL_USER}（撤掉开机未登录自启）"
             loginctl disable-linger "${INSTALL_USER}"
             echo "已用这次明确授权关闭 lingering（disable-linger ${INSTALL_USER}）。"
         else
