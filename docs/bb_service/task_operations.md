@@ -1,6 +1,6 @@
 # 任务查询、业务步进与排障
 
-本说明适用于 `bioBox` 的任务使用者。安装与升级沿用[根目录安装说明](../../README.md)，不需要为步进另装服务、数据库或运行时。任务记录使用 SQLite 主库；一个队列库由一个服务进程负责，不是多实例 HA 队列。
+本说明适用于 `bioBox` 的任务使用者。安装与升级沿用[安装规则](../dev/install.md)，不需要为步进另装服务、数据库或运行时。任务记录使用 SQLite 主库；一个队列库由一个服务进程负责，不是多实例 HA 队列。
 
 ## 1. 先确认入口与运行模式
 
@@ -15,7 +15,7 @@
 | test | 可执行文件目录下的 `conf/config.yaml` | 同上 |
 | release | 可执行文件目录下的 `conf/config.yaml` | `enabled` 缺席则关；显式 true 才监听 |
 
-模式在构建时确定，不是 URL 参数或配置开关。`./build.sh test` 生成本机 test 模式主程序；`./build.sh pack test linux_<arch>` 才是 Linux 打包且运行模式为 test。构建前置条件见[服务说明](../../README.md#本地构建与开发调试)。不要用 release 二进制尝试“打开调试模式”。debug 才会读取 CWD 相对的 `./example_files/config_local.yaml`；test 与 release 读取可执行文件目录下的 `conf/config.yaml`（由启动时的 ExecutableDir 解析，不再用 CWD 相对的 `./conf/config.yaml` 覆盖）。
+模式在构建时确定，不是 URL 参数或配置开关。不要用 release 二进制尝试“打开调试模式”。运行模式、配置路径、默认端口和本地/远程调试入口见 [调试手册](../dev/debug.md)。`./build.sh test` 生成本机 test 模式主程序；`./build.sh pack test linux_<arch>` 才是 Linux 打包且运行模式为 test。
 
 ### 隔离运行调试页
 

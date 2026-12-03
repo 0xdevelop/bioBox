@@ -9,6 +9,7 @@
 - 任何改动：`AGENTS.md`（全量强制规则）。
 - API 编排 / 协议 Adapter / 执行链 / 新增方法：`docs/bb_service/api_description.md`。
 - 架构总览与模版使用方式：`README.md`。
+- 安装、构建与本地调试：`docs/dev/install.md`、`docs/dev/build.md`、`docs/dev/debug.md`。
 
 ## 会话必守硬边界（摘要，全文以 `AGENTS.md` 为准）
 
@@ -24,11 +25,11 @@
 
 ## 本地运行事实
 
-- 默认端口：JSON-RPC `13001`、MCP `13002`、test_ui `13003`、WebSocket `13004`、gRPC `13005`。
-- 本地起服务用 `go run .` 或 GoLand Package 配置（`.run/bioBox-debug.run.xml`）。配置读可执行文件目录的 `conf/config.yaml`，不自动读 `example_files/config_local.yaml`。改码重测前按端口精确 kill 旧进程再重启。
+- 默认端口从 `17168` 起：JSON-RPC `17168`、MCP `17169`、test_ui `17170`、WebSocket `17171`、gRPC `17172`、frontend `17173`。生成缺省只绑 `127.0.0.1`。`example_files/config_example.yaml` 里的 `13001` 起端口只是示例，不是代码缺省，也不会被安装拷贝。
+- 本地调试用 `go run .` 或 GoLand 的 `bioBox-debug` / `bioBox-remote-debug`。模式由编译时的 `mRunMode` 决定。debug（`go run .` 默认也是 debug）读当前工作目录下的 `example_files/config_local.yaml`（不存在则按缺省生成，该文件已被 gitignore）；test/release 读可执行文件目录中的 `conf/config.yaml`。不要用 release 二进制假装打开调试模式。详见 [docs/dev/debug.md](docs/dev/debug.md)。改码重测前按端口精确结束旧进程再重启。
 - 会话临时文件一律放项目根 `tmp/`（允许整体删除，不得承载续做状态）。
 
 ## 代码注释
 
-不要写文件首行或文件头注释（包括 package 块头叙事）。开发详情写在 `docs/dev`，并与根目录 README 目录树的短介绍联动。
+不要写文件首行或文件头注释（包括 package 块头叙事）。开发详情写在 `docs/dev`，调试说明写在 `docs/dev/debug.md`，并与根目录 README 的短介绍联动。
 函数注释只在有必要时保留，只写该函数干什么、怎么用，不写业务解释、背景或架构演绎。清晰函数不要补课式加注释。

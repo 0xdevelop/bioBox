@@ -1,6 +1,6 @@
 # 计算套件
 
-Protenix 与 PXDesign 的依赖、包装入口和安装脚本在 `bb_suites/`。它们不是 Go 领域包。上游源码在 `build_srcs/` 的 git submodule 里，不修改内部源码。单包说明与资源准备见 [docs/bb_upstream](../bb_upstream/)。
+Protenix 与 PXDesign 的依赖、包装入口和安装脚本在 `bb_suites/`。它们不是 Go 领域包。上游源码在 `build_srcs/` 的 git submodule 里，不修改内部源码。单包说明与资源准备见 [docs/bb_upstream](../bb_upstream/)。整合包与独立包的安装步骤见 [安装规则](install.md)。
 
 ## 两套环境不可合并
 

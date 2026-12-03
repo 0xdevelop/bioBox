@@ -1,10 +1,97 @@
 # 安装规则
 
-用户可见的安装方式见根目录 [README.md](../../README.md)。本页补整合包脚本 `example_files/install_bioBox.sh` 的实现约束。独立单产品安装见 [计算套件](suites.md)。
+用户向的安装步骤以本页为准。根目录 [README.md](../../README.md) 只保留入口。计算套件包装与双环境见 [计算套件](suites.md)；单包说明见 [docs/bb_upstream](../bb_upstream/)。
+
+## 两种用法
+
+两种用法互不干扰：
+
+- **独立使用**：只装 Protenix 或 PXDesign 命令行工具，不启动 Go 服务。
+- **与 Go 服务一起安装**：用 API 整合包安装 `bioBox`，运行时放在安装前缀的 `runtime/` 下。
+
+默认整合安装目录是 `$INSTALL_HOME/.bioBox`（通常是该普通用户家目录下的 `.bioBox`），不是 `/protenix_service`，也不再默认用 `~/.local/share/bioBox`。`WEIGHTS_REUSE_FROM` 已退役；既有资源只改 `runtime/<app>/conf/<app>.env` 的根路径，或对既有目录做软链接，不复制。
+
+## 独立单产品包
+
+公开 Release 不附带独立 `protenix_*` / `pxdesign_*` zip；若使用内部打出的单产品包，解压后在包目录执行安装脚本。
+
+前置条件：NVIDIA 驱动 + CUDA 13 工具链（`nvidia-smi`、`nvcc`，默认 `CUDA_HOME=/usr/local/cuda-13.0`）；能解析 Python 3.14 的 [uv](https://docs.astral.sh/uv/getting-started/installation/)。系统级缺项只提示官方安装指令，脚本不会自动 `apt`。软件级缺项（uv / Python 3.14）可跑 `./check_host_env.sh install` 装到用户前缀。公网访问用于 pip 依赖和模型权重。
+
+```bash
+unzip protenix_linux_arm64_release_v*.zip && cd protenix
+./install_protenix.sh install
+# PXDesign 同理
+unzip pxdesign_linux_arm64_release_v*.zip && cd pxdesign
+./install_pxdesign.sh install
+```
+
+| 命令 | 行为 |
+| --- | --- |
+| `install` | 首次安装到 `$<APP>_PREFIX`（默认 `~/.local/share/<app>`） |
+| `update` | 用当前包升级；新版本构建失败不影响原版本，配置和权重保留 |
+| `rollback` | 回到上一版本 |
+| `uninstall` / `uninstall --purge` | 卸载程序保留配置和权重 / 连同配置和权重一起删除 |
+| `status` | 版本、提交、是否可运行 |
+
+换安装目录：`PROTENIX_PREFIX=/dir`（或 `PXDESIGN_PREFIX=/dir`）。安装后目录含 `bin/<app>-run`、`conf/<app>.env`、`data/`（权重）、`releases/<版本>/`（每版一套 venv，`current` / `previous` 符号链接指向）。独立包内的包装入口若找不到相邻整合前缀 `${PREFIX}/../../bioBox`，会以 exit code 4 拒绝。
+
+成功条件：退出码 0、输出目录有 `.cif`、无 `ERR/`、GPU 有占用。详细步骤见各包内 `README.md` 与 [计算套件](suites.md)。
+
+## 整合包
+
+到 [GitHub Release](https://github.com/0xdevelop/bioBox/releases) 取当前正式版的 `bioBox_linux_<arch>_release_v*.zip`。包内主要包含服务二进制（前端已嵌入）、用户级 systemd 单元模板、`install_bioBox.sh`、`check_host_env.sh`、`example_test/` 和 `runtime/protenix`、`runtime/pxdesign`。包内不含 `conf/config.yaml`：首次启动时若安装目录还没有该文件，由程序按缺省生成（端口从 17168 起，只绑 `127.0.0.1`；运行时路径相对安装前缀）。仓库里的 `example_files/config_example.yaml` 只是示例，不是安装拷贝源。已有配置在安装、重装和升级时一律保留。
+
+### 前置条件
+
+- 用即将运行服务的普通用户执行安装脚本。不要用纯 root 登录安装。不自动创建专用用户。
+- NVIDIA 驱动与 CUDA 13 工具链（`nvidia-smi`、`nvcc`，默认 `CUDA_HOME=/usr/local/cuda-13.0`）。这些系统级依赖不能打进包：`./check_host_env.sh`（默认只检测）缺项时打印当前架构的官方指令并以非 0 退出，不会自动 `apt`。linux_amd64 与 linux_arm64（GB10 / DGX Spark 用 NVIDIA sbsa 源）指令不同。
+- uv 与 Python 3.14 不是“主机必须先装好”的硬前提。`./check_host_env.sh install`（安装菜单选项 1 开始时也会调用）若缺失，会按 [uv 官方方式](https://docs.astral.sh/uv/getting-started/installation/)装到用户前缀；不用 root 装 uv，也不伪造 uv 的 apt 包。也可用 `UV=/path/to/uv` 指定已有二进制。
+- 公网访问用于 uv/pip 创建 Python 环境。权重默认使用明确本地内容 pin，且默认关闭下载。
+
+### 安装
+
+```bash
+./check_host_env.sh
+./install_bioBox.sh
+```
+
+默认前缀是 `$INSTALL_HOME/.bioBox`（脚本用 `getent passwd` 解析家目录，不用 `$HOME` 当真源），可用 `BIOBOX_PREFIX` 覆盖。单元写到 `~/.config/systemd/user/bioBox.service`（不随应用目录改到 `.bioBox`），安装时把 `ExecStart` / `WorkingDirectory` 写成已解析的绝对路径，用 `systemctl --user` 管理，不写 `User=`。未授权 linger 时，用户级单元只在该用户登录后启动，会话结束会停止。
+
+开机未登录自启需要一次明确授权（脚本不会在没有授权时偷偷 sudo）：
+
+```bash
+sudo loginctl enable-linger "$USER"
+```
+
+授权一次即可。也可以在安装时用该普通用户执行 `sudo ./install_bioBox.sh`：脚本取 `SUDO_USER` 作为属主，家目录、安装前缀、用户单元都落在该用户下，Python/uv 仍以该用户运行，并在这次授权下 `enable-linger`。sudo 只用于这次授权，不把文件写到 `/root`，也不把默认改成向 `/etc/systemd/system` 写系统单元。纯 root 且没有有效 `SUDO_USER` 会被拒绝。不要用 `User=root`。
+
+| 菜单 | 作用 |
+|------|------|
+| 1 install | 安装或重装。先装/升级两个运行时（失败则不动二进制与配置，并恢复本次已改动的运行时）；再更新二进制和用户级单元，`systemctl --user enable` + `start`。不覆盖已有 `conf/config.yaml` 和 `runtime/<app>/conf/<app>.env`；没有配置文件时不拷贝，留给程序启动时生成。若这次有明确授权（sudo + SUDO_USER），才 `enable-linger`。 |
+| 2 update | 换二进制并升级运行时，然后 `systemctl --user` 重启。不需要 root，不为升级去 sudo，也不改 lingering 或 `config.yaml`。失败则回退本次改动的二进制、单元和运行时。 |
+| 3 uninstall | 卸程序、数据、用户单元，不需要 root。只有要撤掉开机自启时才再要一次明确授权（`sudo loginctl disable-linger <用户>`）。若卸载时未授权撤 linger，不会把「留下 linger、单元已删」说成开机自启已完全清除。 |
+| 4 rollback | 运行时回退到 `previous` |
+| 5 status | 查看安装前缀、用户单元、linger 状态和运行时 |
+
+以下路径均相对于安装前缀（默认 `$INSTALL_HOME/.bioBox`），用户单元除外：
+
+| 路径 | 内容 |
+|------|------|
+| `bioBox` | 服务二进制；旧版本 `bioBox.bak_<时间戳>` |
+| `conf/config.yaml` | 服务配置；由程序在缺失时生成，安装脚本不覆盖 |
+| `data/` | SQLite（`bioBox.db`）、作业目录 `cli_jobs/<task_id>/` |
+| `logs/` | 服务日志 |
+| `example_test/` | 正式测试资产 |
+| `runtime/protenix/` | `bin/protenix-run`、`conf/protenix.env`、`data/`（权重与 CCD）、`releases/<版本>/venv`、`current`、`previous` |
+| `runtime/pxdesign/` | `bin/pxdesign-run`、`conf/pxdesign.env`、`data/`（权重、AF2/MPNN）、`releases/<版本>/venv`、`current`、`previous` |
+| `runtime/uv/` | uv 托管的 Python 解释器（venv 依赖它）与 uv 缓存 |
+| `~/.config/systemd/user/bioBox.service` | 用户级 systemd 单元 |
+
+同机整合安装时，两条 `host` 留空，服务在本机 exec `<前缀>/runtime/<app>/bin/<app>-run`。分机时给那一条填 `host`（本机 ssh 的目标，如 `user@gpu-a`），`binary` 写那台机器上的路径；可以只填一条，或填两台不同机器。远程依赖本机 `ssh`。`protenix` 的 v2 需要授权权重，`cli_cfg.protenix.version_runtimes.v2.binary` 默认为空（未配置时直接拒绝，不回退 v1）。
 
 ## 前缀与身份
 
-- 默认前缀是该普通用户家目录下的 `.bioBox`（`$INSTALL_HOME/.bioBox`），可用 `BIOBOX_PREFIX` 覆盖。不再默认装到 `~/.local/share/bioBox`。
+- 默认前缀是该普通用户家目录下的 `.bioBox`（`$INSTALL_HOME/.bioBox`），可用 `BIOBOX_PREFIX` 覆盖。
 - 家目录以 `getent passwd` 为准，取不到再回退 `~用户名`，不用 `$HOME`（sudo 下常变成 `/root`）。
 - 不自动创建专用用户。本人执行用当前用户；经 sudo 时取 `SUDO_USER`。纯 root 登录且没有有效 `SUDO_USER` 时直接拒绝。
 - 进程、文件属主、Protenix/PXDesign 的 Python/uv/venv、`systemctl --user` 始终以该普通用户运行，不以 root 跑。
