@@ -9,6 +9,7 @@ SCRIPT_DIR=$( cd -- "$( dirname "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )
 PARENT_DIR=$(dirname "${SCRIPT_DIR}")
 
 RUNTIME_APPS=(protenix pxdesign)
+RESOURCE_NOT_READY_RC=10
 
 echo "parent dir is:${PARENT_DIR}"
 
@@ -337,14 +338,49 @@ function restart_previous_if_restored() {
 }
 
 # 安装或升级运行时。已有 conf/<app>.env 一律保留，不备份后覆盖。
+# 推理资源未就绪（退出码 10）不中止另一套件，也不阻止后续写入 API 二进制与用户单元。
 function install_runtimes() {
-    local app
+    local app rc=0 pending=0
     owner_mkdir "${RUNTIME_DIR}"
     for app in "${RUNTIME_APPS[@]}"; do
+        rc=0
         if runtime_installed "${app}"; then
-            runtime_cmd "${app}" update || return 1
+            runtime_cmd "${app}" update || rc=$?
         else
-            runtime_cmd "${app}" install || return 1
+            runtime_cmd "${app}" install || rc=$?
+        fi
+        if [[ ${rc} -eq ${RESOURCE_NOT_READY_RC} ]]; then
+            echo "${app}: 推理资源未就绪（rc=${RESOURCE_NOT_READY_RC}），继续安装其余运行时与 API 服务"
+            pending=1
+        elif [[ ${rc} -ne 0 ]]; then
+            return ${rc}
+        fi
+    done
+    if [[ ${pending} -eq 1 ]]; then
+        return ${RESOURCE_NOT_READY_RC}
+    fi
+    return 0
+}
+
+function print_resources_not_ready() {
+    local native="${APP_DIR}/${APP_NAME}"
+    [[ -x "${native}" ]] || native="${SCRIPT_DIR}/${APP_NAME}"
+    echo
+    echo "日常 API 服务已写入：二进制 ${APP_DIR}/${APP_NAME}，用户单元 ${SYSTEMD_PATH}/${APP_NAME}.service"
+    echo "推理资源未就绪，不能当作下载即用或可推理。默认仍关闭自动下载。"
+    echo "资源准备仍是同一入口，失败后可原样重跑；或将已 pin 的文件放到 status 列出的路径："
+    local app envf set_id
+    for app in "${RUNTIME_APPS[@]}"; do
+        envf="${RUNTIME_DIR}/${app}/conf/${app}.env"
+        if [[ "${app}" == "protenix" ]]; then
+            set_id="protenix.v1"
+        else
+            set_id="pxdesign.preview"
+        fi
+        echo "  ${native} resource --root ${APP_DIR} --env-file ${envf} status ${set_id}"
+        echo "  ${native} resource --root ${APP_DIR} --env-file ${envf} prepare ${set_id} --confirm <status 返回的 token>"
+        if [[ -x "${native}" && -f "${envf}" ]]; then
+            as_owner "${native}" resource --root "${APP_DIR}" --env-file "${envf}" status "${set_id}" || true
         fi
     done
 }
@@ -584,7 +620,9 @@ function install() {
             systemctl_user stop "${APP_NAME}.service"
         fi
         snapshot_runtime_currents
-        if ! install_runtimes; then
+        runtime_rc=0
+        install_runtimes || runtime_rc=$?
+        if [[ ${runtime_rc} -ne 0 && ${runtime_rc} -ne ${RESOURCE_NOT_READY_RC} ]]; then
             echo "runtime installation failed; ${APP_NAME} binary/config unchanged"
             if restore_updated_runtimes && [[ ${was_active} -eq 1 ]]; then
                 echo "runtimes restored to the pre-install current; restarting previous service"
@@ -609,6 +647,10 @@ function install() {
         systemctl_user enable "${APP_NAME}.service"
         systemctl_user start "${APP_NAME}.service"
         print_boot_autostart_note
+        if [[ ${runtime_rc} -eq ${RESOURCE_NOT_READY_RC} ]]; then
+            print_resources_not_ready
+            return ${RESOURCE_NOT_READY_RC}
+        fi
     else
         echo "installation file error"
         exit 1
@@ -633,7 +675,9 @@ function updateBinary() {
         systemctl_user stop "${APP_NAME}.service"
 
         snapshot_runtime_currents
-        if ! install_runtimes; then
+        runtime_rc=0
+        install_runtimes || runtime_rc=$?
+        if [[ ${runtime_rc} -ne 0 && ${runtime_rc} -ne ${RESOURCE_NOT_READY_RC} ]]; then
             if restore_updated_runtimes; then
                 restart_previous_if_restored 0 "runtime update failed; runtimes restored, ${APP_NAME} binary unchanged"
             else
@@ -670,6 +714,10 @@ function updateBinary() {
                 fi
                 exit 1
             fi
+        fi
+        if [[ ${runtime_rc} -eq ${RESOURCE_NOT_READY_RC} ]]; then
+            print_resources_not_ready
+            return ${RESOURCE_NOT_READY_RC}
         fi
     fi
 }
@@ -753,10 +801,22 @@ echo "======================================================================"
 read -p "$(echo -e "place choose [1-5]：")" choose
 case $choose in
 1)
-    install && wait && clear_install_files
+    rc=0
+    install || rc=$?
+    if [[ ${rc} -eq 0 || ${rc} -eq ${RESOURCE_NOT_READY_RC} ]]; then
+        wait
+        clear_install_files
+    fi
+    exit ${rc}
     ;;
 2)
-    updateBinary && wait && clear_install_files
+    rc=0
+    updateBinary || rc=$?
+    if [[ ${rc} -eq 0 || ${rc} -eq ${RESOURCE_NOT_READY_RC} ]]; then
+        wait
+        clear_install_files
+    fi
+    exit ${rc}
     ;;
 3)
     uninstall && wait && clear_install_files

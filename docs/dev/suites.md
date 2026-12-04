@@ -31,3 +31,4 @@ bioBox resource --root <产品前缀> --env-file <env> prepare protenix.v1 --con
 - `--root`（或 `BIOBOX_PREFIX`）：产品/安装前缀。`conf/config.yaml` 和 `data/resource_state/` 写在这里，不写到解压包目录。缺省仍是可执行文件目录（已安装的 `~/.bioBox/bioBox` 正好就是前缀）。
 - `--env-file`（或 `PROTENIX_ENV_FILE` / `PXDESIGN_ENV_FILE`）：已经替换过 `@PREFIX@` 的 runtime env。不传时，只要 `<root>/runtime/<app>/conf/<app>.env` 存在就读它（由 `--root` 决定，不跟协调器二进制目录走）。若读到仍含 `@PREFIX@` 的模板，状态是 `misconfigured`，不会再收成 `unsupported`。
 - `status` 是只读 check；`prepare` 在文件已就绪时直接成功，失败后可原样重跑。默认关闭自动下载：缺文件时状态是 `download_disabled`，会列出应放置的 pin 路径，以及如何打开下载并 `--confirm`。PXDesign 对称，集合 ID 为 `pxdesign.preview`。
+- 安装脚本组合调用上述入口。资源未就绪（`download_disabled` / `misconfigured` / `awaiting_confirmation`）时，`install_prefix_*.sh` 与独立 `install_<app>.sh` 以退出码 10 结束该版本构建（不切换 `current`，已写配置保留），不把这一步当成可推理。整合包 `install_bioBox.sh` 收到退出码 10 后继续写入日常 API 服务（二进制与用户单元），并打印同一套接续命令；不要为此把默认下载打开。

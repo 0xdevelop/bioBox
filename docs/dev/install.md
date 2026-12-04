@@ -46,7 +46,7 @@ unzip pxdesign_linux_arm64_release_v*.zip && cd pxdesign
 - 用即将运行服务的普通用户执行安装脚本。不要用纯 root 登录安装。不自动创建专用用户。
 - NVIDIA 驱动与 CUDA 13 工具链（`nvidia-smi`、`nvcc`，默认 `CUDA_HOME=/usr/local/cuda-13.0`）。这些系统级依赖不能打进包：`./check_host_env.sh`（默认只检测）缺项时打印当前架构的官方指令并以非 0 退出，不会自动 `apt`。linux_amd64 与 linux_arm64（GB10 / DGX Spark 用 NVIDIA sbsa 源）指令不同。
 - uv 与 Python 3.14 不是“主机必须先装好”的硬前提。`./check_host_env.sh install`（安装菜单选项 1 开始时也会调用）若缺失，会按 [uv 官方方式](https://docs.astral.sh/uv/getting-started/installation/)装到用户前缀；不用 root 装 uv，也不伪造 uv 的 apt 包。也可用 `UV=/path/to/uv` 指定已有二进制。
-- 公网访问用于 uv/pip 创建 Python 环境。权重默认使用明确本地内容 pin，且默认关闭下载。安装脚本以 `--root "$BIOBOX_PREFIX"` 和已替换的 `PROTENIX_ENV_FILE` / `PXDESIGN_ENV_FILE` 组合调用同一套 `resource status` / `resource prepare`；状态与 `conf/config.yaml` 落在安装前缀。缺权重时失败原因是 `download_disabled` 或待确认，并列出文件路径，而不是 `unsupported`。该步可重跑。详见 [计算套件](suites.md#资源准备入口)。
+- 公网访问用于 uv/pip 创建 Python 环境。权重默认使用明确本地内容 pin，且默认关闭下载。安装脚本以 `--root "$BIOBOX_PREFIX"` 和已替换的 `PROTENIX_ENV_FILE` / `PXDESIGN_ENV_FILE` 组合调用同一套 `resource status` / `resource prepare`；状态与 `conf/config.yaml` 落在安装前缀。缺权重且默认关下载时状态是 `download_disabled`（配置错误是 `misconfigured`，已开下载待确认是 `awaiting_confirmation`），会列出应放置的路径；该步可原样重跑。整合安装遇到这些状态时退出码为 10：日常 API 服务（二进制、配置、用户单元）仍会装完，但不得把这次安装理解成已经可推理。不要把默认 `DownloadEnabled` 改成 true 来假装下载即用。详见 [计算套件](suites.md#资源准备入口)。
 
 ### 安装
 
@@ -67,8 +67,8 @@ sudo loginctl enable-linger "$USER"
 
 | 菜单 | 作用 |
 |------|------|
-| 1 install | 安装或重装。先装/升级两个运行时（失败则不动二进制与配置，并恢复本次已改动的运行时）；再更新二进制和用户级单元，`systemctl --user enable` + `start`。不覆盖已有 `conf/config.yaml` 和 `runtime/<app>/conf/<app>.env`；没有配置文件时不拷贝，留给程序启动时生成。若这次有明确授权（sudo + SUDO_USER），才 `enable-linger`。 |
-| 2 update | 换二进制并升级运行时，然后 `systemctl --user` 重启。不需要 root，不为升级去 sudo，也不改 lingering 或 `config.yaml`。失败则回退本次改动的二进制、单元和运行时。 |
+| 1 install | 安装或重装。先装/升级两个运行时；再更新二进制和用户级单元，`systemctl --user enable` + `start`。运行时只因推理资源未就绪（退出码 10）时，仍写入 API 二进制与用户单元，并打印 `resource status` / `prepare --confirm` 或放置 pin 的接续方法；其他运行时失败则不动二进制与配置，并恢复本次已改动的运行时。不覆盖已有 `conf/config.yaml` 和 `runtime/<app>/conf/<app>.env`；没有配置文件时不拷贝，留给程序启动时生成。若这次有明确授权（sudo + SUDO_USER），才 `enable-linger`。 |
+| 2 update | 换二进制并升级运行时，然后 `systemctl --user` 重启。不需要 root，不为升级去 sudo，也不改 lingering 或 `config.yaml`。运行时只因资源未就绪（退出码 10）时，仍更新二进制与单元并打印接续方法；其他失败则回退本次改动的二进制、单元和运行时。 |
 | 3 uninstall | 卸程序、数据、用户单元，不需要 root。只有要撤掉开机自启时才再要一次明确授权（`sudo loginctl disable-linger <用户>`）。若卸载时未授权撤 linger，不会把「留下 linger、单元已删」说成开机自启已完全清除。 |
 | 4 rollback | 运行时回退到 `previous` |
 | 5 status | 查看安装前缀、用户单元、linger 状态和运行时 |

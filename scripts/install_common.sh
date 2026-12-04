@@ -10,6 +10,7 @@ TAG="[install_${APP}]"
 
 die() { echo "${TAG} 失败：$*" >&2; exit 1; }
 say() { echo "${TAG} $*"; }
+RESOURCE_NOT_READY_RC=10
 
 info_get() { sed -n "s/^$2=//p" "$1" 2>/dev/null | head -n1; }
 
@@ -65,6 +66,10 @@ build_release() {
   esac
   if [[ ${rc} -ne 0 ]]; then
     rm -rf "${rel}"
+    if [[ ${rc} -eq ${RESOURCE_NOT_READY_RC} ]]; then
+      say "资源未就绪（rc=${RESOURCE_NOT_READY_RC}），已删除半成品版本目录；当前版本未改动，配置保留。可重跑 install，或单独 resource status/prepare/--confirm 接续。"
+      exit "${RESOURCE_NOT_READY_RC}"
+    fi
     die "版本 ${id} 构建失败（rc=${rc}），已删除半成品；当前版本未改动"
   fi
   cp -f "${PKG}/BUILD_INFO.txt" "${rel}/BUILD_INFO.txt"
@@ -209,6 +214,7 @@ usage() {
   uninstall          卸载程序，保留配置和权重
   uninstall --purge  连同配置和权重一起删除
   status             查看安装状态
+退出码 10 表示推理资源未就绪（download_disabled / misconfigured / awaiting_confirmation）：未切换 current，配置保留，可重跑或单独准备资源。
 USAGE
 }
 
