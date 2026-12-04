@@ -15,3 +15,19 @@ Protenix 与 PXDesign 的依赖、包装入口和安装脚本在 `bb_suites/`。
 
 - 独立单产品：在发布包解压目录执行 `install_protenix.sh` / `install_pxdesign.sh`（`install|update|rollback|uninstall [--purge]|status`）。默认前缀分别是 `~/.local/share/protenix` 与 `~/.local/share/pxdesign`，可用 `PROTENIX_PREFIX` / `PXDESIGN_PREFIX` 覆盖，不需要 sudo。
 - 整合安装的前缀脚本在 `scripts/suites/`，由整合包安装流程调用，把套件放进 `BIOBOX_PREFIX/runtime/`。
+
+
+## 资源准备入口
+
+资源准备是同一套 `bb_resource` / `bb_runtime_resource` 环节，既可独立调用，也可被安装脚本或运行中的服务组合调用。不要靠“当前正好是解压包里的 bioBox 二进制目录”去猜根。
+
+独立或组合调用同一入口：
+
+```bash
+bioBox resource --root <产品前缀> --env-file <已替换 @PREFIX@ 的 runtime env> status protenix.v1
+bioBox resource --root <产品前缀> --env-file <env> prepare protenix.v1 --confirm <status 返回的 token>
+```
+
+- `--root`（或 `BIOBOX_PREFIX`）：产品/安装前缀。`conf/config.yaml` 和 `data/resource_state/` 写在这里，不写到解压包目录。缺省仍是可执行文件目录（已安装的 `~/.bioBox/bioBox` 正好就是前缀）。
+- `--env-file`（或 `PROTENIX_ENV_FILE` / `PXDESIGN_ENV_FILE`）：已经替换过 `@PREFIX@` 的 runtime env。不传时，只要 `<root>/runtime/<app>/conf/<app>.env` 存在就读它（由 `--root` 决定，不跟协调器二进制目录走）。若读到仍含 `@PREFIX@` 的模板，状态是 `misconfigured`，不会再收成 `unsupported`。
+- `status` 是只读 check；`prepare` 在文件已就绪时直接成功，失败后可原样重跑。默认关闭自动下载：缺文件时状态是 `download_disabled`，会列出应放置的 pin 路径，以及如何打开下载并 `--confirm`。PXDesign 对称，集合 ID 为 `pxdesign.preview`。

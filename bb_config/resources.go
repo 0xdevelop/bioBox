@@ -4,14 +4,39 @@ import (
 	"github.com/0xdevelop/bioBox/bb_common/bb_app_path"
 	"github.com/0xdevelop/bioBox/bb_common/bb_resource"
 	"github.com/0xdevelop/bioBox/bb_runtime_resource"
+	"os"
 	"path/filepath"
 	"strings"
 )
 
+// ResourceSession is the explicit bind used by the resource CLI and other
+// composition callers. Root is the product/install prefix (config and
+// resource_state). EnvFiles maps "protenix" / "pxdesign" to an already-
+// substituted runtime env file. Empty fields fall back to ExecutableDir and
+// the historical <runtime>/conf/<kind>.env guess.
+type ResourceSession struct {
+	Root     string
+	EnvFiles map[string]string
+}
+
 func ConfiguredResourceSets() map[string]*bb_resource.Config {
+	sets, errs := BindResourceSets(ResourceSession{})
+	if sets == nil {
+		return nil
+	}
+	for id, err := range errs {
+		if err != nil {
+			sets[id] = nil
+		}
+	}
+	return sets
+}
+
+func BindResourceSets(sess ResourceSession) (map[string]*bb_resource.Config, map[string]error) {
 	sets := map[string]*bb_resource.Config{}
+	errs := map[string]error{}
 	if GlobalConfig == nil || GlobalConfig.CliCfg == nil {
-		return sets
+		return sets, errs
 	}
 	c := GlobalConfig.CliCfg
 	if c.Protenix != nil {
@@ -30,9 +55,13 @@ func ConfiguredResourceSets() map[string]*bb_resource.Config {
 	if c.PXDesign != nil {
 		sets["pxdesign.preview"] = c.PXDesign.Resources
 	}
-	root, err := bb_app_path.ExecutableDir()
-	if err != nil {
-		return nil
+	root := sess.Root
+	if root == "" {
+		var err error
+		root, err = bb_app_path.ExecutableDir()
+		if err != nil {
+			return nil, map[string]error{"": err}
+		}
 	}
 	for id, r := range sets {
 		var binary string
@@ -57,18 +86,35 @@ func ConfiguredResourceSets() map[string]*bb_resource.Config {
 				continue
 			}
 		}
-		compiled, err := bb_runtime_resource.Compile(kind, binary, root, extra, r)
+		bind := bb_runtime_resource.Bind{}
+		if sess.EnvFiles != nil {
+			bind.EnvFile = sess.EnvFiles[kind]
+		}
+		if bind.EnvFile == "" {
+			// Default env is a function of the session root, not the coordinator
+			// binary directory. That lets install/runtime pass only --root.
+			candidate := filepath.Join(root, "runtime", kind, "conf", kind+".env")
+			if _, statErr := os.Stat(candidate); statErr == nil {
+				bind.EnvFile = candidate
+			}
+		}
+		compiled, err := bb_runtime_resource.CompileWith(kind, binary, root, extra, r, bind)
 		if err != nil {
 			sets[id] = nil
+			errs[id] = err
 		} else {
 			sets[id] = compiled
 		}
 	}
-	return sets
+	return sets, errs
 }
 
 // VerifyResourceRuntime is used only by the official wrapper's read-only verify.
 func VerifyResourceRuntime(id string) error {
+	return VerifyResourceRuntimeAt(id, "")
+}
+
+func VerifyResourceRuntimeAt(id, root string) error {
 	if GlobalConfig == nil || GlobalConfig.CliCfg == nil {
 		return bb_resource.ErrSetUnavailable
 	}
@@ -93,14 +139,18 @@ func VerifyResourceRuntime(id string) error {
 	default:
 		return bb_runtime_resource.ErrUnsupported
 	}
-	root, err := bb_app_path.ExecutableDir()
-	if err != nil {
+	var err error
+	if root, err = resourceRootOrExecutable(root); err != nil {
 		return err
 	}
 	return bb_runtime_resource.ValidateInstalled(kind, binary, root)
 }
 
 func VerifyResourceRuntimeBinding(id, path string) error {
+	return VerifyResourceRuntimeBindingAt(id, path, "")
+}
+
+func VerifyResourceRuntimeBindingAt(id, path, root string) error {
 	if GlobalConfig == nil || GlobalConfig.CliCfg == nil {
 		return bb_resource.ErrSetUnavailable
 	}
@@ -123,8 +173,8 @@ func VerifyResourceRuntimeBinding(id, path string) error {
 	default:
 		return bb_runtime_resource.ErrUnsupported
 	}
-	root, err := bb_app_path.ExecutableDir()
-	if err != nil {
+	var err error
+	if root, err = resourceRootOrExecutable(root); err != nil {
 		return err
 	}
 	expected, err := bb_resource.CanonicalPath(root, binary)
@@ -139,4 +189,11 @@ func VerifyResourceRuntimeBinding(id, path string) error {
 		return bb_runtime_resource.ErrUnsupported
 	}
 	return nil
+}
+
+func resourceRootOrExecutable(root string) (string, error) {
+	if root != "" {
+		return root, nil
+	}
+	return bb_app_path.ExecutableDir()
 }

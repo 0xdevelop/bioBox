@@ -46,7 +46,7 @@ unzip pxdesign_linux_arm64_release_v*.zip && cd pxdesign
 - 用即将运行服务的普通用户执行安装脚本。不要用纯 root 登录安装。不自动创建专用用户。
 - NVIDIA 驱动与 CUDA 13 工具链（`nvidia-smi`、`nvcc`，默认 `CUDA_HOME=/usr/local/cuda-13.0`）。这些系统级依赖不能打进包：`./check_host_env.sh`（默认只检测）缺项时打印当前架构的官方指令并以非 0 退出，不会自动 `apt`。linux_amd64 与 linux_arm64（GB10 / DGX Spark 用 NVIDIA sbsa 源）指令不同。
 - uv 与 Python 3.14 不是“主机必须先装好”的硬前提。`./check_host_env.sh install`（安装菜单选项 1 开始时也会调用）若缺失，会按 [uv 官方方式](https://docs.astral.sh/uv/getting-started/installation/)装到用户前缀；不用 root 装 uv，也不伪造 uv 的 apt 包。也可用 `UV=/path/to/uv` 指定已有二进制。
-- 公网访问用于 uv/pip 创建 Python 环境。权重默认使用明确本地内容 pin，且默认关闭下载。
+- 公网访问用于 uv/pip 创建 Python 环境。权重默认使用明确本地内容 pin，且默认关闭下载。安装脚本以 `--root "$BIOBOX_PREFIX"` 和已替换的 `PROTENIX_ENV_FILE` / `PXDESIGN_ENV_FILE` 组合调用同一套 `resource status` / `resource prepare`；状态与 `conf/config.yaml` 落在安装前缀。缺权重时失败原因是 `download_disabled` 或待确认，并列出文件路径，而不是 `unsupported`。该步可重跑。详见 [计算套件](suites.md#资源准备入口)。
 
 ### 安装
 

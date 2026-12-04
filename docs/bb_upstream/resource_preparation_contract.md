@@ -4,6 +4,9 @@
 
 # 资源准备 / 推理启动门禁：契约与首个实现里程碑
 
+现行入口（独立与组合调用同一套环节、`--root` / `--env-file`、`misconfigured` 与 `download_disabled` 的区分）以 [资源矩阵：单一配置族与最小入口](upstream_resource_matrix.md#单一配置族与最小入口) 和 [计算套件：资源准备入口](../dev/suites.md#资源准备入口) 为准。以下为历史里程碑正文，其中“只读 executableDir、无明确根参数”等描述已被上述入口取代。
+
+
 时间：2026-11-23 12:36 UTC+8。当前为本地未提交实现，不是正式产品验收完成。
 保留现有 README 与 acceptance_plan_official_assets_v0.0.2.md 未提交改动；不改 build_srcs、受保护配置、systemd，不安装、不跑 GPU，不下载真实权重。
 

@@ -25,6 +25,8 @@ type Snapshot struct {
 	Bytes     int64     `json:"downloaded_bytes"`
 	Total     int64     `json:"total_bytes"`
 	UpdatedAt time.Time `json:"updated_at"`
+	Detail    string    `json:"detail,omitempty"`
+	Missing   []string  `json:"missing,omitempty"`
 }
 
 var ErrPreparationFailed = errors.New("resource preparation failed; inspect source availability and local IO permissions")
@@ -99,6 +101,7 @@ func (c Controller) Status(ctx context.Context, id string) (Snapshot, error) {
 	s := Snapshot{Set: id, State: "unsupported", UpdatedAt: time.Now().UTC()}
 	cfg, token, err := c.selected(id)
 	if err != nil {
+		s.Detail = err.Error()
 		return s, err
 	}
 	s.Token = token
@@ -131,17 +134,21 @@ func (c Controller) Status(ctx context.Context, id string) (Snapshot, error) {
 		return s, e
 	}
 	all := true
+	var missing []string
 	for i, f := range cfg.Files {
 		if err = verifyWithIdentity(ctx, f.Path, f, identityStampLoc{Root: c.Root, Token: token}); err != nil {
 			if !os.IsNotExist(err) {
 				s.State = "invalid"
+				s.Detail = err.Error()
 				return s, err
 			}
 			all = false
 			s.File = i
+			missing = append(missing, f.Path)
 			continue
 		}
 	}
+	s.Missing = missing
 	if all {
 		s.State = "ready"
 		return s, nil
@@ -149,6 +156,7 @@ func (c Controller) Status(ctx context.Context, id string) (Snapshot, error) {
 	s.State = "awaiting_confirmation"
 	if !cfg.Download.DownloadEnabled {
 		s.State = "download_disabled"
+		s.Detail = FormatNotReady(s)
 		return s, nil
 	}
 	var saved Snapshot

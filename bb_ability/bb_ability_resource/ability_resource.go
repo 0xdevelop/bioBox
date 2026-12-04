@@ -12,12 +12,24 @@ import (
 	"github.com/0xdevelop/bioBox/bb_common/bb_resource"
 	"github.com/0xdevelop/bioBox/bb_config"
 	"github.com/0xdevelop/bioBox/bb_storage"
+	"os"
 	"sort"
 )
 
-func controller() (bb_resource.Controller, error) {
+func controller() (bb_resource.Controller, map[string]error, error) {
 	root, err := bb_app_path.ExecutableDir()
-	return bb_resource.Controller{Root: root, Sets: bb_config.ConfiguredResourceSets()}, err
+	if err != nil {
+		return bb_resource.Controller{}, nil, err
+	}
+	sess := bb_config.ResourceSession{Root: root, EnvFiles: map[string]string{}}
+	if v := os.Getenv("PROTENIX_ENV_FILE"); v != "" {
+		sess.EnvFiles["protenix"] = v
+	}
+	if v := os.Getenv("PXDESIGN_ENV_FILE"); v != "" {
+		sess.EnvFiles["pxdesign"] = v
+	}
+	sets, errs := bb_config.BindResourceSets(sess)
+	return bb_resource.Controller{Root: root, Sets: sets}, errs, nil
 }
 
 // requireAdminForPrepare：Worker 按任务属主当前库内 role 复核，属主已被降权则拒绝；同步直调仍用在线身份。
@@ -52,9 +64,12 @@ func Status(ctx context.Context, input interface{}) (interface{}, error) {
 	if !ok {
 		return nil, bb_api_error_code.ErrInvalidArguments
 	}
-	c, err := controller()
+	c, errs, err := controller()
 	if err != nil {
 		return nil, err
+	}
+	if bindErr := errs[id]; bindErr != nil {
+		return bb_resource.MisconfiguredSnapshot(id, bindErr), bindErr
 	}
 	return c.Status(ctx, id)
 }
@@ -74,9 +89,12 @@ func Prepare(ctx context.Context, input interface{}) (interface{}, error) {
 	if !ok || len(token) != 64 {
 		return nil, bb_resource.ErrConfirmationRequired
 	}
-	c, err := controller()
+	c, errs, err := controller()
 	if err != nil {
 		return nil, err
+	}
+	if bindErr := errs[id]; bindErr != nil {
+		return bb_resource.MisconfiguredSnapshot(id, bindErr), bindErr
 	}
 	return c.Prepare(ctx, id, token)
 }
@@ -88,7 +106,11 @@ func Sets(ctx context.Context, input interface{}) (interface{}, error) {
 	if !ok || !bb_api_auth_common.HasNoUnknownKeys(params) {
 		return nil, bb_api_error_code.ErrInvalidArguments
 	}
-	configured := bb_config.ConfiguredResourceSets()
+	c, _, err := controller()
+	if err != nil {
+		return nil, err
+	}
+	configured := c.Sets
 	ids := make([]string, 0, len(configured))
 	for id, cfg := range configured {
 		if cfg != nil && cfg.Enabled {

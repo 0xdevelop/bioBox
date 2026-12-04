@@ -63,7 +63,7 @@ cli_cfg:
           size: 0 # HEAD不可用/无长度时，必须给可信正长度，方可安全单流GET
 ```
 
-- 正常 CLI：`./protenix_service resource status protenix.v1`；`resource prepare protenix.v1` 只在真实 TTY 提示 yes/no，无 TTY 返回待确认而不读 stdin；明确的 `--confirm <status指纹>` 只批准该集合。支持 SIGINT/SIGTERM 取消；不启动服务/数据库/systemd。
+- 正常 CLI：`bioBox resource --root <产品前缀> --env-file <已替换 env> status protenix.v1`（也可用 `BIOBOX_PREFIX` 与 `PROTENIX_ENV_FILE` / `PXDESIGN_ENV_FILE`）。已安装且二进制就在前缀内时，可不传 `--root`。`resource prepare` 只在真实 TTY 提示 yes/no，无 TTY 返回待确认而不读 stdin；明确的 `--confirm <status指纹>` 只批准该集合。`@PREFIX@` 未替换是 `misconfigured`，缺本地 pin 且默认关闭下载是 `download_disabled`，不要再收成 `unsupported`。支持 SIGINT/SIGTERM 取消；不启动服务/数据库/systemd。现行入口说明见 [计算套件](../dev/suites.md#资源准备入口)。
 - API 继续使用统一 tools/call、既有 Bearer 鉴权：resource.status 同步只读；resource.prepare 携 set + confirmation_token，沿用现有持久异步任务；task.get 管任务生命周期，resource.status 管下载字节快照，互不冒充进度。
 - 正确顺序：先 status → 用户确认所指集合 → prepare 返回 task_id → status / task.get → ready → 正常 protenix / pxdesign 请求。缺权重的直接推理不会悄悄下载，也不改 task 状态机冒充挂起；原推理任务可能明确失败，确认准备后需重新提交推理请求，不会暗中自动重跑科学计算。
 - 对受管默认路径，nil/disabled/空 manifest 不再放行。准备完成后仍要验证完整清单、允许的调用条件、被审阅的运行时源码，再启动 CLI。配置任意外部 executable 只能获得其显式通用 manifest 门禁，**不属于官方 Python profile 的完整性/防自动下载证明**。

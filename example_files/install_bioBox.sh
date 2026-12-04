@@ -245,7 +245,7 @@ function runtime_cmd() {
     shift
     local prefix_var
     prefix_var="$(echo "${app}" | tr 'a-z' 'A-Z')_PREFIX"
-    as_owner env "${prefix_var}=${RUNTIME_DIR}/${app}" bash "${SCRIPT_DIR}/runtime/${app}/install_${app}.sh" "$@"
+    as_owner env "${prefix_var}=${RUNTIME_DIR}/${app}" BIOBOX_PREFIX="${APP_DIR}" bash "${SCRIPT_DIR}/runtime/${app}/install_${app}.sh" "$@"
 }
 
 function runtime_installed() {

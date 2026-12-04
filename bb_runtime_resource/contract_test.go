@@ -83,3 +83,124 @@ func TestRoleManifestFollowsSingleConfiguredRootValue(t *testing.T) {
 	// Digests above are deliberately invalid: compilation binds paths, whereas
 	// Preparer/Controller must reject them. No model checksum is invented here.
 }
+
+func officialProtenixCfg() *bb_resource.Config {
+	cfg := &bb_resource.Config{Enabled: true, Download: bb_resource.Options{DownloadEnabled: false}}
+	for _, id := range []string{"ccd_components_file", "ccd_components_rdkit_mol_file", "pdb_cluster_file", "obsolete_release_data_csv", "model"} {
+		cfg.Files = append(cfg.Files, bb_resource.File{ID: id, SHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"})
+	}
+	return cfg
+}
+
+func officialPXDesignCfg() *bb_resource.Config {
+	cfg := &bb_resource.Config{Enabled: true, Download: bb_resource.Options{DownloadEnabled: false}}
+	for _, id := range []string{"ccd_components_file", "ccd_components_rdkit_mol_file", "pdb_cluster_file", "model", "protenix_base_default_v0.5.0.pt", "protenix_mini_default_v0.5.0.pt", "protenix_mini_tmpl_v0.5.0.pt", "af2_model_1", "af2_model_1_ptm", "mpnn_ca", "mpnn_bb"} {
+		cfg.Files = append(cfg.Files, bb_resource.File{ID: id, SHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"})
+	}
+	return cfg
+}
+
+func TestCompileDoesNotTreatUnresolvedPrefixAsSuccess(t *testing.T) {
+	app, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefix := filepath.Join(app, "runtime/protenix")
+	if err = os.MkdirAll(filepath.Join(prefix, "conf"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(prefix, "conf/protenix.env"), []byte("PROTENIX_ROOT_DIR=@PREFIX@/data\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	binary := filepath.Join(prefix, "bin/protenix-run")
+	_, err = Compile("protenix", binary, app, nil, officialProtenixCfg())
+	if !errors.Is(err, ErrUnresolvedPrefix) {
+		t.Fatalf("unresolved @PREFIX@ must not compile: %v", err)
+	}
+}
+
+func TestCompileUsesExplicitSubstitutedEnvNotPackageTemplate(t *testing.T) {
+	app, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkg := filepath.Join(app, "unpack", "runtime/protenix")
+	installed := filepath.Join(app, "prefix", "runtime/protenix")
+	for _, dir := range []string{filepath.Join(pkg, "conf"), filepath.Join(installed, "conf"), filepath.Join(pkg, "bin"), filepath.Join(installed, "bin")} {
+		if err = os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = os.WriteFile(filepath.Join(pkg, "conf/protenix.env"), []byte("PROTENIX_ROOT_DIR=@PREFIX@/data\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	data := filepath.Join(installed, "data")
+	if err = os.WriteFile(filepath.Join(installed, "conf/protenix.env"), []byte("PROTENIX_ROOT_DIR="+data+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	pkgBinary := filepath.Join(pkg, "bin/protenix-run")
+	_, err = Compile("protenix", pkgBinary, filepath.Join(app, "unpack"), nil, officialProtenixCfg())
+	if !errors.Is(err, ErrUnresolvedPrefix) {
+		t.Fatalf("package template must stay rejected: %v", err)
+	}
+	compiled, err := CompileWith("protenix", pkgBinary, filepath.Join(app, "unpack"), nil, officialProtenixCfg(), Bind{EnvFile: filepath.Join(installed, "conf/protenix.env")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(data, "checkpoint/protenix_base_default_v1.0.0.pt")
+	found := false
+	for _, f := range compiled.Files {
+		if f.ID == "model" {
+			found = true
+			if f.Path != want {
+				t.Fatalf("model path=%s want=%s", f.Path, want)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("model role missing")
+	}
+}
+
+func TestCompilePXDesignUsesExplicitSubstitutedEnv(t *testing.T) {
+	app, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkg := filepath.Join(app, "unpack", "runtime/pxdesign")
+	installed := filepath.Join(app, "prefix", "runtime/pxdesign")
+	for _, dir := range []string{filepath.Join(pkg, "conf"), filepath.Join(installed, "conf")} {
+		if err = os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = os.WriteFile(filepath.Join(pkg, "conf/pxdesign.env"), []byte("PXDESIGN_DATA=@PREFIX@/data\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	data := filepath.Join(installed, "data")
+	if err = os.WriteFile(filepath.Join(installed, "conf/pxdesign.env"), []byte("PXDESIGN_DATA="+data+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	binary := filepath.Join(pkg, "bin/pxdesign-run")
+	_, err = Compile("pxdesign", binary, filepath.Join(app, "unpack"), nil, officialPXDesignCfg())
+	if !errors.Is(err, ErrUnresolvedPrefix) {
+		t.Fatalf("package template must stay rejected: %v", err)
+	}
+	compiled, err := CompileWith("pxdesign", binary, filepath.Join(app, "unpack"), nil, officialPXDesignCfg(), Bind{EnvFile: filepath.Join(installed, "conf/pxdesign.env")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(data, "release_data/checkpoint/pxdesign_v0.1.0.pt")
+	found := false
+	for _, f := range compiled.Files {
+		if f.ID == "model" {
+			found = true
+			if f.Path != want {
+				t.Fatalf("model path=%s want=%s", f.Path, want)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("pxdesign model role missing")
+	}
+}

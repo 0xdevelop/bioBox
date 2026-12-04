@@ -4,7 +4,7 @@
 
 ## 服务入口
 
-`main.go`、`resource_cmd.go`、`config_path.go` 是 Go 服务入口。`resource` 子命令在缺配置时生成缺省文件。debug 读当前工作目录下的示例配置，test/release 读 `setupApp` 选出的可执行文件目录中的配置。详见 [调试手册](debug.md)。
+`main.go`、`resource_cmd.go`、`config_path.go` 是 Go 服务入口。`resource` 子命令在缺配置时于 `--root`（或 `BIOBOX_PREFIX`，否则可执行文件目录）下生成缺省 `conf/config.yaml`。debug 读当前工作目录下的示例配置，test/release 读 `setupApp` 选出的可执行文件目录中的配置。资源准备入口见 [计算套件](suites.md#资源准备入口)。详见 [调试手册](debug.md)。
 
 ## bb_ability
 

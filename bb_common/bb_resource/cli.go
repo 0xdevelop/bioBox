@@ -13,7 +13,7 @@ import (
 // --confirm TOKEN is explicit scoped consent; redirected stdin never prompts.
 func RunCLI(ctx context.Context, c Controller, args []string, in io.Reader, out, stderr io.Writer, interactive bool) int {
 	if len(args) < 2 {
-		fmt.Fprintln(stderr, "usage: resource status|verify|prepare SET [--confirm TOKEN]")
+		fmt.Fprintln(stderr, "usage: resource status|verify|prepare SET [--confirm TOKEN] [--root DIR] [--env-file FILE] [--config FILE]")
 		return 2
 	}
 	action, id := args[0], args[1]
@@ -31,7 +31,7 @@ func RunCLI(ctx context.Context, c Controller, args []string, in io.Reader, out,
 	status, err := c.Status(ctx, id)
 	if err != nil {
 		json.NewEncoder(out).Encode(status)
-		fmt.Fprintln(stderr, "resource unavailable: inspect configured manifest/integrity; no download attempted")
+		fmt.Fprintln(stderr, FormatNotReady(status))
 		return 1
 	}
 	if action == "verify" {
@@ -46,6 +46,9 @@ func RunCLI(ctx context.Context, c Controller, args []string, in io.Reader, out,
 	if action == "status" || status.State == "ready" {
 		if err = json.NewEncoder(out).Encode(status); err != nil {
 			return 1
+		}
+		if action == "status" && status.State != "ready" {
+			fmt.Fprintln(stderr, FormatNotReady(status))
 		}
 		return 0
 	}
@@ -64,6 +67,7 @@ func RunCLI(ctx context.Context, c Controller, args []string, in io.Reader, out,
 	}
 	if token == "" {
 		json.NewEncoder(out).Encode(status)
+		fmt.Fprintln(stderr, FormatNotReady(status))
 		return 3
 	}
 	// Observable bytes are streamed on stderr, never inference task progress.
@@ -81,7 +85,14 @@ func RunCLI(ctx context.Context, c Controller, args []string, in io.Reader, out,
 		return 1
 	}
 	if err != nil {
-		fmt.Fprintln(stderr, "resource preparation did not complete; no inference started")
+		if status.State == "download_disabled" || status.State == "misconfigured" {
+			fmt.Fprintln(stderr, FormatNotReady(status))
+		} else {
+			fmt.Fprintln(stderr, "resource preparation did not complete; no inference started")
+			if status.Detail != "" {
+				fmt.Fprintln(stderr, status.Detail)
+			}
+		}
 		return 1
 	}
 	return 0

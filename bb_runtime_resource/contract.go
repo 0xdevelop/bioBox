@@ -12,6 +12,16 @@ import (
 
 var ErrUnsupported = errors.New("runtime resource branch unsupported; Python was not started")
 
+// ErrUnresolvedPrefix is returned when a runtime env still contains the install
+// placeholder @PREFIX@. This is a configuration error, not an unsupported set.
+var ErrUnresolvedPrefix = errors.New("unresolved runtime prefix placeholder")
+
+// Bind names the already-substituted runtime env. An empty EnvFile keeps the
+// historical default: <RuntimeRoot(binary, root)>/conf/<kind>.env.
+type Bind struct {
+	EnvFile string
+}
+
 func RuntimeRoot(binary, root string) (string, error) {
 	p, err := bb_resource.CanonicalPath(root, binary)
 	if err != nil {
@@ -19,8 +29,41 @@ func RuntimeRoot(binary, root string) (string, error) {
 	}
 	return filepath.Dir(filepath.Dir(p)), nil
 }
+func resolveRuntimeEnv(kind, binary, root string, bind Bind) (prefix, envFile string, err error) {
+	if bind.EnvFile != "" {
+		envFile, err = bb_resource.Resolve(root, bind.EnvFile)
+		if err != nil {
+			return "", "", err
+		}
+		if _, err = os.Stat(envFile); err != nil {
+			return "", "", fmt.Errorf("runtime env file not found: %s", envFile)
+		}
+		if filepath.Base(envFile) == kind+".env" && filepath.Base(filepath.Dir(envFile)) == "conf" {
+			prefix = filepath.Dir(filepath.Dir(envFile))
+			return prefix, envFile, nil
+		}
+		if binary != "" {
+			prefix, err = RuntimeRoot(binary, root)
+			if err != nil {
+				return "", "", err
+			}
+			return prefix, envFile, nil
+		}
+		return filepath.Dir(filepath.Dir(envFile)), envFile, nil
+	}
+	prefix, err = RuntimeRoot(binary, root)
+	if err != nil {
+		return "", "", err
+	}
+	return prefix, filepath.Join(prefix, "conf", kind+".env"), nil
+}
+
 func values(kind, binary, root string) (map[string]string, error) {
-	prefix, err := RuntimeRoot(binary, root)
+	return valuesWith(kind, binary, root, Bind{})
+}
+
+func valuesWith(kind, binary, root string, bind Bind) (map[string]string, error) {
+	prefix, envFile, err := resolveRuntimeEnv(kind, binary, root, bind)
 	if err != nil {
 		return nil, err
 	}
@@ -31,9 +74,12 @@ func values(kind, binary, root string) (map[string]string, error) {
 	} else {
 		vals["PXDESIGN_DATA"] = filepath.Join(prefix, "data")
 	}
-	in, err := os.Open(filepath.Join(prefix, "conf", kind+".env"))
+	in, err := os.Open(envFile)
 	if err != nil && !os.IsNotExist(err) {
 		return nil, err
+	}
+	if err != nil && os.IsNotExist(err) && bind.EnvFile != "" {
+		return nil, fmt.Errorf("runtime env file not found: %s", envFile)
 	}
 	if in != nil {
 		defer in.Close()
@@ -61,7 +107,7 @@ func values(kind, binary, root string) (map[string]string, error) {
 				continue
 			}
 			if strings.Contains(value, "@PREFIX@") {
-				return nil, errors.New("unresolved runtime prefix placeholder")
+				return nil, fmt.Errorf("%w: %s still contains @PREFIX@; pass --env-file or PROTENIX_ENV_FILE/PXDESIGN_ENV_FILE pointing at the already-substituted env", ErrUnresolvedPrefix, envFile)
 			}
 
 			vals[key] = value
@@ -95,7 +141,11 @@ func values(kind, binary, root string) (map[string]string, error) {
 // Required is a finite pinned profile. Conditional MSA/template/ESM/PTX modes
 // remain unsupported; no guessed hashes or downloads are added here.
 func Required(kind, binary, root string) ([]string, error) {
-	vals, err := values(kind, binary, root)
+	return RequiredWith(kind, binary, root, Bind{})
+}
+
+func RequiredWith(kind, binary, root string, bind Bind) ([]string, error) {
+	vals, err := valuesWith(kind, binary, root, bind)
 	if err != nil {
 		return nil, err
 	}
@@ -134,6 +184,10 @@ func Required(kind, binary, root string) ([]string, error) {
 	return files, nil
 }
 func ValidateManifest(kind, binary, root string, extra map[string]string, cfg *bb_resource.Config) error {
+	return ValidateManifestWith(kind, binary, root, extra, cfg, Bind{})
+}
+
+func ValidateManifestWith(kind, binary, root string, extra map[string]string, cfg *bb_resource.Config, bind Bind) error {
 	if cfg == nil || !cfg.Enabled || len(cfg.Files) == 0 {
 		return bb_resource.ErrSetUnavailable
 	}
@@ -147,7 +201,7 @@ func ValidateManifest(kind, binary, root string, extra map[string]string, cfg *b
 			return fmt.Errorf("owned resource path %s belongs in runtime conf, not inherited env", k)
 		}
 	}
-	want, err := Required(kind, binary, root)
+	want, err := RequiredWith(kind, binary, root, bind)
 	if err != nil {
 		return err
 	}
@@ -223,13 +277,17 @@ func parseLiteral(value string) (string, error) {
 // Compile binds stable instance resource IDs to runtime-conf roots. Changing one
 // .env root value redirects the whole family without repeating every file path.
 func Compile(kind, binary, root string, extra map[string]string, cfg *bb_resource.Config) (*bb_resource.Config, error) {
+	return CompileWith(kind, binary, root, extra, cfg, Bind{})
+}
+
+func CompileWith(kind, binary, root string, extra map[string]string, cfg *bb_resource.Config, bind Bind) (*bb_resource.Config, error) {
 	if cfg == nil || !cfg.Enabled || len(cfg.Files) == 0 {
 		return nil, bb_resource.ErrSetUnavailable
 	}
 	cloned := *cfg
 	cloned.Files = append([]bb_resource.File(nil), cfg.Files...)
 	if filepath.Base(binary) == kind+"-run" {
-		required, err := Required(kind, binary, root)
+		required, err := RequiredWith(kind, binary, root, bind)
 		if err != nil {
 			return nil, err
 		}
@@ -285,7 +343,7 @@ func Compile(kind, binary, root string, extra map[string]string, cfg *bb_resourc
 			cloned.Files[i].Path = path
 		}
 	}
-	if err := ValidateManifest(kind, binary, root, extra, &cloned); err != nil {
+	if err := ValidateManifestWith(kind, binary, root, extra, &cloned, bind); err != nil {
 		return nil, err
 	}
 	return &cloned, nil

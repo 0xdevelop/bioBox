@@ -146,10 +146,51 @@ case "${SRC_MODE}" in copy|git) ;; *) die "invalid PXDESIGN_SRC_MODE: ${SRC_MODE
 
 DATA="${PXDESIGN_DATA:-${PREFIX}}"
 if [[ -n "${WEIGHTS_REUSE_FROM:-}" ]]; then die "WEIGHTS_REUSE_FROM is retired for managed preparation; configure existing paths or a directory symlink (no copy)"; fi
+
+prepare_managed_resources() {
+  local set_id="$1"
+  local native="${ROOT}/../../bioBox"
+  [[ -x "${native}" ]] || die "integrated native resource coordinator missing; no weight download attempted"
+  local args=(resource)
+  if [[ -n "${BIOBOX_PREFIX:-}" ]]; then
+    args+=(--root "${BIOBOX_PREFIX}")
+  fi
+  local env_file="${ENV_FILE:-}"
+  if [[ -z "${env_file}" ]]; then
+    case "${set_id}" in
+      protenix.*) env_file="${PROTENIX_ENV_FILE:-}" ;;
+      pxdesign.*) env_file="${PXDESIGN_ENV_FILE:-}" ;;
+    esac
+  fi
+  if [[ -n "${env_file}" && -f "${env_file}" ]]; then
+    args+=(--env-file "${env_file}")
+  fi
+  mkdir -p "${LOG_DIR}"
+  local status_rc=0
+  "${native}" "${args[@]}" status "${set_id}" > "${LOG_DIR}/resource_status.json" 2> "${LOG_DIR}/resource_status.err" || status_rc=$?
+  if [[ -s "${LOG_DIR}/resource_status.err" ]]; then
+    cat "${LOG_DIR}/resource_status.err" >&2
+  fi
+  if [[ -s "${LOG_DIR}/resource_status.json" ]]; then
+    cat "${LOG_DIR}/resource_status.json"
+  fi
+  if [[ ${status_rc} -eq 0 ]] && grep -q '"state":"ready"' "${LOG_DIR}/resource_status.json" 2>/dev/null; then
+    echo "${TAG} resources already ready: ${set_id}"
+    return 0
+  fi
+  if [[ ${status_rc} -ne 0 ]]; then
+    die "resource check failed for ${set_id} (rc=${status_rc}); pin the printed files or pass a substituted --env-file / PROTENIX_ENV_FILE / PXDESIGN_ENV_FILE. no Python CLI started"
+  fi
+  local prepare_rc=0
+  "${native}" "${args[@]}" prepare "${set_id}" || prepare_rc=$?
+  if [[ ${prepare_rc} -eq 0 ]]; then
+    return 0
+  fi
+  die "resources not ready for ${set_id} (rc=${prepare_rc}); place already-pinned files at the printed paths, or enable download in conf/config.yaml and rerun with --confirm. this step is rerunnable. no Python CLI started"
+}
+
 if [[ "${SKIP_WEIGHTS:-0}" != 1 ]]; then
-  NATIVE="${ROOT}/../../bioBox"
-  [[ -x "${NATIVE}" ]] || die "integrated native resource coordinator missing; no weight download attempted"
-  "${NATIVE}" resource prepare pxdesign.preview || die "resources not ready/confirmed; no Python CLI started"
+  prepare_managed_resources pxdesign.preview
 fi
 ENV_FILE="${PXDESIGN_ENV_FILE:-${PREFIX}/conf/pxdesign.env}"
 if [[ -f "${ENV_FILE}" ]]; then
