@@ -1,7 +1,7 @@
 <component name="ProjectRunConfigurationManager">
   <configuration default="false" name="bioBox-remote-debug" type="GoApplicationRunConfiguration" factoryName="Go Application">
     <module name="bioBox" />
-    <target name="certa@192.168.167.251:22" />
+    <target name="user@remote-host:22" />
     <working_directory value="$PROJECT_DIR$" />
     <kind value="PACKAGE" />
     <package value="github.com/0xdevelop/bioBox" />

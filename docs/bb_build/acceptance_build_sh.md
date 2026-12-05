@@ -22,7 +22,7 @@
 不触碰已校验的 `prefix/protenix`、`prefix/pxdesign`（安装前后 pip-freeze sha256 与 venv mtime 未变）。
 
 ```bash
-FRESH=/home/certa/workspace/protenix_build_fresh_prefix
+FRESH=/home/<user>/workspace/protenix_build_fresh_prefix
 mkdir -p "$FRESH"
 /usr/bin/time -f 'WALL=%e rc=%x' \
   env PREFIX_ROOT="$FRESH" WEIGHTS_REUSE_FROM="$PWD/prefix" ./build.sh all
@@ -48,7 +48,7 @@ PREFIX_ROOT="$FRESH" bash scripts/smoke_pxdesign.sh
 # cif_count=4  NO_ERR  gpu_max_util=96%
 ```
 
-临时目录验收后可删除：`rm -rf /home/certa/workspace/protenix_build_fresh_prefix`。
+临时目录验收后可删除：`rm -rf /home/<user>/workspace/protenix_build_fresh_prefix`。
 
 ## 既有 prefix 冒烟（复现入口已迁入 `scripts/`）
 

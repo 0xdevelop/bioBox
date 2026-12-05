@@ -4,7 +4,7 @@
 
 ## 1. 现场与来源
 
-- 工作面：spark-901f（`61b34569-fa83-425a-af44-0bbe47070ddf`），仓库 `/home/certa/workspace/protenix_build`。用户消息中的 `9B5CEB2F-7789-4451-ADC9-5293C5184F60` 不在已注册机器列表中，与 spark 不是同一台已登记主机，未在其上操作或克隆。
+- 工作面：acceptance-host（`61b34569-fa83-425a-af44-0bbe47070ddf`），仓库 `/home/<user>/workspace/protenix_build`。用户消息中的 `9B5CEB2F-7789-4451-ADC9-5293C5184F60` 不在已注册机器列表中，与 spark 不是同一台已登记主机，未在其上操作或克隆。
 - 修复前 HEAD 与 origin/main：`345fe16a1adb616761bced3a81f38323656e864f`；工作区干净；本地和远端均无 `v0.0.1` tag；此前获准的一次 publish **实际运行 0 次**。
 - 模板仓库当前 HEAD：`09058578159c03fdfbf4310cb5149364b4e39e17`。已核对 `git_tag.sh`、`build.sh`、`.github/workflows/release.yml` 三个 blob 与历史 `ce470b1b6bcc15735bc9e7d067c2d0f26bedbf98` 相同。
 - 模板 `git_tag.sh` 与实例 `protenix_service/git_tag.sh` 的 blob 同为 `fa69798f6c01d3675d2ac09614a62e52866145e8`，说明服务目录一直带着完整模板入口；偏离发生在**仓库根入口和工作流**，不是模板文件缺失。

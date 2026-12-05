@@ -8,13 +8,13 @@
 
 - 按 project_template_go `8c0c5e1` 移植：新增 `policy_cfg.task_lifecycle_timeout_enabled` 与 `cli_cfg.execute_timeout_enabled`，均为 bool、默认 `false`，示例配置写成显式 `false`。`false` 时忽略对应 seconds；`true` 时 seconds 必须为正整数（秒），`0` 或负数在配置加载时报错，不再用 `0` 暗示关闭或无限。整体超时从 `created_at` 起算，单次 Execute 超时从本次开始执行起算。当前行为不变（两项都是 `false`）。
 - 本机 `example_files/config_local.yaml` 未改（sha256 仍为 `684b906075c72cd76806cafd645bb7da9c6ac6b235550b5e77eaf15f0e31bf6c`），它不含这些字段，按缺省 `false` 正常加载。
-- 下节的用户级常驻部署未经用户同意，已撤除：`protenix_service.service` 已 `disable --now`，单元文件已删除并 `daemon-reload`，`/home/certa/.local/share/protenix_service` 已删除，`18001–18006` 不再监听。后续如需临时调试服务，二进制与配置放在本仓库顶层（gitignore 覆盖），用完即停并删除。
+- 下节的用户级常驻部署未经用户同意，已撤除：`protenix_service.service` 已 `disable --now`，单元文件已删除并 `daemon-reload`，`/home/<user>/.local/share/protenix_service` 已删除，`18001–18006` 不再监听。后续如需临时调试服务，二进制与配置放在本仓库顶层（gitignore 覆盖），用完即停并删除。
 
 # 已撤销的临时调试记录：用户级常驻部署（2026-11-16 21:15–21:17 Asia/Shanghai UTC+8）
 
 > 本节是已撤销的临时调试记录，不是正式部署。该部署未经用户同意，已于 2026-11-17 撤除；正式安装只走 `install_protenix_service.sh`（装到 `/protenix_service`），见上节与 `README.md`。
 
-当时的记录（仅留档）：这是用户级（非 root、非 `/etc`）release 常驻单元，安装前缀在 `/home/certa/.local/share/protenix_service`，**不是**官方 v2 推理、不是经本单元新跑的 GPU 任务，也不是生产级或 HA 声明。
+当时的记录（仅留档）：这是用户级（非 root、非 `/etc`）release 常驻单元，安装前缀在 `/home/<user>/.local/share/protenix_service`，**不是**官方 v2 推理、不是经本单元新跑的 GPU 任务，也不是生产级或 HA 声明。
 
 - 从 `c9cf591` 以 `mRunMode=release` 编译，工作目录读取 `conf/config.yaml`，不改本机 `example_files/config_local.yaml`（sha256 仍为 `684b906075c72cd76806cafd645bb7da9c6ac6b235550b5e77eaf15f0e31bf6c`）。
 - 只绑定 `127.0.0.1`：JSON-RPC `18001`、MCP `18002`、WebSocket `18004`、gRPC `18005`、frontend `18006`。release 不加载 test_ui，`18003` 无监听。
@@ -27,7 +27,7 @@
 
 本节补上此前仍缺的「官方 PXDesign 经 protenix_service HTTP 跑受控 preview 真 GPU 设计」。这是隔离 SQLite HTTP Bearer 夹具上的官方二进制 + 官方 `PDL1_quick_start.yaml` 证据，**不是** extended 长跑、官方 v2 推理、正式常驻 systemd 部署、模板 `policy/task` 通用超时重试，也不是科学质量或生产级声明。短脚本夹具不得冒充本轮官方推理。
 
-- 官方包装命令来自干净发布包 `pxdesign_linux_arm64_release_v0.0.1.zip`（commit `7d208afe5509`，dirty=0），安装到临时前缀 `/home/certa/pkg_accept_pxd_http/prefix`（约 37s），`WEIGHTS_REUSE_FROM` 硬链接复用仓库 `prefix/pxdesign` 权重，未改仓库 `prefix/` 或 `build_srcs`。入口：`/home/certa/pkg_accept_pxd_http/prefix/bin/pxdesign-run`，状态：可运行。未覆盖本机 `config_local.yaml`（sha256 仍为 `684b906075c72cd76806cafd645bb7da9c6ac6b235550b5e77eaf15f0e31bf6c`）。`execute_timeout_seconds` 保持 0。既有 ComfyUI（pid 3727191，队列空、利用率 0%）未结束。
+- 官方包装命令来自干净发布包 `pxdesign_linux_arm64_release_v0.0.1.zip`（commit `7d208afe5509`，dirty=0），安装到临时前缀 `/home/<user>/pkg_accept_pxd_http/prefix`（约 37s），`WEIGHTS_REUSE_FROM` 硬链接复用仓库 `prefix/pxdesign` 权重，未改仓库 `prefix/` 或 `build_srcs`。入口：`/home/<user>/pkg_accept_pxd_http/prefix/bin/pxdesign-run`，状态：可运行。未覆盖本机 `config_local.yaml`（sha256 仍为 `684b906075c72cd76806cafd645bb7da9c6ac6b235550b5e77eaf15f0e31bf6c`）。`execute_timeout_seconds` 保持 0。既有 ComfyUI（pid 3727191，队列空、利用率 0%）未结束。
 - 代码修复：官方 YAML 使用 `./examples/5o45.cif` 与 MSA 相对路径。`StageRelativeSidecars` 把这些资源拷到作业目录并保持原文路径，不改原文件。`task.artifacts` / `task.artifact` 只暴露 `output/` 与顶层 `run.log`，不再把暂存的 `examples/5o45.cif` 当成设计产物。
 - 第一次官方 HTTP 运行（19:20:21–19:21:55）：任务 `eb207db1-667d-4a18-88be-7e1895987656`，JSON-RPC 受理为 queued，Policy 认领后官方 `pxdesign-run pipeline --preset preview --N_sample 2 --N_max_runs 1` 在 GPU 上执行；墙钟 1m33.218s，`done/success`，输出 5 个 CIF、无 ERR，GPU 利用率峰值 96%、功耗峰值 50.25 W。属主隔离与缺凭证/伪造 `ptxk_` 拒绝已覆盖。当时取件仍可能先碰到暂存输入 `examples/5o45.cif`，不能当作设计产物已取回。
 - 修复后再跑（19:24 前后–19:26:14）：任务 `a5948988-9dbd-4ef8-9543-42588b4b79ed`，87.65s / 受理到完成 1m27.205s，`cif_count=4`、无 ERR。属主经 `task.artifacts` / `task.artifact` 取到 `output/design_outputs/PDL1_quick_start/orig_designed/rank_1.cif`（139419 字节，sha256 `af35fb5829c1306d23a78c79253e96c5e3b0e4eacbd9cbbb3689e1daa2504221`），内容不是输入靶标 5o45.cif。测试夹具关闭时 policy 有一条 `context canceled` 日志，是拆卸噪声，不是设计任务失败。`TestSQLiteHTTPOfficialPXDesignPreview` 两次均为 PASS。普通 `go test` 默认仍不跑模型。
@@ -131,7 +131,7 @@
 
 本节补上第四阶段「自包含调试页尚无 Linux 真浏览器点击证据」的缺口。这是短生命周期隔离夹具上的 Linux Google Chrome 点击证据，**不是**长期服务、GPU 预测、PXDesign HTTP 真任务，也不是 Playwright MCP / ego-browser，更不是生产级前端。
 
-- 浏览器层：仍无 `ego-browser`；spark-901f `~/.cursor/mcp.json` 仍只有 xjb-code，没有 Playwright MCP，未改该配置、未新装 MCP。本轮使用已安装的 Google Chrome 157.0.8103.38，经临时目录中的 `playwright-core` 以 headless、独立上下文驱动（`executablePath=/usr/bin/google-chrome-stable`），不使用用户 Chrome 配置目录。
+- 浏览器层：仍无 `ego-browser`；acceptance-host `~/.cursor/mcp.json` 仍只有 xjb-code，没有 Playwright MCP，未改该配置、未新装 MCP。本轮使用已安装的 Google Chrome 157.0.8103.38，经临时目录中的 `playwright-core` 以 headless、独立上下文驱动（`executablePath=/usr/bin/google-chrome-stable`），不使用用户 Chrome 配置目录。
 - 夹具：同一源 test_ui 处理器（`/flow_debug.html`、`/api/config`、`/api/proxy`）加上回环 JSON-RPC / MCP / WebSocket / gRPC，隔离 SQLite，经 User API 登录并签发 `ptxk_`（凭证文件权限 0600，验毕删除，未写入结果文件）。短脚本 CLI 复制官方 20 残基烟测 CIF（sha256 `19ce6300c6e452f512d120117376d6b22c58f768d83ad1483451c6d6f859f3ac`），不跑 GPU。
 - 第二次点击（收紧等待条件后）在页面上确认：同源启动并自动填入四协议地址；探测八个芯片全部成功（四种协议 Public `test` + 已填 key 的 `task.list`）；对已成功任务 `9dadad90-b3be-402b-846a-64007f415eed` 分别经 JSON-RPC / MCP / WebSocket / gRPC 跟踪并取件，每次列出 `output/pred.cif`（17899 字节）并绘制 168 个真实原子与 CA 描线，进度为后端上报 100；再经 MCP 提交新任务 `d7ddf46a-e407-4e63-a80f-223b4f6146cc`，跟进到 `run_status=done` / `process_status=success` / `progress=100`，产物目录对应该新 task_id，舞台再次解析 168 个原子。
 - 第一次点击的提交等待过宽，截图时新任务仍是 queued，舞台原子来自上一任务，该次提交证据作废，保留在 `result-first-pass-too-loose-wait.json`。
@@ -174,7 +174,7 @@
 - 页面按真实任务流调用 `protenix`（或显式选择的 `pxdesign`）→ `task.get` 轮询 → `task.artifacts` / `task.artifact`。进度条只显示后端 `progress`，CIF/PDB 原子只从取回的产物解析；没有原子就空着，不用随机点或动画百分比冒充计算。
 - 若页面位于 test_ui 同源，则经已有 `/api/proxy` 探测 JSON-RPC / MCP / WebSocket / gRPC（不改 API 端口 CORS，也不放宽门禁）。gRPC 无法在浏览器里直连。
 - 已测：`go test ./test_ui ./api/api_jsonRPC` 与 `go build` 退出码 0。`/api/config` 方法表包含 `protenix` / `pxdesign` / `task.get` / `task.artifacts` / `task.artifact`。产物读写仍以既有隔离 HTTP fixture 为准，本轮未再跑 GPU，未改 `config_local.yaml`，未启动长期服务。
-- 浏览器层：本机无 `ego-browser`；本自动化会话与 spark-901f 的 Cursor `mcp.json` 均未连接 Playwright MCP（仅有 xjb-code）。按 web-browser-debug，两层都不可用时不自行启动其他浏览器，也未新装 MCP。因此没有 Linux 真浏览器点击验收。
+- 浏览器层：本机无 `ego-browser`；本自动化会话与 acceptance-host 的 Cursor `mcp.json` 均未连接 Playwright MCP（仅有 xjb-code）。按 web-browser-debug，两层都不可用时不自行启动其他浏览器，也未新装 MCP。因此没有 Linux 真浏览器点击验收。
 - 未改 show_yeah、`build_srcs`、三仓或 Task 受理契约。PXDesign HTTP 真任务与 v2 runtime 仍未在本页重验；`version=v2` 不能当成 v2 跑通。
 
 ---
@@ -353,7 +353,7 @@ test_ui / frontend 本切片只验页面可打开，没有通过页面完成一�
 
 在不改 `build_srcs`、不改三仓与仓库 `prefix/`、不装 MySQL、不改 Task 契约、不跑 GPU 长预测的前提下，用 7d208af 干净发布包在临时前缀安装官方包装命令，并把 `cli_cfg.*.binary` 指到真实 `protenix-run` / `pxdesign-run`，直接调用 `Execute`。未改本机 `config_local.yaml`，未启动 systemd。桌面 Cursor worker 仍挂在既有仓库，不是本切片。
 
-发布包：`build/upload_tmp_dir/protenix_linux_arm64_release_v0.0.1.zip` 与同目录 `pxdesign_linux_arm64_release_v0.0.1.zip`（`BUILD_INFO.commit=7d208afe550972486b35985cb1de2a5377b85cf5`，`dirty=0`）。临时目录 `/home/certa/pkg_accept_cli`，`WEIGHTS_REUSE_FROM=/home/certa/workspace/protenix_build/prefix`。原始记录：`tmp/handoff-followup/phase3-service/official-cli-execute-result.txt`。开始时 GPU 利用率 0%，本机 ComfyUI 约 170MiB 驻留，未结束该进程。
+发布包：`build/upload_tmp_dir/protenix_linux_arm64_release_v0.0.1.zip` 与同目录 `pxdesign_linux_arm64_release_v0.0.1.zip`（`BUILD_INFO.commit=7d208afe550972486b35985cb1de2a5377b85cf5`，`dirty=0`）。临时目录 `/home/<user>/pkg_accept_cli`，`WEIGHTS_REUSE_FROM=/home/<user>/workspace/protenix_build/prefix`。原始记录：`tmp/handoff-followup/phase3-service/official-cli-execute-result.txt`。开始时 GPU 利用率 0%，本机 ComfyUI 约 170MiB 驻留，未结束该进程。
 
 ### 安装与帮助
 
@@ -442,9 +442,9 @@ test_ui / frontend 本切片只验页面可打开，没有通过页面完成一�
 # 第三阶段服务骨架验收（本切片）
 
 记录时间：2026-11-13 23:03 Asia/Singapore (UTC+8)  
-机器：spark-901f  
+机器：acceptance-host  
 基于父仓 `7d208afe550972486b35985cb1de2a5377b85cf5` 新增本目录与文档  
-模板仓：`/home/certa/workspace/project_template_go` 停在 `ebef2c695bf1d4667a92b54100f9f158bda6ce0d`，工作区干净，前缀仍为 `key_`。  
+模板仓：`/home/<user>/workspace/project_template_go` 停在 `ebef2c695bf1d4667a92b54100f9f158bda6ce0d`，工作区干净，前缀仍为 `key_`。  
 本切片未改 `build_srcs`、未改三仓、未跑 GPU、未安装 MySQL。
 
 原始命令输出在被忽略目录：`tmp/handoff-followup/phase3-service/`。
@@ -452,14 +452,14 @@ test_ui / frontend 本切片只验页面可打开，没有通过页面完成一�
 ## 实例化
 
 - 禁止从 GitHub `main` 浅克隆。将模板 `new_project.sh` 复制到 `tmp/handoff-followup/phase3-service/new_project_local.sh`，改为从本地模板仓按钉定提交复制。
-- 在空目录 `/home/certa/workspace/protenix_build/protenix_service/` 执行（事先不放 LICENSE/README，避免脚本误用父仓文件）：
+- 在空目录 `/home/<user>/workspace/protenix_build/protenix_service/` 执行（事先不放 LICENSE/README，避免脚本误用父仓文件）：
 
 ```bash
 bash tmp/handoff-followup/phase3-service/new_project_local.sh github.com/0xdevelop/protenix_service ptxk_
 ```
 
 - 退出码 0。独立 module：`github.com/0xdevelop/protenix_service`。`APIKeyPrefix = "ptxk_"`。服务目录无第二份 LICENSE。实例化后模板仓仍干净、仍为 `key_`。
-- 工具链：`GOTOOLCHAIN=auto`，入口 `/home/certa/workspace/_gotoolchain_go125/go/bin/go`（1.25.3，按 go.mod 拉 1.26.10）；`protoc` 与插件复用模板仓 `tmp/handoff-acceptance/tools/`，未新装系统包。
+- 工具链：`GOTOOLCHAIN=auto`，入口 `/home/<user>/workspace/_gotoolchain_go125/go/bin/go`（1.25.3，按 go.mod 拉 1.26.10）；`protoc` 与插件复用模板仓 `tmp/handoff-acceptance/tools/`，未新装系统包。
 
 ## 构建
 
@@ -469,7 +469,7 @@ bash tmp/handoff-followup/phase3-service/new_project_local.sh github.com/0xdevel
 - `./gen_frontend.sh` 退出码 0（官方脚本 + 本机 Bun 1.4.4）
 - `./gen_test_ui.sh` 退出码 0
 - `./gen_api_docs.sh` 退出码 0，写出 21 个方法；`docs/api_methods.md` 含 `# 7. protenix`、`# 8. pxdesign`，版本/模型/preset/输入输出在 arguments / InputSchema，没有 `/v1/protenix` 这类路径
-- `go build -o protenix_service .` 退出码 0，二进制 `/home/certa/workspace/protenix_build/protenix_service/protenix_service`（已忽略，不提交）
+- `go build -o protenix_service .` 退出码 0，二进制 `/home/<user>/workspace/protenix_build/protenix_service/protenix_service`（已忽略，不提交）
 
 参数名对齐本机 CLI 帮助：`tmp/handoff-followup/phase3-service/protenix-pred-help.txt`（`LAYERNORM_TYPE=torch` 调用 prefix venv）、同目录 `pxdesign-pipeline-help.txt`。
 

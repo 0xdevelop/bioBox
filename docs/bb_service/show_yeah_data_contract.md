@@ -29,7 +29,7 @@
 
 本机证据目录（不作为产品硬编码路径）：
 
-`/home/certa/workspace/protenix_build/tmp/handoff-followup/phase3-service/sqlite-http-official-20261114/`
+`/home/<user>/workspace/protenix_build/tmp/handoff-followup/phase3-service/sqlite-http-official-20261114/`
 
 其中 `result-manifest.json` 枚举真实 CIF 与置信度 JSON 的绝对路径，不含凭证。前端可导入该 CIF 做优先打样，并明确标注“真实引擎烟测结果”。临时证据可删除，不是生产数据存储契约。
 

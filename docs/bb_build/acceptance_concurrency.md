@@ -1,6 +1,6 @@
 # 并发验收
 
-在 spark-901f（GB10，统一内存 121GB，CUDA 13，Python 3.14）上实测。每个任务使用独立的输出目录和独立的 `TMPDIR`，输入文件先复制到任务目录再使用。测试输入为 Protenix 自带示例 `example_without_msa.json`（`--use_msa false`）。
+在 acceptance-host（GB10，统一内存 121GB，CUDA 13，Python 3.14）上实测。每个任务使用独立的输出目录和独立的 `TMPDIR`，输入文件先复制到任务目录再使用。测试输入为 Protenix 自带示例 `example_without_msa.json`（`--use_msa false`）。
 
 ## 吞吐
 

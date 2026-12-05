@@ -1,6 +1,6 @@
 # v0.0.2 发版与正式安装实测记录（2026-11-20）
 
-本文只记录已经实际执行的步骤、命令、时间和结果。未执行的步骤明确标为未执行，不把计划写成已发生。时间一律为 Asia/Shanghai（UTC+8）。目标机为 spark-901f（aarch64 / arm64），工作区 `/home/certa/workspace`。
+本文只记录已经实际执行的步骤、命令、时间和结果。未执行的步骤明确标为未执行，不把计划写成已发生。时间一律为 Asia/Shanghai（UTC+8）。目标机为 acceptance-host（aarch64 / arm64），工作区 `/home/<user>/workspace`。
 
 保护约定：未打印或改写 `protenix_service/example_files/config_local.yaml`。实测结束时该文件 sha256 仍为 `684b906075c72cd76806cafd645bb7da9c6ac6b235550b5e77eaf15f0e31bf6c`。本文不记录配置中的凭据。
 
@@ -30,7 +30,7 @@
 
 ## 2. 无参执行一次 `./git_tag.sh`
 
-21:05:36 在 `/home/certa/workspace/protenix_build`、HEAD `8ddf8a596126c0bccf9647375b30729274c9448c`、版本 `v0.0.1` 下只运行了一次：
+21:05:36 在 `/home/<user>/workspace/protenix_build`、HEAD `8ddf8a596126c0bccf9647375b30729274c9448c`、版本 `v0.0.1` 下只运行了一次：
 
 ```bash
 ./git_tag.sh
@@ -128,7 +128,7 @@ release not found
 
 未使用先前本地 `build/upload_tmp_dir/` 或其他本地打包目录作为安装源。下载目录：
 
-`/home/certa/workspace/protenix_build/tmp/official-release-v0.0.2`
+`/home/<user>/workspace/protenix_build/tmp/official-release-v0.0.2`
 
 21:11:50–21:16:41 用 `curl -fL` 从上述官方 URL 下载，并以官方 `SHA256SUMS` 校验（21:16:42 全部成功）：
 
@@ -143,7 +143,7 @@ release not found
 
 ## 5. 正式安装（未执行）——硬阻塞：需要用户本人提供 sudo 密码
 
-已研读发布包中的 `install_protenix_service.sh`：菜单选项 1 会把服务与两个运行时装到脚本指定的 `/protenix_service`，并安装/启动 systemd 系统单元 `protenix_service.service`。机器上当时尚不存在 `/protenix_service` 和 `/etc/systemd/system/protenix_service.service`。`uv` 位于 `/home/certa/.local/bin/uv`（0.13.7）。当前用户 `certa` 在 `sudo` 组。
+已研读发布包中的 `install_protenix_service.sh`：菜单选项 1 会把服务与两个运行时装到脚本指定的 `/protenix_service`，并安装/启动 systemd 系统单元 `protenix_service.service`。机器上当时尚不存在 `/protenix_service` 和 `/etc/systemd/system/protenix_service.service`。`uv` 位于 `/home/<user>/.local/bin/uv`（0.13.7）。当前用户 `<user>` 在 `sudo` 组。
 
 未开始解压安装，也未改用 `~/.local/share` 或其他前缀，因为正式安装需要 root 写 `/protenix_service` 与 `/etc/systemd/system`。
 

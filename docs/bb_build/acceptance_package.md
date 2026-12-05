@@ -1,6 +1,6 @@
 # 发布包验收（命令行工具闭环）
 
-机器：spark-901f（NVIDIA GB10，aarch64，统一内存 121GB，CUDA 13.0）。验收目录 `/home/certa/pkg_accept`（验收后删除），不碰仓库内已验证的 `prefix/`（权重用 `WEIGHTS_REUSE_FROM` 硬链接复用，同 inode）。
+机器：acceptance-host（NVIDIA GB10，aarch64，统一内存 121GB，CUDA 13.0）。验收目录 `/home/<user>/pkg_accept`（验收后删除），不碰仓库内已验证的 `prefix/`（权重用 `WEIGHTS_REUSE_FROM` 硬链接复用，同 inode）。
 提交对齐：先提交代码，再 `FORCE_PACK=1 ./build.sh pack`，zip 内 `BUILD_INFO.txt` 的 `commit == HEAD` 且 `dirty=0`。
 
 ## 包自包含检查
@@ -8,7 +8,7 @@
 对 arm64 两个包解压后的安装脚本、`scripts/`、`bin/`、`conf/`（不含 `src/`）执行：
 
 ```
-grep -rn "build_srcs|/home/certa/workspace/protenix_build" ...   → 无命中
+grep -rn "build_srcs|/home/<user>/workspace/protenix_build" ...   → 无命中
 ```
 
 包内结构：`install_<app>.sh`、`README.md`、`bin/<app>-run`、`conf/<app>.env`、`scripts/{install_common,install_prefix_<app>,weights_reuse}.sh`、`deps/`、`patches/`（仅 pxdesign）、`src/<app>/` + `src/SRC_SHA`、`examples/`、`BUILD_INFO.txt`。
@@ -51,9 +51,9 @@ grep -rn "build_srcs|/home/certa/workspace/protenix_build" ...   → 无命中
 
 ## PXDesign 生命周期、故障与取消（commit 7efffda，2026-11-13）
 
-机器仍是 spark-901f。验收目录 `/home/certa/pkg_accept_pxd`（验收后删除），不碰仓库内已验证的 `prefix/`。发布包为当日干净打包的 `pxdesign_linux_arm64_release_v0.0.1.zip`（`BUILD_INFO.commit=7efffdacf77d85beed0bd37ec5a04d763cd57ec4`，`dirty=0`）。权重复用：`WEIGHTS_REUSE_FROM=/home/certa/workspace/protenix_build/prefix`。PyPI 镜像：`https://mirrors.aliyun.com/pypi/simple`。原始记录：`tmp/handoff-followup/pxdesign-lifecycle-cancel-result.txt`。开始时 GPU 上有本机 ComfyUI 进程驻留约 170MiB、利用率为 0%，未结束该进程。
+机器仍是 acceptance-host。验收目录 `/home/<user>/pkg_accept_pxd`（验收后删除），不碰仓库内已验证的 `prefix/`。发布包为当日干净打包的 `pxdesign_linux_arm64_release_v0.0.1.zip`（`BUILD_INFO.commit=7efffdacf77d85beed0bd37ec5a04d763cd57ec4`，`dirty=0`）。权重复用：`WEIGHTS_REUSE_FROM=/home/<user>/workspace/protenix_build/prefix`。PyPI 镜像：`https://mirrors.aliyun.com/pypi/simple`。原始记录：`tmp/handoff-followup/pxdesign-lifecycle-cancel-result.txt`。开始时 GPU 上有本机 ComfyUI 进程驻留约 170MiB、利用率为 0%，未结束该进程。
 
-包内安装脚本、`scripts/`、`bin/`、`conf/`、`README.md`、`BUILD_INFO.txt`（不含 `src/`）对 `build_srcs` 和 `/home/certa/workspace/protenix_build` 无命中。
+包内安装脚本、`scripts/`、`bin/`、`conf/`、`README.md`、`BUILD_INFO.txt`（不含 `src/`）对 `build_srcs` 和 `/home/<user>/workspace/protenix_build` 无命中。
 
 | 步骤 | 命令 / 做法 | 结果 |
 |------|-------------|------|
