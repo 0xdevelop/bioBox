@@ -47,6 +47,9 @@ func TestGenerateDefaultConfigUsesLocalPortsAndRelativeRuntimes(t *testing.T) {
 	if len(cfg.CliCfg.PXDesign.Resources.Files) != 11 {
 		t.Fatalf("pxdesign resource files %d", len(cfg.CliCfg.PXDesign.Resources.Files))
 	}
+	if cfg.UpdateCfg == nil || cfg.UpdateCfg.Auto || cfg.UpdateCfg.UpdateType != "github-release" || cfg.UpdateCfg.UpstreamURL != OnlineUpdateUpstreamURL {
+		t.Fatalf("default update section: %+v", cfg.UpdateCfg)
+	}
 	assertGeneratedAuthSecrets(t, cfg)
 	other := generateDefaultConfig()
 	if other.AuthCfg.Session.JWTSigningSecret == cfg.AuthCfg.Session.JWTSigningSecret {
@@ -84,6 +87,9 @@ func TestEnsureConfigFileCreatesDefaultWhenMissing(t *testing.T) {
 	}
 	if !strings.Contains(string(raw), "./runtime/protenix/bin/protenix-run") {
 		t.Fatalf("generated config missing relative protenix binary:\n%s", raw)
+	}
+	if !strings.Contains(string(raw), "auto: false") || !strings.Contains(string(raw), "github-release") || !strings.Contains(string(raw), "bioBox_linux_{arch}_release_{version}.zip") {
+		t.Fatalf("generated config missing update section:\n%s", raw)
 	}
 }
 
@@ -168,6 +174,9 @@ func TestEnsureConfigFileRoundTripLoad(t *testing.T) {
 	}
 	if _, err := bb_api_auth_config.CurrentVerificationConfig(); err != nil {
 		t.Fatalf("generated verification config must be usable: %v", err)
+	}
+	if GlobalConfig.UpdateCfg == nil || GlobalConfig.UpdateCfg.Auto || GlobalConfig.UpdateCfg.UpdateType != "github-release" || GlobalConfig.UpdateCfg.UpstreamURL != OnlineUpdateUpstreamURL {
+		t.Fatalf("loaded update config: %+v", GlobalConfig.UpdateCfg)
 	}
 }
 

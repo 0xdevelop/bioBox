@@ -2,7 +2,7 @@
 
 在一台装了 NVIDIA GPU（如 GB10 / aarch64）的机器上，从结构输入做蛋白结构预测。本包是命令行工具，不是常驻服务。
 
-> 本包可独立使用（下文）。与 Go 服务 `bioBox` 一起安装时，改用整合包 `bioBox_linux_<arch>_release_v*.zip`：其中 `runtime/protenix/` 就是本包内容，由 root 跑 `install_bioBox.sh` 显式装到 `/bioBox/runtime/protenix`，与本包的独立安装目录互不影响。
+> 本包可独立使用（下文）。与 Go 服务 `bioBox` 一起安装时，改用整合包 `bioBox_linux_<arch>_release_v*.zip`：其中 `runtime/protenix/` 就是本包内容，由普通用户跑 `install_bioBox.sh` 装到 `$INSTALL_HOME/.bioBox/runtime/protenix`（可用 `BIOBOX_PREFIX` 覆盖），与本包的独立安装目录互不影响。
 
 ## 前置条件
 

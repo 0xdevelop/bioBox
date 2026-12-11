@@ -29,9 +29,10 @@ import (
 )
 
 const (
-	ProjectName     = "bioBox"
-	ProjectVersion  = "v0.0.12"
-	ProjectBundleID = "com.bioBox.bioBox"
+	ProjectName             = "bioBox"
+	ProjectVersion          = "v0.0.12"
+	ProjectBundleID         = "com.bioBox.bioBox"
+	OnlineUpdateUpstreamURL = "https://github.com/0xdevelop/bioBox/releases/latest/download/bioBox_linux_{arch}_release_{version}.zip"
 	// DefaultSessionIssuer / DefaultSessionAudience preserve JWT compatibility with published v0.0.3 clients.
 	DefaultSessionIssuer   = "protenix_service"
 	DefaultSessionAudience = "protenix_service"
@@ -73,6 +74,12 @@ func configBool(v bool) *bool {
 	return &v
 }
 
+type OnlineUpdateConfig struct {
+	Auto        bool   `yaml:"auto" json:"auto" toml:"auto" comment:"保留兼容，不再用于启动时自动升级；请用命令 update"`
+	UpdateType  string `yaml:"update_type" json:"update_type" toml:"update_type" comment:"取包方式，目前为 github-release"`
+	UpstreamURL string `yaml:"upstream_url" json:"upstream_url" toml:"upstream_url" comment:"latest release 包地址；{version} 用 latest 标签替换，有 {arch} 时用本机架构替换"`
+}
+
 type FileConfig struct {
 	StorageCfg  *bb_storage_config.StorageConfig     `yaml:"storage_cfg" json:"storage_cfg" toml:"storage_cfg" comment:"存储"`
 	LegacyMysql *bb_storage_config.LegacyMysqlConfig `yaml:"mysql_cfg" json:"mysql_cfg" toml:"mysql_cfg"`
@@ -82,6 +89,7 @@ type FileConfig struct {
 	AuthCfg     *bb_api_auth_config.AuthConfig       `yaml:"auth_cfg" json:"auth_cfg" toml:"auth_cfg" comment:"Auth configurations"`
 	PolicyCfg   *bb_policy_config.PolicyConfig       `yaml:"policy_cfg" json:"policy_cfg" toml:"policy_cfg" comment:"Policy scheduling configurations"`
 	CliCfg      *CLIConfig                           `yaml:"cli_cfg" json:"cli_cfg" toml:"cli_cfg" comment:"protenix 与 pxdesign 各写各的命令。host 都空则同机本机 exec；可以只填一条，或填两台不同机器。远程依赖本机 ssh"`
+	UpdateCfg   *OnlineUpdateConfig                  `yaml:"update" json:"update" toml:"update" comment:"在线升级。用命令 update/rollback；不自动升级"`
 }
 
 func buildYAMLCommentMap(cfg interface{}, parentPath string) yaml.CommentMap {
@@ -444,6 +452,11 @@ func generateDefaultConfig() *FileConfig {
 				AccessTokenTTLSeconds:  15 * 60,
 				RefreshTokenTTLSeconds: 30 * 24 * 60 * 60,
 			},
+		},
+		UpdateCfg: &OnlineUpdateConfig{
+			Auto:        false,
+			UpdateType:  "github-release",
+			UpstreamURL: OnlineUpdateUpstreamURL,
 		},
 	}
 	if err := fillGeneratedAuthSecrets(fileCfg); err != nil {

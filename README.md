@@ -11,7 +11,7 @@
 - **独立使用**：单产品包，解压后执行 `install_<app>.sh`，默认装到 `~/.local/share/<app>`（`<APP>_PREFIX` 可改），不需要 sudo。单包说明见 [docs/bb_upstream](docs/bb_upstream/)。
 - **与 Go 服务一起安装**：到 [GitHub Release](https://github.com/0xdevelop/bioBox/releases) 取当前正式版的 API 整合包，用即将运行服务的普通用户执行 `install_bioBox.sh`。默认装到 `$INSTALL_HOME/.bioBox`（通常是该用户家目录下的 `.bioBox`，可用 `BIOBOX_PREFIX` 覆盖）。开机未登录自启需要一次明确授权：`sudo loginctl enable-linger <用户>`。不要用纯 root 登录安装。`WEIGHTS_REUSE_FROM` 已退役。
 
-安装步骤、菜单、目录与权限约束见 [安装规则](docs/dev/install.md)。
+安装步骤、菜单、目录与权限约束见 [安装规则](docs/dev/install.md)。手动升级用 `bioBox update` / `rollback`，读安装前缀 `conf/config.yaml` 的 `update` 段，不自动升级，说明见 [在线升级](docs/dev/online_update.md)。
 
 ## 开发手册
 
@@ -56,7 +56,7 @@ debug / test / release 读哪份配置、默认端口、test_ui，以及 GoLand 
 
 ## 交付物与现行发版
 
-当前正式版是 [v0.0.11](https://github.com/0xdevelop/bioBox/releases/tag/v0.0.11)。公开 Release 附件是 **12 个** `bioBox_*.zip`：API 整合包、SDK server、SDK client，各有 release / test，再乘 linux amd64 / arm64。没有总 `SHA256SUMS`。打包过程仍会生成独立的 `protenix_*` / `pxdesign_*` zip，但不作为公开 Release 附件。
+当前正式版是 [v0.0.12](https://github.com/0xdevelop/bioBox/releases/tag/v0.0.12)。公开 Release 附件是 **12 个** `bioBox_*.zip`：API 整合包、SDK server、SDK client，各有 release / test，再乘 linux amd64 / arm64。没有总 `SHA256SUMS`。打包过程仍会生成独立的 `protenix_*` / `pxdesign_*` zip，但不作为公开 Release 附件。
 
 发版由无参 `./git_tag.sh` 触发。`.github/workflows/release.yml` 在 `ubuntu-24.04`（amd64）与 `ubuntu-24.04-arm`（arm64）上并跑：每台机执行 `FORCE_PACK=1 bash ./build.sh pack release linux_<arch>`，再 `pack test linux_<arch>`。步骤名 `Upload to Assets` 只上传 `./build/upload_tmp_dir/bioBox_*.zip`，不会把 `upload_tmp_dir/*` 全传上（避免带上独立套件 zip，也避免同名校验文件冲突）。不经 Actions artifacts 中转，也不再回拉后二次上传总 `SHA256SUMS`。
 

@@ -139,4 +139,8 @@ cli_cfg: # protenix 与 pxdesign 各写各的命令。下面是同机：两条 h
     binary: "/bioBox/runtime/pxdesign/bin/pxdesign-run" # 同机示例，与 protenix.binary 无关。host 为空时本机 exec；host 非空时这是那台机器上的路径。现阶段这一套阈值由服务先检查，通过后才 exec 或 ssh
     host: "" # 同机留空。分机示例写成 user@gpu-b，可以和 protenix.host 不同。ssh 不存在、连不上或远端命令失败，只让这一条失败
     extra_env: {}
+update: # 在线升级。用命令 update/rollback；auto 保留兼容，不再生效
+  auto: false
+  update_type: "github-release"
+  upstream_url: "https://github.com/0xdevelop/bioBox/releases/latest/download/bioBox_linux_{arch}_release_{version}.zip"
 

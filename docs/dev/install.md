@@ -110,3 +110,4 @@ sudo loginctl enable-linger "$USER"
 - 不把 `config_example.yaml` 拷进安装目录，也不覆盖已有 `conf/config.yaml` 或 `runtime/<app>.env`。
 - 首次安装若还没有 `conf/config.yaml`，留给程序启动时生成。
 - `update` 按发布包内 `UPDATE_LIST.txt` 只更新必要文件，不动 `conf/config.yaml`。自动更新项与需手动处理的配置见打包时生成的 `UPDATE_NOTES.txt`。
+- 手动在线升级用安装前缀里的 `bioBox update` / `bioBox rollback`，读 `conf/config.yaml` 的 `update` 段，不自动升级。取包、校验、备份和回退见 [在线升级](online_update.md)。

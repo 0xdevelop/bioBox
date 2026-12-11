@@ -77,7 +77,7 @@ PostgreSQL 走 gtbox `gtbox_orm_postgres`：`New`、`PostgresDB`、`Close`。驱
 
 ## 工具与测试纪律
 
-- 不得自造独立小工具 main 包、演示/测试程序包，工具类代码不得编进服务二进制，也不得塞进既有功能包（如 `bb_custom_cmd`）。
+- 不得自造独立小工具 main 包、演示/测试程序包；工具类代码不得另起 main 包编进服务二进制。`bb_custom_cmd` 仅允许 `version` / `update` / `rollback` 这类一次性命令（处理完退出，不拉起服务）。
 - 生成类工具：与模板相同的 `gen_frontend.sh`、`gen_proto.sh`、`gen_test_ui.sh`、`gen_api_docs.sh` 在仓库根；`scripts/` 只留本仓的 `gen_pre_build_config.sh` 和 `gen_release_assets.go`。配套 `//go:build ignore` 单文件生成器（与 `tools.go` 同为 build-tag 隔离，不属于任何包、不进任何构建），只由对应脚本 `go run` 调用。
 - 不得堆积无验收价值的 `*_test.go`。新增测试必须对应真实验收路径（协议行为、关键失败路径），不为覆盖率或演示而写。
 

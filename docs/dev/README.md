@@ -15,5 +15,6 @@
 | [目录与包职责](layout.md) | 顶层 Go 包和主要子目录各自做什么 |
 | [构建、打包与发版](build.md) | `build.sh`、脚本、SDK、预构建配置、发版上传 |
 | [安装规则](install.md) | 独立包与整合包怎么装，以及前缀、权限与自启约束 |
+| [在线升级](online_update.md) | 手动 update/rollback、校验、备份与回退 |
 | [计算套件](suites.md) | Protenix / PXDesign 包装、双环境和安装脚本 |
 | [调试手册](debug.md) | 运行模式、配置、端口、test_ui、GoLand 与 Mac/Spark 远程调试 |
