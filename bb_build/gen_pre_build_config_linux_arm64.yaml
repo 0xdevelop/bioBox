@@ -1,6 +1,6 @@
 project:
   name: bioBox
-  version: v0.0.12
+  version: v0.0.13
 
 run_mode: release
 

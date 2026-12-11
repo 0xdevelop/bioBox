@@ -30,7 +30,7 @@ import (
 
 const (
 	ProjectName             = "bioBox"
-	ProjectVersion          = "v0.0.12"
+	ProjectVersion          = "v0.0.13"
 	ProjectBundleID         = "com.bioBox.bioBox"
 	OnlineUpdateUpstreamURL = "https://github.com/0xdevelop/bioBox/releases/latest/download/bioBox_linux_{arch}_release_{version}.zip"
 	// DefaultSessionIssuer / DefaultSessionAudience preserve JWT compatibility with published v0.0.3 clients.
