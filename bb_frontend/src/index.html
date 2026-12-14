@@ -75,12 +75,17 @@
                                 <label>sample <input name="sample" type="number" min="1" step="1" value="1" /></label>
                               </div>
                               <label class="check"><input name="use_msa" type="checkbox" /> use_msa（默认关闭）</label>
+                              <p class="hint validate-note" id="protenix-validate" role="status" aria-live="polite"></p>
+                              <details class="request-preview" id="protenix-preview-box">
+                                <summary>请求预览</summary>
+                                <pre id="protenix-preview"></pre>
+                              </details>
                               <button id="submit-protenix" type="submit">提交 flow.protenix.predict</button>
                               <pre id="protenix-output"></pre>
                             </form>
                             <form class="job" id="pxdesign-form" novalidate>
                               <h3>PXDesign 结合体设计</h3>
-                              <label>目标结构（PDB/CIF，提交时经 file.upload 上传） <input name="target" type="file" accept=".pdb,.cif" /></label>
+                              <label>目标结构（PDB/CIF，选择后经 file.upload 上传） <input name="target" type="file" accept=".pdb,.cif" /></label>
                               <p class="file-name" id="pxdesign-file-name"></p>
                               <div class="field-grid">
                                 <label>task_name <input name="task_name" value="pdl1_quick" /></label>
@@ -96,6 +101,11 @@
                               </fieldset>
                               <p class="hint">preset 固定 preview（当前受管 runtime 只核准该预设）。</p>
                               <label class="check"><input name="use_msa" type="checkbox" /> use_msa（默认关闭）</label>
+                              <p class="hint validate-note" id="pxdesign-validate" role="status" aria-live="polite"></p>
+                              <details class="request-preview" id="pxdesign-preview-box">
+                                <summary>请求预览</summary>
+                                <pre id="pxdesign-preview"></pre>
+                              </details>
                               <button id="submit-pxdesign" type="submit">提交 flow.pxdesign.design</button>
                               <pre id="pxdesign-output"></pre>
                             </form>

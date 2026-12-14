@@ -11,9 +11,9 @@
 
 `bb_frontend` 是带登录的业务界面，embed 在程序里。未登录时只有登录页，登录成功后才进入业务页。业务页为 `/` 或 `/business`，可提交并跟踪本账号的 Protenix / PXDesign 任务、查看历史、取消未完成任务、取回产物；管理页为 `/manage`，仅服务端确认的 admin 可见入口，可管理用户角色、全站任务、会话与资源准备。非 admin 入口隐藏，直接访问会提示权限不足。17170 测试台不是本界面的一部分。登录沿用 `auth.login.email`。内嵌页面用浏览器访问 bioBox 的主机名和本实例启用的 MCP 端口发送 `POST /` 的 `tools/call`。独立构建时可在 `bb_frontend/package.json` 的 `mcp` 明确指定服务地址。业务页输入区是参数表单，不收整份输入 JSON/YAML，也不提交服务器路径：
 
-- Protenix：任务名、实体行（蛋白链 / DNA / RNA / 配体 / 离子，含数量）、seeds、sample、use_msa（默认关），可一键填入十丙氨酸示例；提交 `flow.protenix.predict`。
+- Protenix：任务名、实体行（蛋白链 / DNA / RNA / 配体 / 离子，含数量）、seeds、sample、use_msa（默认关），可一键填入十丙氨酸示例；配体行可选上传 PDB/SDF/MOL/MOL2，经 `file.upload` 后填入 `FILE_bbfile:<file_id>`；提交 `flow.protenix.predict`。
 - PXDesign：选择目标结构 PDB/CIF，提交时先 `file.upload` 取 `bbfile:<file_id>`（同一文件只传一次）；再填 task_name、binder_length、目标链（链 ID、crop、hotspots，后两者留空即整链 `all`）、use_msa；preset 固定 `preview`；可一键填入 PD-L1 / 5o45 示例参数；提交 `flow.pxdesign.design`。
-- 参数校验以服务端为准，失败信息以失败的基础方法名开头原样显示；受理后用 `task.get` 轮询，完成后取产物进结构舞台。本机 `cli_cfg` 的 host 为空时，由已配置的二进制在本机执行。
+- 输入停止 600ms 后，表单按将发送的 arguments 调 `protenix.input.validate` / `pxdesign.input.validate`，结果显示在表单下方，能定位到实体或链序号时标出该行；PXDesign 选好目标结构即上传，校验用返回的 `bbfile:` 引用。「请求预览」可折叠，只读显示将发送的方法与 arguments。参数校验以服务端为准，失败信息以失败的基础方法名开头原样显示；受理后用 `task.get` 轮询，任务结束后经 `flow.task.result` 取产物清单与首选结构进结构舞台，组合不可用或任务未成功时退回 `task.artifacts` / `task.artifact`。本机 `cli_cfg` 的 host 为空时，由已配置的二进制在本机执行。
 
 # 2. 配置与启动
 

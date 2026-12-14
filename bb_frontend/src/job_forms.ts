@@ -132,6 +132,10 @@ export function buildPXDesignArgs(form: PXDesignForm): BuildResult {
   return { ok: true, args: { input_data: inputData, preset: "preview", use_msa: form.useMSA } };
 }
 
+export function ligandFileAllowed(name: string): boolean {
+  return /\.(pdb|sdf|mol|mol2)$/i.test(name);
+}
+
 export function structureFileAllowed(name: string): boolean {
   return /\.(pdb|cif)$/i.test(name);
 }

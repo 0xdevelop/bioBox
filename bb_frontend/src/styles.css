@@ -978,3 +978,30 @@ html[data-scene-theme="light"] .resource-row {
     display: block;
   }
 }
+
+.form-row.invalid input[name="value"],
+.form-row.invalid input[name="id"] {
+  outline: 2px solid #e5484d;
+}
+
+.validate-note[data-state="invalid"] {
+  color: #e5484d;
+}
+
+.validate-note[data-state="valid"] {
+  color: #2f9e44;
+}
+
+.request-preview pre {
+  max-height: 220px;
+  overflow: auto;
+}
+
+.entity-row input[name="ligand_file"] {
+  grid-column: 1 / -1;
+  font-size: 12px;
+}
+
+.entity-row input[name="ligand_file"][hidden] {
+  display: none;
+}

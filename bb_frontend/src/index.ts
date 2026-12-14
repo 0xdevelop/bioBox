@@ -8,6 +8,7 @@ import {
   bytesToBase64,
   decaAlanineExample,
   entityKinds,
+  ligandFileAllowed,
   pdl1Example,
   structureFileAllowed,
   type BuildResult,
@@ -80,6 +81,10 @@ const pxdesignExample = document.querySelector<HTMLButtonElement>("#pxdesign-exa
 const pxdesignFileName = document.querySelector<HTMLElement>("#pxdesign-file-name");
 const protenixOutput = document.querySelector<HTMLElement>("#protenix-output");
 const pxdesignOutput = document.querySelector<HTMLElement>("#pxdesign-output");
+const protenixValidate = document.querySelector<HTMLElement>("#protenix-validate")!;
+const pxdesignValidate = document.querySelector<HTMLElement>("#pxdesign-validate")!;
+const protenixPreview = document.querySelector<HTMLElement>("#protenix-preview")!;
+const pxdesignPreview = document.querySelector<HTMLElement>("#pxdesign-preview")!;
 const sceneRoot = document.querySelector<HTMLElement>("#scene-root");
 const sceneCanvas = document.querySelector<HTMLCanvasElement>("#scene-canvas");
 const sceneNucleus = document.querySelector<HTMLElement>("#scene-nucleus");
@@ -404,12 +409,35 @@ async function loadRunLog(taskId: string, artifacts: ReturnType<typeof artifacts
   stageBinding.logTail = logTailFromText(text, 24);
 }
 
-async function loadStageArtifacts(taskId: string, autoShow: boolean): Promise<void> {
-  const outcome = await callTool("task.artifacts", { task_id: taskId });
+// 已完成任务经只读组合 flow.task.result 一次取回 task、产物清单与首选结构；未成功结束或组合失败时返回 null，由调用方退回 task.artifacts。
+async function completedTaskResult(taskId: string): Promise<{ artifacts: ReturnType<typeof artifactsFromPayload>; topPath: string; topText: string | null } | null> {
+  const outcome = await callTool("flow.task.result", { task_id: taskId });
   if (outcome.isError) {
-    return;
+    return null;
   }
-  const artifacts = artifactsFromPayload(outcome.value);
+  const body = asRecord(outcome.value);
+  const task = asRecord(body?.task);
+  if (body === null || task?.run_status !== "done" || task.process_status !== "success" || !Array.isArray(body.artifacts)) {
+    return null;
+  }
+  const top = asRecord(body.top_structure);
+  return {
+    artifacts: artifactsFromPayload({ artifacts: body.artifacts }),
+    topPath: typeof top?.path === "string" ? top.path : "",
+    topText: top === null ? null : decodeArtifactText(body.top_structure),
+  };
+}
+
+async function loadStageArtifacts(taskId: string, autoShow: boolean): Promise<void> {
+  const completed = taskId === "" ? null : await completedTaskResult(taskId);
+  let outcome: { isError: boolean; value: unknown } | null = null;
+  if (completed === null) {
+    outcome = await callTool("task.artifacts", { task_id: taskId });
+    if (outcome.isError) {
+      return;
+    }
+  }
+  const artifacts = completed === null ? artifactsFromPayload(outcome?.value) : completed.artifacts;
   stageBinding.artifacts = artifacts;
   if (taskId !== "") {
     stageBinding.historyByTask[taskId] = artifacts;
@@ -435,9 +463,31 @@ async function loadStageArtifacts(taskId: string, autoShow: boolean): Promise<vo
   await loadRunLog(taskId, artifacts);
   publishScene();
   if (autoShow && paths.length > 0) {
-    structureSelect.value = paths[0];
-    await showStructure(taskId, paths[0]);
+    const top = completed !== null && completed.topText !== null && paths.includes(completed.topPath) ? completed.topPath : paths[0];
+    structureSelect.value = top;
+    if (completed !== null && top === completed.topPath && completed.topText !== null) {
+      showStructureText(taskId, top, completed.topText);
+    } else {
+      await showStructure(taskId, top);
+    }
   }
+}
+
+function showStructureText(taskId: string, path: string, text: string): void {
+  const shown = dispatchScene.showStructure(text, `TASK ${taskId} / ${path}`);
+  if (shown.atomCount === 0) {
+    clearStructure();
+    stageBinding.structureLabel = "";
+    sceneCaption.textContent = `${path} 没有原子记录，未用随机点冒充。`;
+    publishScene();
+    return;
+  }
+  stageBinding.structureLabel = path;
+  stageBinding.structureAtomCount = shown.atomCount;
+  stageBinding.selectedSpectrumId = sampleIdForPath(path);
+  structureSelect.value = path;
+  sceneReset.hidden = false;
+  publishScene();
 }
 
 async function selectSpectrum(path: string, taskId = ""): Promise<void> {
@@ -689,14 +739,61 @@ function addEntityRow(entity: EntityRow): void {
   const syncPlaceholder = () => {
     value.placeholder = entityKinds.find((option) => option.kind === kind.value)?.placeholder ?? "";
   };
-  kind.addEventListener("change", syncPlaceholder);
-  syncPlaceholder();
+  const upload = document.createElement("input");
+  upload.type = "file";
+  upload.name = "ligand_file";
+  upload.accept = ".pdb,.sdf,.mol,.mol2";
+  upload.setAttribute("aria-label", "上传配体文件（PDB/SDF/MOL/MOL2）");
+  upload.title = "上传配体文件（PDB/SDF/MOL/MOL2），经 file.upload 后填入 FILE_bbfile:<file_id>";
+  const syncKind = () => {
+    syncPlaceholder();
+    upload.hidden = kind.value !== "ligand";
+  };
+  kind.addEventListener("change", syncKind);
+  syncKind();
+  upload.addEventListener("change", () => {
+    void uploadLigand(row, upload, value);
+  });
   const count = rowInput("count", String(entity.count), "1", "数量");
   count.type = "number";
   count.min = "1";
   count.step = "1";
-  row.append(kind, value, count, removeButton(row));
+  const del = removeButton(row);
+  del.classList.add("row-remove");
+  row.append(kind, value, count, del, upload);
   protenixEntities.append(row);
+}
+
+async function uploadLigand(row: HTMLElement, upload: HTMLInputElement, value: HTMLInputElement): Promise<void> {
+  const file = upload.files?.[0] ?? null;
+  if (file === null) {
+    return;
+  }
+  if (!ligandFileAllowed(file.name)) {
+    protenixValidate.textContent = "配体文件只接受 .pdb、.sdf、.mol 或 .mol2";
+    upload.value = "";
+    return;
+  }
+  try {
+    const content = bytesToBase64(new Uint8Array(await file.arrayBuffer()));
+    const outcome = await callTool("file.upload", { name: file.name, content });
+    if (outcome.isError) {
+      const text = typeof outcome.value === "string" ? outcome.value : JSON.stringify(redact(outcome.value));
+      throw new Error(`file.upload: ${text}`);
+    }
+    const ref = asRecord(outcome.value)?.ref;
+    if (typeof ref !== "string" || ref === "") {
+      throw new Error("file.upload 没有返回 ref");
+    }
+    value.value = `FILE_${ref}`;
+    row.dataset.ligandFile = `${file.name} → FILE_${ref}`;
+    value.dispatchEvent(new Event("input", { bubbles: true }));
+  } catch (error: unknown) {
+    if (handleAuthFailure(error)) {
+      return;
+    }
+    protenixValidate.textContent = error instanceof Error ? error.message : "配体文件上传失败";
+  }
 }
 
 function fillProtenixForm(form: ProtenixForm): void {
@@ -1319,6 +1416,138 @@ refreshTasks.addEventListener("click", () => {
   void loadTaskList();
 });
 
+// 输入防抖校验：停止输入 600ms 后调 *.input.validate，结果写到表单下方；请求预览同步刷新将发送的 arguments。
+const VALIDATE_DEBOUNCE_MS = 600;
+
+function outcomeText(value: unknown): string {
+  if (typeof value === "string") {
+    return value;
+  }
+  const body = asRecord(value);
+  const message = body?.error_msg ?? body?.error_message ?? body?.message;
+  return typeof message === "string" && message !== "" ? message : JSON.stringify(redact(value));
+}
+
+function markInvalidRows(rows: HTMLElement[], message: string): void {
+  for (const row of rows) {
+    row.classList.remove("invalid");
+  }
+  const match = /(?:sequences|chains)\[(\d+)\]|\.chains\.([^:.\s]+)/.exec(message);
+  if (match === null) {
+    return;
+  }
+  if (match[1] !== undefined) {
+    rows[Number(match[1])]?.classList.add("invalid");
+    return;
+  }
+  rows.find((row) => rowValue(row, "id") === match[2])?.classList.add("invalid");
+}
+
+function bindDebouncedValidation(
+  form: HTMLFormElement,
+  method: string,
+  note: HTMLElement,
+  preview: HTMLElement,
+  read: () => BuildResult | Promise<BuildResult>,
+  rows: () => HTMLElement[],
+): void {
+  let timer: number | undefined;
+  let ticket = 0;
+  const run = async () => {
+    const mine = ++ticket;
+    const plan = await read();
+    if (mine !== ticket) {
+      return;
+    }
+    if (!plan.ok) {
+      preview.textContent = plan.reason;
+      note.textContent = plan.reason;
+      note.dataset.state = "invalid";
+      return;
+    }
+    preview.textContent = JSON.stringify({ method: form === protenixForm ? "flow.protenix.predict" : "flow.pxdesign.design", arguments: plan.args }, null, 2);
+    try {
+      const outcome = await callTool(method, plan.args);
+      if (mine !== ticket) {
+        return;
+      }
+      markInvalidRows(rows(), "");
+      if (outcome.isError) {
+        const text = outcomeText(outcome.value);
+        note.textContent = `校验未通过：${text}`;
+        note.dataset.state = "invalid";
+        markInvalidRows(rows(), text);
+        return;
+      }
+      const summary = asRecord(asRecord(outcome.value)?.summary);
+      note.textContent = summary === null ? "校验通过" : `校验通过 ${JSON.stringify(summary)}`;
+      note.dataset.state = "valid";
+    } catch (error: unknown) {
+      if (mine !== ticket || handleAuthFailure(error)) {
+        return;
+      }
+      note.textContent = error instanceof Error ? error.message : "校验请求失败";
+      note.dataset.state = "invalid";
+    }
+  };
+  const schedule = () => {
+    window.clearTimeout(timer);
+    timer = window.setTimeout(() => {
+      void run();
+    }, VALIDATE_DEBOUNCE_MS);
+  };
+  form.addEventListener("input", schedule);
+  form.addEventListener("change", schedule);
+  form.addEventListener("click", (event) => {
+    if (event.target instanceof HTMLButtonElement && event.target.type === "button") {
+      schedule();
+    }
+  });
+}
+
+function previewPXDesignDraft(): BuildResult {
+  const file = targetFile();
+  const chains = Array.from(pxdesignChains.querySelectorAll(".chain-row")).map((row) => ({
+    id: rowValue(row, "id"),
+    crop: rowValue(row, "crop"),
+    hotspots: rowValue(row, "hotspots"),
+  }));
+  const targetRef = uploadedTarget !== null && file !== null && uploadedTarget.key === `${file.name}:${file.size}:${file.lastModified}`
+    ? uploadedTarget.ref
+    : file === null ? "" : `bbfile:<提交时上传 ${file.name}>`;
+  return buildPXDesignArgs({
+    taskName: textValue(pxdesignForm, "task_name"),
+    binderLength: Number(textValue(pxdesignForm, "binder_length")),
+    targetRef,
+    chains,
+    useMSA: checkedValue(pxdesignForm, "use_msa"),
+  });
+}
+
+async function validatePXDesignDraft(): Promise<BuildResult> {
+  const file = targetFile();
+  if (file !== null && structureFileAllowed(file.name)) {
+    const key = `${file.name}:${file.size}:${file.lastModified}`;
+    if (uploadedTarget?.key !== key) {
+      try {
+        await uploadTarget(file);
+      } catch (error: unknown) {
+        if (!handleAuthFailure(error)) {
+          return { ok: false, reason: error instanceof Error ? error.message : "目标结构上传失败" };
+        }
+      }
+    }
+  }
+  return previewPXDesignDraft();
+}
+
+bindDebouncedValidation(protenixForm, "protenix.input.validate", protenixValidate, protenixPreview, readProtenixForm, () =>
+  Array.from(protenixEntities.querySelectorAll<HTMLElement>(".entity-row")),
+);
+bindDebouncedValidation(pxdesignForm, "pxdesign.input.validate", pxdesignValidate, pxdesignPreview, validatePXDesignDraft, () =>
+  Array.from(pxdesignChains.querySelectorAll<HTMLElement>(".chain-row")),
+);
+
 protenixForm.addEventListener("submit", (event) => {
   event.preventDefault();
   void submitJob(jobs.protenix, protenixOutput, readProtenixForm);
@@ -1331,7 +1560,14 @@ pxdesignExample.addEventListener("click", () => fillPXDesignForm(pdl1Example));
 pxdesignForm.addEventListener("change", (event) => {
   if (event.target instanceof HTMLInputElement && event.target.name === "target") {
     const file = targetFile();
-    pxdesignFileName.textContent = file === null ? "" : `${file.name}（提交时上传）`;
+    pxdesignFileName.textContent = file === null ? "" : `${file.name}（上传中）`;
+    if (file !== null && structureFileAllowed(file.name)) {
+      uploadTarget(file).catch((error: unknown) => {
+        if (!handleAuthFailure(error)) {
+          pxdesignFileName.textContent = error instanceof Error ? error.message : "目标结构上传失败";
+        }
+      });
+    }
   }
 });
 

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { buildProtenixArgs, buildPXDesignArgs, bytesToBase64, decaAlanineExample, pdl1Example, structureFileAllowed } from "./job_forms.ts";
+import { buildProtenixArgs, buildPXDesignArgs, bytesToBase64, decaAlanineExample, ligandFileAllowed, pdl1Example, structureFileAllowed } from "./job_forms.ts";
 
 describe("buildProtenixArgs", () => {
   test("deca-alanine example matches example_test/params/protenix_deca_ala.json", () => {
@@ -100,5 +100,9 @@ describe("buildPXDesignArgs", () => {
 test("structure file extensions and base64", () => {
   expect(structureFileAllowed("5o45.CIF")).toBe(true);
   expect(structureFileAllowed("x.sdf")).toBe(false);
+  expect(ligandFileAllowed("ligand.SDF")).toBe(true);
+  expect(ligandFileAllowed("ligand.pdb")).toBe(true);
+  expect(ligandFileAllowed("ligand.mol2")).toBe(true);
+  expect(ligandFileAllowed("target.cif")).toBe(false);
   expect(bytesToBase64(new TextEncoder().encode("ATOM"))).toBe("QVRPTQ==");
 });
