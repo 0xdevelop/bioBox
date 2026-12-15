@@ -105,12 +105,21 @@ function git_handle_ready() {
     sed -i -e "s/\(${Product_version_key}[[:space:]]*=[[:space:]]*\"\)${CURRENT_VERSION}\"/\1${NEXT_VERSION}\"/" $VersionFile
     sed -i -e "s/^\(  version: \)${CURRENT_VERSION}$/\1${NEXT_VERSION}/" bb_build/pre_build_config_template.yaml
     bash ./scripts/gen_pre_build_config.sh all
+    local readme_line="当前正式版是 ["
+    if ! grep -Fq "${readme_line}${CURRENT_VERSION}](https://github.com/0xdevelop/bioBox/releases/tag/${CURRENT_VERSION})" README.md; then
+        echo "README.md 当前正式版 is not ${CURRENT_VERSION}; stop before release" >&2
+        exit 1
+    fi
+    sed -i -e "s|当前正式版是 \\[${CURRENT_VERSION}\\](https://github.com/0xdevelop/bioBox/releases/tag/${CURRENT_VERSION})|当前正式版是 [${NEXT_VERSION}](https://github.com/0xdevelop/bioBox/releases/tag/${NEXT_VERSION})|" README.md
+    grep -Fq "${readme_line}${NEXT_VERSION}](https://github.com/0xdevelop/bioBox/releases/tag/${NEXT_VERSION})" README.md
+
     go run scripts/gen_release_assets.go version --tag="${NEXT_VERSION}" >/dev/null
 
     if [[ $OS_TYPE == "Darwin" ]]; then
         echo "rm darwin cache"
         rm -rf $VersionFile"-e"
         rm -rf bb_build/pre_build_config_template.yaml-e
+        rm -rf README.md-e
     fi
 }
 
@@ -195,7 +204,8 @@ function git_handle_push() {
 
     gen_changelog_if_possible \
     && gen_api_docs \
-    && git add -- "${VersionFile}" bb_build/pre_build_config_template.yaml bb_build/gen_pre_build_config_linux_amd64.yaml bb_build/gen_pre_build_config_linux_arm64.yaml bb_docs/api_methods.md "changelog/${NEXT_VERSION}.md" \
+    && go run scripts/gen_release_assets.go version --tag="${NEXT_VERSION}" --docs >/dev/null \
+    && git add -- "${VersionFile}" bb_build/pre_build_config_template.yaml bb_build/gen_pre_build_config_linux_amd64.yaml bb_build/gen_pre_build_config_linux_arm64.yaml bb_docs/api_methods.md README.md "changelog/${NEXT_VERSION}.md" \
     && git commit -m "Release:--: v${next_version_no}_$(date -u +"%Y-%m-%d_%H:%M:%S")"_"UTC" \
     && git tag v${next_version_no} \
     && git tag -f latest v${next_version_no} \

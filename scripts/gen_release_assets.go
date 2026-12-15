@@ -69,6 +69,7 @@ func run(args []string) error {
 	commit := fs.String("commit", "", "expected full source commit")
 	tag := fs.String("tag", "", "tag must equal configured project.version")
 	remote := fs.String("remote", "", "uploaded asset name/size JSON")
+	docs := fs.Bool("docs", false, "also require generated api docs and changelog to equal project.version")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -83,6 +84,9 @@ func run(args []string) error {
 	case "version":
 		if *tag != "" && *tag != v {
 			return errors.New("tag does not equal configured project.version")
+		}
+		if err := checkVersionCarriers(".", v, *docs); err != nil {
+			return err
 		}
 		fmt.Println(v)
 		return nil
@@ -152,6 +156,13 @@ func nodeField(n *yaml.Node, k string) (*yaml.Node, error) {
 	}
 	return found, nil
 }
+
+var (
+	projectVersionRE = regexp.MustCompile(`(ProjectVersion[[:space:]]*=[[:space:]]*")([^"]+)"`)
+	readmeReleaseRE  = regexp.MustCompile(`当前正式版是 \[(v[0-9]+\.[0-9]+\.[0-9]+)\]\(https://github\.com/0xdevelop/bioBox/releases/tag/(v[0-9]+\.[0-9]+\.[0-9]+)\)`)
+	apiDocVersionRE  = regexp.MustCompile(`从方法注册表生成（(v[0-9]+\.[0-9]+\.[0-9]+)，`)
+)
+
 func configuredVersion(root string) (string, error) {
 	version := ""
 	for _, f := range []string{"bb_build/pre_build_config_template.yaml", "bb_build/gen_pre_build_config_linux_amd64.yaml", "bb_build/gen_pre_build_config_linux_arm64.yaml"} {
@@ -181,6 +192,56 @@ func configuredVersion(root string) (string, error) {
 	}
 	return version, nil
 }
+func checkVersionCarriers(root, version string, docs bool) error {
+	b, err := os.ReadFile(filepath.Join(root, "bb_config/config.go"))
+	if err != nil {
+		return err
+	}
+	m := projectVersionRE.FindAllSubmatch(b, -1)
+	if len(m) != 1 {
+		return fmt.Errorf("bb_config/config.go must declare ProjectVersion once, found %d", len(m))
+	}
+	if got := string(m[0][2]); got != version {
+		return fmt.Errorf("bb_config/config.go ProjectVersion %s differs from project.version %s", got, version)
+	}
+	readme, err := os.ReadFile(filepath.Join(root, "README.md"))
+	if err != nil {
+		return err
+	}
+	links := readmeReleaseRE.FindAllSubmatch(readme, -1)
+	if len(links) != 1 {
+		return fmt.Errorf("README.md must state the current release once, found %d", len(links))
+	}
+	if label, link := string(links[0][1]), string(links[0][2]); label != version || link != version {
+		return fmt.Errorf("README.md current release %s (link %s) differs from project.version %s", label, link, version)
+	}
+	if !docs {
+		return nil
+	}
+	apiDoc, err := os.ReadFile(filepath.Join(root, "bb_docs/api_methods.md"))
+	if err != nil {
+		return err
+	}
+	first, _, _ := strings.Cut(string(apiDoc), "\n")
+	d := apiDocVersionRE.FindStringSubmatch(first)
+	if d == nil {
+		return errors.New("bb_docs/api_methods.md header has no generated version")
+	}
+	if d[1] != version {
+		return fmt.Errorf("bb_docs/api_methods.md version %s differs from project.version %s", d[1], version)
+	}
+	cl := filepath.Join("changelog", version+".md")
+	log, err := os.ReadFile(filepath.Join(root, cl))
+	if err != nil {
+		return err
+	}
+	head, _, _ := strings.Cut(string(log), "\n")
+	if head != "## "+version+" ChangeLog" {
+		return fmt.Errorf("%s heading %q differs from project.version %s", cl, head, version)
+	}
+	return nil
+}
+
 func zipNames(v, a string) []string {
 	ns := make([]string, 0, 3)
 	for _, p := range products {
@@ -1327,6 +1388,7 @@ func checkGitTagNoArgFixture() error {
 	write("bb_build/gen_pre_build_config_linux_amd64.yaml", "project:\n  version: v0.0.1\n", 0644)
 	write("bb_build/gen_pre_build_config_linux_arm64.yaml", "project:\n  version: v0.0.1\n", 0644)
 	write("bb_config/config.go", "package bb_config\nconst (\n\tProjectVersion  = \"v0.0.1\"\n)\n", 0644)
+	write("README.md", "当前正式版是 [v0.0.1](https://github.com/0xdevelop/bioBox/releases/tag/v0.0.1)。\n", 0644)
 	write("scripts/gen_pre_build_config.sh", "#!/bin/bash\nset -e\nsed -i -e 's/^\\(  version: \\)v0.0.1$/\\1v0.0.2/' bb_build/gen_pre_build_config_linux_amd64.yaml bb_build/gen_pre_build_config_linux_arm64.yaml\n", 0755)
 	write("gen_api_docs.sh", "#!/bin/bash\nset -e\nprintf 'methods for %s\\n' \"$1\" > bb_docs/api_methods.md\n", 0755)
 	write("bin/go", `#!/bin/bash
