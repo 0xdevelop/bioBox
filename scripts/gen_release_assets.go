@@ -974,6 +974,7 @@ func selfTest() error {
 		return err
 	}
 	must(os.Remove(filepath.Join(d, "unexpected.zip")))
+	// 这些夹具覆盖独立的 complete、verify 和 uploaded 子命令。CI 发布范围由 checkWorkflow 校验。
 	internalDir := d
 	d = filepath.Join(root, "public")
 	must(freshDir(d))
@@ -988,7 +989,7 @@ func selfTest() error {
 		return err
 	}
 	wantPublic := append(publicZipNames(v), "SHA256SUMS")
-	if err = assert("public/exact-delivery-contract", reflect.DeepEqual(completeNames(v), wantPublic) && len(publicZipNames(v)) == 6); err != nil {
+	if err = assert("complete/release-only-inventory", reflect.DeepEqual(completeNames(v), wantPublic) && len(publicZipNames(v)) == 6); err != nil {
 		return err
 	}
 	sums, sumErr := os.ReadFile(filepath.Join(d, "SHA256SUMS"))
@@ -1127,7 +1128,7 @@ func selfTest() error {
 		return err
 	}
 	checks++
-	for _, script := range []string{"git_tag.sh", "scripts/linux_release_pack.sh", "bb_binarys/build_bb_binarys.sh", "scripts/suites/protenix/install_prefix_protenix.sh", "scripts/suites/pxdesign/install_prefix_pxdesign.sh", "scripts/check_native_build.sh", "scripts/gen_pre_build_config.sh", "scripts/collect_public_release_assets.sh"} {
+	for _, script := range []string{"git_tag.sh", "build.sh", "scripts/linux_release_pack.sh", "bb_binarys/build_bb_binarys.sh", "scripts/suites/protenix/install_prefix_protenix.sh", "scripts/suites/pxdesign/install_prefix_pxdesign.sh", "scripts/check_native_build.sh", "scripts/gen_pre_build_config.sh"} {
 		if e := exec.Command("bash", "-n", script).Run(); e != nil {
 			return fmt.Errorf("shell syntax: %s", script)
 		}
@@ -1150,9 +1151,11 @@ func checkWorkflow() error {
 		return err
 	}
 	type step struct {
+		Name string            `yaml:"name"`
 		If   string            `yaml:"if"`
 		Uses string            `yaml:"uses"`
 		Run  string            `yaml:"run"`
+		Env  map[string]string `yaml:"env"`
 		With map[string]string `yaml:"with"`
 	}
 	type job struct {
@@ -1185,35 +1188,6 @@ func checkWorkflow() error {
 	prune := wf.Jobs["RemoveOldRelease"]
 	if release.If != "" || build.If != "" || prune.If != "" {
 		return errors.New("workflow must not carry candidate conditional bypasses")
-	}
-	foundPublishZip := false
-	foundCollectAssets := false
-	foundPublishSums := false
-	for _, st := range build.Steps {
-		if strings.Contains(st.Uses, "actions/upload-artifact@") || strings.Contains(st.Uses, "actions/download-artifact@") {
-			return errors.New("Actions artifacts must not be used to transfer release packages")
-		}
-		if strings.HasPrefix(st.Uses, "george012/upload_github_release_assets_action@") && st.With["path"] == "./tmp/release-assets/*" {
-			if st.If != "" {
-				return errors.New("each Build matrix leg must upload its public zip directly to Release assets")
-			}
-			foundPublishZip = true
-		}
-		if strings.Contains(st.Run, "scripts/collect_public_release_assets.sh") {
-			if st.If != "matrix.arch == 'amd64'" || !strings.Contains(st.Run, "gen_release_assets.go complete") {
-				return errors.New("SHA256SUMS wrap-up must wait on and read GitHub Release assets")
-			}
-			foundCollectAssets = true
-		}
-		if strings.HasPrefix(st.Uses, "george012/upload_github_release_assets_action@") && st.With["path"] == "./tmp/from-release/SHA256SUMS" {
-			if st.If != "matrix.arch == 'amd64'" {
-				return errors.New("SHA256SUMS must be uploaded from the amd64 wrap-up after reading Release assets")
-			}
-			foundPublishSums = true
-		}
-	}
-	if !foundPublishZip || !foundCollectAssets || !foundPublishSums {
-		return errors.New("Build must upload each public zip to Release assets and publish SHA256SUMS after reading those assets")
 	}
 	if len(wf.Jobs) != 3 || release.Needs != "" || build.Needs != "release" || prune.Needs != "Build" {
 		return errors.New("workflow must keep release → Build → RemoveOldRelease, with native packaging inside Build")
@@ -1251,44 +1225,73 @@ func checkWorkflow() error {
 	if len(pushCfg.Tags) == 0 || len(pushCfg.Branches) != 0 {
 		return errors.New("workflow push trigger must match template tags-only (no branch candidate trigger)")
 	}
+	const bbReleaseUploadAction = "george012/upload_github_release_assets_action@"
+	const bbReleaseUploadPath = "./build/upload_tmp_dir/bioBox_*.zip"
+	forbiddenRuns := []string{
+		"gen_release_assets.go self-test", "./build.sh test",
+		"collect_public_release_assets.sh", "gen_release_assets.go complete",
+		"SHA256SUMS", "gh release download", "gh release upload",
+	}
+	var buildSteps []string
 	for name, j := range wf.Jobs {
 		for _, s := range j.Steps {
-			if strings.HasPrefix(s.Uses, "george012/upload_github_release_assets_action@") {
-				path := s.With["path"]
-				if path != "./tmp/release-assets/*" && path != "./tmp/from-release/SHA256SUMS" {
-					return errors.New("upload must publish public Release assets only, never the internal packing directory")
+			if strings.HasPrefix(s.Uses, bbReleaseUploadAction) {
+				if name != "Build" || s.If != "" || s.Uses != bbReleaseUploadAction+"latest" || s.With["path"] != bbReleaseUploadPath {
+					return fmt.Errorf("each Build runner must use Upload to Assets for %s", bbReleaseUploadPath)
 				}
+				buildSteps = append(buildSteps, s.Name)
 			}
 			if s.Uses == "actions/setup-go@v6" && s.With["go-version-file"] != "go.mod" {
 				return errors.New("CI must provision the actual service Go toolchain")
 			}
-			if s.Run != "" {
-				cmd := exec.Command("bash", "-n")
-				cmd.Stdin = strings.NewReader(s.Run)
-				if err = cmd.Run(); err != nil {
-					return fmt.Errorf("workflow run shell syntax in %s", name)
+			if s.Run == "" {
+				continue
+			}
+			cmd := exec.Command("bash", "-n")
+			cmd.Stdin = strings.NewReader(s.Run)
+			if err = cmd.Run(); err != nil {
+				return fmt.Errorf("workflow run shell syntax in %s", name)
+			}
+			for _, line := range strings.Split(s.Run, "\n") {
+				line = strings.TrimSpace(line)
+				if strings.HasPrefix(line, "#") {
+					continue
 				}
+				for _, forbidden := range forbiddenRuns {
+					if strings.Contains(line, forbidden) {
+						return fmt.Errorf("workflow %s must not run %q", name, forbidden)
+					}
+				}
+				// 兼容 Build 里用反斜杠续行的 && 命令链。
+				line = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(line, "&&"), `\`))
+				pack := strings.HasPrefix(line, "bash ./build.sh pack ")
+				if !pack && !strings.HasPrefix(line, "bash scripts/check_bundle_resources.sh ") {
+					continue
+				}
+				if name != "Build" || s.If != "" || s.Env["TARGET_ARCH"] != "${{ matrix.arch }}" || (pack && s.Env["FORCE_PACK"] != "1") {
+					return errors.New("each Build runner must force both packs and check its own release bundle")
+				}
+				buildSteps = append(buildSteps, line)
 			}
 		}
+	}
+	if !reflect.DeepEqual(buildSteps, []string{
+		`bash ./build.sh pack release "linux_$TARGET_ARCH"`,
+		`bash ./build.sh pack test "linux_$TARGET_ARCH"`,
+		`bash scripts/check_bundle_resources.sh "build/upload_tmp_dir/bioBox_linux_${TARGET_ARCH}_release_${version}.zip"`,
+		"Upload to Assets",
+	}) {
+		return fmt.Errorf("Build must pack release then test, smoke the release bundle and upload once, got %q", buildSteps)
 	}
 	text := string(b)
 	for _, required := range []string{
 		"mathieudutour/github-tag-action@v6.2",
 		"ncipollo/release-action@v1",
 		"bodyFile: changelog/${{ env.LATEST_TAG }}.md",
-		"bash ./build.sh pack release",
-		"gen_release_assets.go self-test",
 		"check_native_build.sh",
-		"bash scripts/check_bundle_resources.sh",
-		"scripts/collect_public_release_assets.sh",
-		"gen_release_assets.go complete",
-		"george012/upload_github_release_assets_action@latest",
-		"./tmp/release-assets/*",
-		"./tmp/from-release/SHA256SUMS",
 		"release_remove_old_if_present \"$APP_OLD_VERSION\" \"$GITHUB_REPOSITORY\"",
 		"v0.0.2 is preserved; no-op",
 		"if: runner.os == 'Linux'",
-		"if: matrix.arch == 'amd64'",
 	} {
 		if !strings.Contains(text, required) {
 			return errors.New("workflow template or necessary packaging contract missing")
@@ -1302,16 +1305,8 @@ func checkWorkflow() error {
 	if strings.Contains(text, "--clobber") || strings.Contains(text, "gcc-aarch64-linux-gnu") || strings.Contains(text, "gh release create") || strings.Contains(text, "--draft") || strings.Contains(text, "candidate-") || strings.Contains(text, "stage_candidate_assets") || strings.Contains(text, "refs/heads/main") {
 		return errors.New("workflow must not reintroduce cross-compile or the previous draft-publish redesign")
 	}
-	if strings.Contains(text, "bash ./scripts/build.sh") || strings.Contains(text, "bash ./scripts/linux_release_pack.sh") || strings.Contains(text, "bash ./build.sh all") || strings.Contains(text, "bash ./build.sh pack test") {
-		return errors.New("Actions must call root build.sh pack release, not a stage script directly, all, or a test-mode pack")
-	}
-	collector, err := os.ReadFile("scripts/collect_public_release_assets.sh")
-	if err != nil {
-		return err
-	}
-	cs := string(collector)
-	if !strings.Contains(cs, "/releases/tags/") || strings.Contains(cs, "actions/runs/") || strings.Contains(cs, "upload-artifact") || strings.Contains(cs, "download-artifact") {
-		return errors.New("public asset collector must wait on GitHub Release assets, not Actions artifacts")
+	if strings.Contains(text, "bash ./scripts/build.sh") || strings.Contains(text, "bash ./scripts/linux_release_pack.sh") || strings.Contains(text, "bash ./build.sh all") {
+		return errors.New("Actions must call root build.sh pack for each mode")
 	}
 	return nil
 }
