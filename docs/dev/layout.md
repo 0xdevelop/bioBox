@@ -2,6 +2,20 @@
 
 短介绍见根目录 [README.md](../../README.md) 的目录树。装配、协议和存储的强制规则以 [AGENTS.md](../../AGENTS.md) 为准，本页不重复契约全文。
 
+## 主仓工程树
+
+在仓库内运行以下命令，按层级列出当前提交中的目录和文件。把 `HEAD` 换成标签或提交号就能查看对应版本，无需切换分支或检出子模块。
+
+```sh
+git ls-tree --full-tree -rt HEAD | awk -F '\t' '{
+  depth = split($2, path, "/")
+  suffix = $1 ~ / tree / ? "/" : ($1 ~ / commit / ? " [子模块]" : "")
+  printf "%*s%s%s\n", (depth - 1) * 2, "", path[depth], suffix
+}'
+```
+
+树中保留 bioBox 自己维护的接入代码、脚本和补丁。`build_srcs/` 只列出 `protenix` 和 `pxdesign` 两个挂载点。用 `git ls-tree --full-tree HEAD:build_srcs` 查看各自锁定的提交。清单不包含未提交的改动和本地构建产物。
+
 ## 服务入口
 
 `main.go`、`resource_cmd.go`、`config_path.go` 是 Go 服务入口。`resource` 子命令在缺配置时于 `--root`（或 `BIOBOX_PREFIX`，否则可执行文件目录）下生成缺省 `conf/config.yaml`。debug 读当前工作目录下的示例配置，test/release 读 `setupApp` 选出的可执行文件目录中的配置。资源准备入口见 [计算套件](suites.md#资源准备入口)。详见 [调试手册](debug.md)。
@@ -34,12 +48,15 @@
 | `bb_config/` | 服务配置与缺省资源清单 |
 | `bb_custom_cmd/` | 自定义命令 |
 | `bb_docs/` | 只 embed `gen_api_docs.sh` 生成的 `api_methods.md`，内部契约不进包 |
-| `bb_frontend/` | 带登录的业务 Web；管理页仅 admin 可见 |
+| `bb_frontend/` | 业务 Web 从 `src/index.ts` 启动，管理页仅 admin 可见 |
 | `bb_policy/` | 策略与周期维护调度 |
 | `bb_runtime_resource/` | 已安装运行时资源的契约 |
 | `bb_storage/` | 唯一存储入口，业务经 `GormDB` / `GormAutoMigrate` |
-| `bb_test_ui/` | 多协议 API 调试台；`GET /docs_api` 是对外文档的唯一渲染页 |
+| `bb_test_ui/` | 多协议调试台入口在 `web/src/index.ts`，任务流页面在 `flow_debug.html`。`GET /docs_api` 是对外文档的唯一渲染页 |
 | `bb_binarys/` | SDK server/client 的 C 归档入口，构建规则见 [build.md](build.md#sdk) |
 | `bb_build/` | 预构建模板与两份 Linux 架构配置，见 [上游版本选择](build.md#上游版本选择) |
+| `bb_suites/` | 主仓维护的套件启动脚本、依赖清单、安装脚本和 PXDesign 补丁，见 [计算套件](suites.md) |
 | `build_srcs/` | `protenix`、`pxdesign` 子模块，构建版本由主仓 gitlink 锁定 |
+| `scripts/` | 根目录 `build.sh` 调用这里的[打包脚本](build.md#脚本与生成器)，`prepare_runtime.sh` 单独调用[开发环境准备脚本](build.md#开发环境准备) |
+| `example_files/` | Linux 整合包从这里收集安装脚本和服务单元。`config_example.yaml` 仅供参考，不随包分发。详见 [安装规则](install.md) |
 | `example_test/` | 主仓维护 [README.md](../../example_test/README.md)、`bbcall.sh` 和 `params/`。仅打包时改用 [`example_datas/`](build.md#包内示例) |

@@ -12,7 +12,7 @@
 
 | 页面 | 内容 |
 |---|---|
-| [目录与包职责](layout.md) | 顶层 Go 包和主要子目录各自做什么 |
+| [目录与包职责](layout.md) | 按提交查看[主仓工程树](layout.md#主仓工程树)，定位服务、两套 Web、构建和安装代码 |
 | [构建、打包与发版](build.md) | `build.sh` 本机构建、Linux `pack`、SDK、预构建配置和发版上传 |
 | [上游版本选择](build.md#上游版本选择)与[包内示例](build.md#包内示例) | 显式更新子模块。源码保留 `example_test/`，新包用 `example_datas/` |
 | [开发环境准备](build.md#开发环境准备) | `prepare_runtime.sh` 的显式选择与 `check_host_env.sh` 的只读检查 |
