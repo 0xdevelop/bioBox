@@ -14,5 +14,5 @@ with tempfile.TemporaryDirectory(dir=repo/"tmp",prefix="protected-test-") as d:
   p=subprocess.run(["/bin/bash","-c",'pre_del_version_no=0.0.2; '+block],cwd=repo,env=env,capture_output=True,text=True)
   assert p.returncode==0 and not log.read_text(),(p.returncode,p.stderr,log.read_text())
  assert "candidate-" not in wf and "stage_candidate_assets" not in wf and "refs/heads/main" not in wf
- assert "branches:" not in wf and "path: tmp/arch-assets/*" in wf
- print("v0.0.2 local/remote protected guard PASS; template Release assets path restored")
+ assert "branches:" not in wf and "path: ./build/upload_tmp_dir/bioBox_*.zip" in wf
+ print("v0.0.2 local/remote protected guard PASS; release uploads bioBox ZIPs directly")

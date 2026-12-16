@@ -9,9 +9,16 @@ stage=$(mktemp -d tmp/bundle-resource-smoke.XXXXXX)
 trap 'rm -rf "$stage"' EXIT
 unzip -q "$archive" -d "$stage"
 root="$(cd "$stage/bioBox" && pwd)"
-chmod u+x "$root/bioBox"
 [[ -f "$root/example_test/README.md" ]] || { echo 'release zip missing example_test' >&2; exit 1; }
-[[ -f "$root/check_host_env.sh" ]] || { echo 'release zip missing check_host_env.sh' >&2; exit 1; }
+for script in bioBox check_host_env.sh prepare_runtime_tools.sh install_bioBox.sh example_test/bbcall.sh; do
+    [[ -x "$root/$script" ]] || { echo "release zip missing executable $script" >&2; exit 1; }
+done
+for suite in protenix pxdesign; do
+    [[ -x "$root/runtime/$suite/install_$suite.sh" ]] || { echo "release zip missing $suite installer" >&2; exit 1; }
+    for script in check_host_env.sh prepare_runtime_tools.sh install_common.sh "prepare_runtime_$suite.sh"; do
+        [[ -x "$root/runtime/$suite/scripts/$script" ]] || { echo "release zip missing $suite script $script" >&2; exit 1; }
+    done
+done
 [[ ! -f "$root/conf/config.yaml" ]] || { echo 'release zip must not ship conf/config.yaml' >&2; exit 1; }
 python3 - "$root" <<'PYCODE'
 from pathlib import Path

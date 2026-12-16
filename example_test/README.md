@@ -10,6 +10,10 @@
 | `params/` | 正式参数：`protenix_deca_ala.json`（十丙氨酸）、`pxdesign_pdl1.json`（5o45 PD-L1，需替换 `<file_id>`） |
 | `files/5o45.cif` | PD-L1 靶标结构（上游 PXDesign `examples/5o45.cif`，498156 字节），PXDesign 设计用 |
 
+## 本机匿名检查
+
+服务已启动时运行 `./bbcall.sh --check`。它只向 127.0.0.1 的 JSON-RPC 端口调用公开的 `test`，默认端口为 17168，可用 `BIOBOX_JSONRPC_PORT` 指定。该检查忽略远端地址和认证凭证，不上传文件，只报告成功或失败。检查成功表示 API 调用链可用。下列普通业务调用会使用配置的主机和凭证并输出业务响应，请勿将响应作为匿名检查报告分享。
+
 ## 环境
 
 ```

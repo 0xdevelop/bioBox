@@ -5,7 +5,7 @@
 成品文档仍在原处，不搬家：
 
 - 服务与 API：[docs/bb_service](../bb_service/)
-- 构建、发版与验收记录：[docs/bb_build](../bb_build/)（历史记录，不是现行发版说明）
+- [原生打包与发版](../bb_build/native_release.md) 和 [历史验收记录](../bb_build/)
 - 上游资源与单包说明：[docs/bb_upstream](../bb_upstream/)
 
 项目契约以 [AGENTS.md](../../AGENTS.md) 为准。源码不要写文件头叙事注释；有必要留的函数注释只写该函数干什么、怎么用。
@@ -13,7 +13,8 @@
 | 页面 | 内容 |
 |---|---|
 | [目录与包职责](layout.md) | 顶层 Go 包和主要子目录各自做什么 |
-| [构建、打包与发版](build.md) | `build.sh`、脚本、SDK、预构建配置、发版上传 |
+| [构建、打包与发版](build.md) | `build.sh` 本机构建、Linux `pack`、SDK、预构建配置和发版上传 |
+| [开发环境准备](build.md#开发环境准备) | `prepare_runtime.sh` 的显式选择与 `check_host_env.sh` 的只读检查 |
 | [安装规则](install.md) | 独立包与整合包怎么装，以及前缀、权限与自启约束 |
 | [在线升级](online_update.md) | 手动 update/rollback、校验、备份与回退 |
 | [计算套件](suites.md) | Protenix / PXDesign 包装、双环境和安装脚本 |

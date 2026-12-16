@@ -35,7 +35,7 @@ products:
     env_file: bb_suites/protenix/protenix.env
     wrapper: bb_suites/protenix/protenix-run
     install_script: bb_suites/protenix/install_protenix.sh
-    prefix_install_script: scripts/suites/protenix/install_prefix_protenix.sh
+    runtime_prepare_script: scripts/suites/protenix/prepare_runtime_protenix.sh
     env_policy: latest_submodule
     torch_hint: "2.14.1+cu130"
     cli_name: protenix
@@ -48,7 +48,7 @@ products:
     env_file: bb_suites/pxdesign/pxdesign.env
     wrapper: bb_suites/pxdesign/pxdesign-run
     install_script: bb_suites/pxdesign/install_pxdesign.sh
-    prefix_install_script: scripts/suites/pxdesign/install_prefix_pxdesign.sh
+    runtime_prepare_script: scripts/suites/pxdesign/prepare_runtime_pxdesign.sh
     env_policy: pinned_protenix_v0_5_0_pxd
     pinned_protenix_ref: v0.5.0+pxd
     torch_hint: "2.14.1+cu130"
@@ -59,11 +59,8 @@ products:
 paths:
   build_root: build
   upload_tmp_dir: build/upload_tmp_dir
-  prefix_root: bb_prefix
   example_files_dir: example_files
   scripts_dir: scripts
 
-# 打包步骤内不跑 GPU/pip；仓库内 bb_prefix 由 ./build.sh protenix|pxdesign|all 单独编排（幂等）。
-skip_prefix_install_in_build: true
 delivery: zip
 delivery_note: 交付为 zip 发布包（原生服务 + 命令行工具 + 安装脚本）；不用 Docker。

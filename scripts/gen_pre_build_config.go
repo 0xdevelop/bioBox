@@ -34,34 +34,32 @@ type preBuildConfig struct {
 		ProductPythonMax string `yaml:"product_python_max"`
 		Note             string `yaml:"note"`
 	} `yaml:"host_capability"`
-	EnvStrategy              string        `yaml:"env_strategy"`
-	EnvStrategyNote          string        `yaml:"env_strategy_note"`
-	Products                 []productSpec `yaml:"products"`
-	Paths                    pathSpec      `yaml:"paths"`
-	SkipPrefixInstallInBuild bool          `yaml:"skip_prefix_install_in_build"`
-	Delivery                 string        `yaml:"delivery"`
+	EnvStrategy     string        `yaml:"env_strategy"`
+	EnvStrategyNote string        `yaml:"env_strategy_note"`
+	Products        []productSpec `yaml:"products"`
+	Paths           pathSpec      `yaml:"paths"`
+	Delivery        string        `yaml:"delivery"`
 }
 
 type productSpec struct {
-	Name                string `yaml:"name"`
-	SrcPath             string `yaml:"src_path"`
-	BuildSubdir         string `yaml:"build_subdir"`
-	EnvFile             string `yaml:"env_file"`
-	Wrapper             string `yaml:"wrapper"`
-	InstallScript       string `yaml:"install_script"`
-	PrefixInstallScript string `yaml:"prefix_install_script"`
-	EnvPolicy           string `yaml:"env_policy"`
-	PinnedProtenixRef   string `yaml:"pinned_protenix_ref"`
-	TorchHint           string `yaml:"torch_hint"`
-	CLIName             string `yaml:"cli_name"`
-	WrapperName         string `yaml:"wrapper_name"`
-	ProductPython       string `yaml:"product_python"`
+	Name                 string `yaml:"name"`
+	SrcPath              string `yaml:"src_path"`
+	BuildSubdir          string `yaml:"build_subdir"`
+	EnvFile              string `yaml:"env_file"`
+	Wrapper              string `yaml:"wrapper"`
+	InstallScript        string `yaml:"install_script"`
+	RuntimePrepareScript string `yaml:"runtime_prepare_script"`
+	EnvPolicy            string `yaml:"env_policy"`
+	PinnedProtenixRef    string `yaml:"pinned_protenix_ref"`
+	TorchHint            string `yaml:"torch_hint"`
+	CLIName              string `yaml:"cli_name"`
+	WrapperName          string `yaml:"wrapper_name"`
+	ProductPython        string `yaml:"product_python"`
 }
 
 type pathSpec struct {
 	BuildRoot       string `yaml:"build_root"`
 	UploadTmpDir    string `yaml:"upload_tmp_dir"`
-	PrefixRoot      string `yaml:"prefix_root"`
 	ExampleFilesDir string `yaml:"example_files_dir"`
 	ScriptsDir      string `yaml:"scripts_dir"`
 }
@@ -244,7 +242,7 @@ func validateConfig(cfg *preBuildConfig, requireConcreteTarget bool) error {
 			{"env_file", p.EnvFile},
 			{"wrapper", p.Wrapper},
 			{"install_script", p.InstallScript},
-			{"prefix_install_script", p.PrefixInstallScript},
+			{"runtime_prepare_script", p.RuntimePrepareScript},
 			{"env_policy", p.EnvPolicy},
 			{"cli_name", p.CLIName},
 			{"wrapper_name", p.WrapperName},
@@ -293,13 +291,7 @@ func printExport(cfg *preBuildConfig) {
 	fmt.Printf("PRODUCT_PYTHON_MAX='%s'\n", escape(cfg.HostCapability.ProductPythonMax))
 	fmt.Printf("BUILD_ROOT='%s'\n", escape(cfg.Paths.BuildRoot))
 	fmt.Printf("UPLOAD_TMP_DIR='%s'\n", escape(cfg.Paths.UploadTmpDir))
-	fmt.Printf("PREFIX_ROOT='%s'\n", escape(cfg.Paths.PrefixRoot))
 	fmt.Printf("DELIVERY='%s'\n", escape(cfg.Delivery))
-	if cfg.SkipPrefixInstallInBuild {
-		fmt.Printf("SKIP_PREFIX_INSTALL_IN_BUILD='1'\n")
-	} else {
-		fmt.Printf("SKIP_PREFIX_INSTALL_IN_BUILD='0'\n")
-	}
 	names := make([]string, 0, len(cfg.Products))
 	for _, p := range cfg.Products {
 		names = append(names, p.Name)
@@ -309,7 +301,7 @@ func printExport(cfg *preBuildConfig) {
 		fmt.Printf("PRODUCT_%s_ENV='%s'\n", prefix, escape(p.EnvFile))
 		fmt.Printf("PRODUCT_%s_WRAPPER='%s'\n", prefix, escape(p.Wrapper))
 		fmt.Printf("PRODUCT_%s_INSTALL='%s'\n", prefix, escape(p.InstallScript))
-		fmt.Printf("PRODUCT_%s_PREFIX_INSTALL='%s'\n", prefix, escape(p.PrefixInstallScript))
+		fmt.Printf("PRODUCT_%s_RUNTIME_PREPARE='%s'\n", prefix, escape(p.RuntimePrepareScript))
 		fmt.Printf("PRODUCT_%s_ENV_POLICY='%s'\n", prefix, escape(p.EnvPolicy))
 		fmt.Printf("PRODUCT_%s_CLI='%s'\n", prefix, escape(p.CLIName))
 		fmt.Printf("PRODUCT_%s_WRAPPER_NAME='%s'\n", prefix, escape(p.WrapperName))

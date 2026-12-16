@@ -43,8 +43,8 @@ write_conf_if_missing() {
   fi
 }
 
-# 在 releases/<id> 里构建 venv；失败时删掉这个半成品目录，不碰 current
-build_release() {
+# 在 releases/<id> 里准备 venv；失败时删掉这个半成品目录，不碰 current
+bb_prepare_runtime_release() {
   local id="$1" rel="${PREFIX}/releases/$1"
   if [[ -d "${rel}" ]]; then
     [[ "$(link_target_name "${PREFIX}/current")" != "${id}" ]] || die "内部错误：不应重建当前版本 ${id}"
@@ -52,16 +52,16 @@ build_release() {
     rm -rf "${rel}"
   fi
   mkdir -p "${rel}"
-  say "构建版本 ${id} -> ${rel}"
+  say "准备运行环境 ${id} -> ${rel}"
   local rc=0
   case "${APP}" in
     protenix)
       PREFIX_ROOT="" PROTENIX_PREFIX="${rel}" PROTENIX_ENV_FILE="${PREFIX}/conf/${APP}.env" \
-        bash "${PKG}/scripts/install_prefix_protenix.sh" || rc=$?
+        bash "${PKG}/scripts/prepare_runtime_protenix.sh" || rc=$?
       ;;
     pxdesign)
       PREFIX_ROOT="" PXDESIGN_PREFIX="${rel}" PXDESIGN_DATA="${PREFIX}/data" PXDESIGN_ENV_FILE="${PREFIX}/conf/${APP}.env" \
-        bash "${PKG}/scripts/install_prefix_pxdesign.sh" || rc=$?
+        bash "${PKG}/scripts/prepare_runtime_pxdesign.sh" || rc=$?
       ;;
   esac
   if [[ ${rc} -ne 0 ]]; then
@@ -70,7 +70,7 @@ build_release() {
       say "资源未就绪（rc=${RESOURCE_NOT_READY_RC}），已删除半成品版本目录；当前版本未改动，配置保留。可重跑 install，或单独 resource status/prepare/--confirm 接续。"
       exit "${RESOURCE_NOT_READY_RC}"
     fi
-    die "版本 ${id} 构建失败（rc=${rc}），已删除半成品；当前版本未改动"
+    die "版本 ${id} 运行环境准备失败（rc=${rc}），已删除半成品；当前版本未改动"
   fi
   cp -f "${PKG}/BUILD_INFO.txt" "${rel}/BUILD_INFO.txt"
   [[ -d "${PKG}/examples" ]] && cp -a "${PKG}/examples" "${rel}/examples"
@@ -106,6 +106,14 @@ prune_releases() {
   done
 }
 
+# 在新建版本目录、改写配置或切换链接前拒绝不满足条件的宿主。
+bb_runtime_check_host() (
+  source "$PKG/scripts/check_host_env.sh"
+  HOST_ENV_PREFIX="$PREFIX"
+  bb_host_init
+  bb_host_check_system
+)
+
 cmd_install() {
   [[ ! -f "${MARKER}" || ! -L "${PREFIX}/current" ]] || die "已安装在 ${PREFIX}，升级请用 update"
   if [[ -d "${PREFIX}" && ! -f "${MARKER}" ]]; then
@@ -115,10 +123,11 @@ cmd_install() {
   fi
   local id
   id="$(pkg_release_id)"
+  bb_runtime_check_host
   mkdir -p "${PREFIX}/releases"
   echo "${APP}" > "${MARKER}"
   write_conf_if_missing
-  build_release "${id}"
+  bb_prepare_runtime_release "${id}"
   install_entry
   switch_link current "releases/${id}"
   say "安装完成：${APP} ${id}"
@@ -129,6 +138,7 @@ cmd_update() {
   [[ -f "${MARKER}" && -L "${PREFIX}/current" ]] || die "${PREFIX} 下没有安装，请先 install"
   local id cur
   id="$(pkg_release_id)"
+  bb_runtime_check_host
   cur="$(link_target_name "${PREFIX}/current")"
   if [[ "${id}" == "${cur}" ]] && verify_release "${PREFIX}/current"; then
     write_conf_if_missing
@@ -142,7 +152,7 @@ cmd_update() {
     say "当前版本不可运行，重建为 ${id}"
   fi
   write_conf_if_missing
-  build_release "${id}"
+  bb_prepare_runtime_release "${id}"
   install_entry
   switch_link previous "releases/${cur}"
   switch_link current "releases/${id}"

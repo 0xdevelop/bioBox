@@ -8,8 +8,9 @@ trap 'rm -rf "${WORK}"' EXIT
 die() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 for app in protenix pxdesign; do
   (
-    # Load installer functions only; do not invoke pip, CUDA, downloads or models.
-    source <(awk '/^resolve_src\(\)/ { emit=1 } /^UV_BIN=/ { emit=0 } emit { print }' "${ROOT}/scripts/suites/${app}/install_prefix_${app}.sh")
+    unset PROTENIX_SRC PROTENIX_SRC_MODE PXDESIGN_SRC PXDESIGN_SRC_MODE
+    # 加载同一份函数定义，不执行宿主检测和安装。
+    source "$ROOT/scripts/suites/$app/prepare_runtime_$app.sh"
     dir="${WORK}/${app}"
     mkdir -p "${dir}/outer/sources/component" "${dir}/stages"
     git -C "${dir}/outer" init -q

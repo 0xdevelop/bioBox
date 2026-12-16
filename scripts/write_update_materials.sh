@@ -23,7 +23,7 @@ is_protected() {
     *.env) return 0 ;;
     data|data/*|logs|logs/*|runtime|runtime/*) return 0 ;;
     "${LIST_NAME}"|"${NOTES_NAME}") return 0 ;;
-    install_"${APP_NAME}".sh|check_host_env.sh) return 0 ;;
+    install_"${APP_NAME}".sh|check_host_env.sh|prepare_runtime_tools.sh) return 0 ;;
   esac
   return 1
 }
@@ -47,17 +47,18 @@ add_path "${APP_NAME}"
 add_path "${APP_NAME}.service"
 add_path "example_test/"
 
+example_files="$(cd "$bundle" && find example_test -type f | LC_ALL=C sort)"
 while IFS= read -r rel; do
-  [[ -n "${rel}" ]] || continue
-  add_path "${rel}"
-done < <(find "${bundle}/example_test" -type f -printf '%P\n' | LC_ALL=C sort | sed 's|^|example_test/|')
+  [[ -n "$rel" ]] || continue
+  add_path "$rel"
+done <<< "$example_files"
 
 list_file="${bundle}/${LIST_NAME}"
 {
   echo "# ${APP_NAME} 自动更新清单（打包时生成）"
   echo "# 路径相对本目录（发布包解压后的 ${APP_NAME}/）。"
   echo "# 空行与 # 开头的行是注释。"
-  echo "# 以 / 结尾的是相对目录，更新时同步该目录。"
+  echo "# example_test/ 只确保目录存在，其中的文件按清单逐项更新。"
   echo "# ${APP_NAME}.service 是用户级 systemd 单元模板，更新到用户单元目录，不写入安装前缀。"
   echo "# 本清单不含配置、权重、日志和 runtime 源码树。"
   printf '%s\n' "${paths[@]}"
@@ -75,7 +76,7 @@ notes_file="${bundle}/${NOTES_NAME}"
   echo "- BUILD_INFO.txt：版本信息（若清单收录）。"
   echo "- 用户级 systemd 单元模板 ${APP_NAME}.service：写入 \$HOME/.config/systemd/user/（不随应用目录改到 .bioBox），安装时把 ExecStart/WorkingDirectory 写成已解析的绝对路径；升级不改 lingering。"
   echo "- 默认安装前缀是该普通用户家目录下的 .bioBox（BIOBOX_PREFIX 可覆盖），不再是 ~/.local/share/bioBox。"
-  echo "- example_test/ 及其清单中的文件：示例与调用脚本。"
+  echo "- example_test/ 按清单逐个更新示例和调用脚本，保留目录内的其他文件。"
   echo "- 运行时（protenix、pxdesign）：由本脚本调用各自 install_<app>.sh update，不按本清单一律覆盖安装目录；已有 conf/<app>.env 会保留。"
   echo
   echo "本包自动更新路径："
@@ -90,7 +91,7 @@ notes_file="${bundle}/${NOTES_NAME}"
   echo "若新版本配置项有增减，请对照程序默认项，手工合并到现网配置后再重启。"
   echo
   echo "三、留在发布包内、不按本清单写入安装前缀的文件"
-  echo "- install_${APP_NAME}.sh、check_host_env.sh：从新包执行。"
+  echo "- install_${APP_NAME}.sh、check_host_env.sh、prepare_runtime_tools.sh 从新包执行。"
   echo "- runtime/ 源码与安装材料：交给 install_<app>.sh。"
 } > "${notes_file}"
 

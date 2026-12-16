@@ -10,7 +10,9 @@
 |---|---|---|---|
 | debug | `go run .`、GoLand `bioBox-debug` / `bioBox-remote-debug`，或 `bash ./build.sh debug` | 当前工作目录下的 `./example_files/config_local.yaml` | 默认开 |
 | test | `bash ./build.sh test`；Linux 包用 `bash ./build.sh pack test linux_<arch>` | 可执行文件目录中的 `conf/config.yaml`（由启动时 `ExecutableDir` 解析，不再用 CWD 相对的 `./conf/config.yaml` 覆盖） | 默认开 |
-| release | `bash ./build.sh`（默认）；Linux 包用 `bash ./build.sh pack release linux_<arch>` | 同上，可执行文件目录中的 `conf/config.yaml` | 默认关 |
+| release | `./build.sh`、`./build.sh all` 或 `./build.sh release`，Linux 交付包用 `./build.sh pack release linux_<arch>` | 同上，可执行文件目录中的 `conf/config.yaml` | 默认关 |
+
+本机主程序在 `build/local/<mode>/bioBox/`。`./build.sh all test` 和 `./build.sh all debug` 分别等同 `./build.sh test` 和 `./build.sh debug`。构建不检测或安装运行环境，开发环境准备见 [独立入口](build.md#开发环境准备)。
 
 显式 `test_ui_cfg.enabled: true` / `false` 覆盖上表缺省。release 缺省不加载调试页；正式服务可以直接调任务 API，不依赖 test_ui。`go run .` 在 `mRunMode` 为空时按 debug 处理。
 
@@ -30,6 +32,10 @@
 | frontend | 17173 |
 
 改码重测前按端口精确结束旧进程再启动。test_ui 对外文档页是 `http://127.0.0.1:<test_ui-port>/docs_api`。
+
+## 本机匿名检查
+
+当前源码和由它生成的主程序包可在包含 `example_test/` 的目录运行 `./example_test/bbcall.sh --check`。它只向 `127.0.0.1` 的 JSON-RPC 端口匿名调用公开方法 `test`，默认端口为 `17168`，可用 `BIOBOX_JSONRPC_PORT` 指定。检查忽略远端地址和凭证，不上传文件，只报告成功或失败。结果仅说明本机公开调用是否可用，不覆盖宿主依赖、登录或业务验收。已发布的 `v0.0.14` 不含此选项。
 
 ## GoLand 与 Mac / Spark
 

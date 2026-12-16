@@ -226,7 +226,7 @@ setup_world() {
   chmod a+x "$pkg/example_test/bbcall.sh"
   printf 'version=fixture\ncommit=testdummy00\n' > "$pkg/BUILD_INFO.txt"
   cp -f example_files/install_bioBox.sh "$pkg/install_bioBox.sh"
-  cp -f scripts/check_host_env.sh "$pkg/check_host_env.sh"
+  cp -f scripts/check_host_env.sh scripts/prepare_runtime_tools.sh "$pkg/"
   chmod a+x "$pkg/install_bioBox.sh" "$pkg/check_host_env.sh"
   bash "$repo/scripts/write_update_materials.sh" "$pkg"
   write_runtime_stub "$pkg/runtime/protenix/install_protenix.sh"
@@ -668,7 +668,7 @@ printf 'version=0\ncommit=abc\n' > "$gen_root/BUILD_INFO.txt"
 printf 'DO-NOT-LIST\n' > "$gen_root/conf/config.yaml"
 printf 'weight\n' > "$gen_root/data/weights.bin"
 cp -f example_files/install_bioBox.sh "$gen_root/install_bioBox.sh"
-cp -f scripts/check_host_env.sh "$gen_root/check_host_env.sh"
+cp -f scripts/check_host_env.sh scripts/prepare_runtime_tools.sh "$gen_root/"
 bash "$repo/scripts/write_update_materials.sh" "$gen_root"
 [[ -s "$gen_root/UPDATE_LIST.txt" ]] || fail "writer did not create UPDATE_LIST.txt"
 [[ -s "$gen_root/UPDATE_NOTES.txt" ]] || fail "writer did not create UPDATE_NOTES.txt"
@@ -678,7 +678,7 @@ grep -qx 'bioBox.service' "$gen_root/UPDATE_LIST.txt" || fail "list missing bioB
 grep -qx 'example_test/' "$gen_root/UPDATE_LIST.txt" || fail "list missing example_test/ directory"
 grep -qx 'example_test/README.md' "$gen_root/UPDATE_LIST.txt" || fail "list missing example_test/README.md"
 grep -qx 'example_test/bbcall.sh' "$gen_root/UPDATE_LIST.txt" || fail "list missing example_test/bbcall.sh"
-if grep -E 'conf/|config.yaml|data/|install_bioBox.sh|check_host_env.sh' "$gen_root/UPDATE_LIST.txt" | grep -v '^#'; then
+if grep -E 'conf/|config.yaml|data/|install_bioBox.sh|check_host_env.sh|prepare_runtime_tools.sh' "$gen_root/UPDATE_LIST.txt" | grep -v '^#'; then
   fail "list must not include config, data, or installer scripts"
 fi
 grep -q '相对本目录' "$gen_root/UPDATE_LIST.txt" || fail "list must state paths are relative"
@@ -695,6 +695,7 @@ pkg_list=$(cat "$out/update_follows_list/binds/pkg")
 printf 'keep-extra-sentinel\n' > "$app_list/keep-extra.txt"
 mkdir -p "$app_list/example_test" "$pkg_list/conf"
 printf 'old-example\n' > "$app_list/example_test/README.md"
+printf 'local\n' > "$app_list/example_test/owner-note"
 printf 'not-in-list\n' > "$pkg_list/not_in_list.txt"
 printf 'package-config-should-not-apply\n' > "$pkg_list/conf/config.yaml"
 # leftover listed-but-protected path must be skipped
@@ -708,6 +709,8 @@ grep -qx keep-protenix-env "$app_list/runtime/protenix/conf/protenix.env" || fai
 grep -qx keep-extra-sentinel "$app_list/keep-extra.txt" || fail "update must not delete unlisted prefix files"
 [[ ! -e "$app_list/not_in_list.txt" ]] || fail "update installed a file that was not in the list"
 grep -qx example-asset "$app_list/example_test/README.md" || fail "update_follows_list did not refresh example_test"
+[[ -x "$app_list/example_test/bbcall.sh" ]] || fail "update removed bbcall executable bit"
+grep -qx local "$app_list/example_test/owner-note" || fail "update removed unlisted local file"
 grep -qx 'version=fixture' "$app_list/BUILD_INFO.txt" || fail "update_follows_list did not install BUILD_INFO.txt"
 grep -q 'skip protected config path' "$out/update_follows_list/installer.log" || fail "update should skip a listed config path"
 grep -q '已按 UPDATE_LIST.txt 更新必要文件' "$out/update_follows_list/installer.log" || fail "update should report list-based apply"

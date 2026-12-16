@@ -11,6 +11,7 @@ fi
 if [[ $# -lt 1 ]]; then
   cat <<'EOF' >&2
 用法:
+  bbcall.sh --check    # 匿名检查本机 JSON-RPC，只输出检查结论
   bbcall.sh [--proto jsonrpc|mcp] <method> [arguments-json | @file.json]
   bbcall.sh [--proto jsonrpc|mcp] --upload <file>    # 即 file.upload {name, content: base64(file)}
   bbcall.sh [--proto jsonrpc|mcp] tools/list
@@ -45,6 +46,24 @@ build_body() {
     jq -c . <<<"${2:-{\}}"
   fi | jq -c --arg method "$method" '{jsonrpc:"2.0", id:1, method:"tools/call", params:{name:$method, arguments:.}}'
 }
+
+# 自检只调用本机公开方法。禁用 curl 配置和代理，不回显响应或错误正文。
+if [[ "$method" == --check ]]; then
+  [[ "$proto" == jsonrpc && $# == 1 ]] || { echo "usage: bbcall.sh --check" >&2; exit 2; }
+  unset BIOBOX_TOKEN
+  method=test
+  port="${BIOBOX_JSONRPC_PORT:-17168}"
+  [[ "$port" =~ ^[1-9][0-9]{0,4}$ && "$port" -le 65535 ]] || { echo "invalid local port" >&2; exit 2; }
+  if build_body test '{}' | curl -q --noproxy '*' -sf --max-time 5 \
+      -H 'Content-Type: application/json' --data-binary @- "http://127.0.0.1:$port/" |
+      jq -e '.id == 1 and .error == null and .result.isError == false and
+             .result.content[0].text == "this is test method, request is success"' >/dev/null 2>&1; then
+    echo 'JSON-RPC test OK'
+    exit 0
+  fi
+  echo 'JSON-RPC test failed' >&2
+  exit 1
+fi
 
 headers=(-H "Content-Type: application/json")
 if [[ -n "${BIOBOX_TOKEN:-}" ]]; then

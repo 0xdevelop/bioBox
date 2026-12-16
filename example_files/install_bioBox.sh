@@ -119,9 +119,9 @@ function owner_mkdir() {
     for d in "$@"; do
         echo "创建目录：${d}"
         if [[ "$(id -u)" -eq 0 ]]; then
-            command install -d -o "${INSTALL_USER}" -g "${INSTALL_GROUP}" -m 0755 "${d}"
+            command install -d -o "${INSTALL_USER}" -g "${INSTALL_GROUP}" -m 0755 "${d}" || return 1
         else
-            mkdir -p "${d}"
+            mkdir -p "${d}" || return 1
         fi
     done
 }
@@ -129,19 +129,17 @@ function owner_mkdir() {
 function write_user_unit() {
     local src="${SCRIPT_DIR}/${APP_NAME}.service"
     local dest="${SYSTEMD_PATH}/${APP_NAME}.service"
-    local tmp
+    local tmp rc=0
     [[ -f "${src}" ]] || { echo "missing unit template: ${src}"; return 1; }
-    owner_mkdir "${SYSTEMD_PATH}"
     echo "写入用户单元文件：${dest}（模板：${src}，ExecStart/WorkingDirectory=${APP_DIR}）"
     tmp=$(mktemp "${TMPDIR:-/tmp}/${APP_NAME}.unit.XXXXXX") || return 1
-    sed -e "s|__APP_DIR__|${APP_DIR}|g" "${src}" | grep -v -E '^[[:space:]]*User=' > "${tmp}"
-    if [[ "$(id -u)" -eq 0 ]]; then
-        command install -o "${INSTALL_USER}" -g "${INSTALL_GROUP}" -m 0644 "${tmp}" "${dest}"
+    if sed -e "s|__APP_DIR__|${APP_DIR}|g" -e '/^[[:space:]]*User=/d' "${src}" > "${tmp}" && [[ -s "$tmp" ]]; then
+        copy_file_as_owner "$tmp" "$dest" 0644 || rc=1
     else
-        cp -f "${tmp}" "${dest}"
-        chmod 0644 "${dest}"
+        rc=1
     fi
     rm -f "${tmp}"
+    return "$rc"
 }
 
 function copy_tree_as_owner() {
@@ -212,31 +210,15 @@ function runtime_pkg_ok() {
     done
 }
 
-function host_env_script() {
-    if [[ -f "${SCRIPT_DIR}/check_host_env.sh" ]]; then
-        printf '%s\n' "${SCRIPT_DIR}/check_host_env.sh"
-    elif [[ -f "${SCRIPT_DIR}/scripts/check_host_env.sh" ]]; then
-        printf '%s\n' "${SCRIPT_DIR}/scripts/check_host_env.sh"
-    else
-        echo "missing check_host_env.sh (expected next to install_${APP_NAME}.sh or in scripts/)" >&2
+function bb_install_prepare_tools() {
+    local tools="${SCRIPT_DIR}/prepare_runtime_tools.sh"
+    [[ -f "$tools" && -f "${SCRIPT_DIR}/check_host_env.sh" ]] || {
+        echo "missing prepare_runtime_tools.sh or check_host_env.sh" >&2
         return 1
-    fi
-}
-
-# Option 1 / update: shared host-env check. System-level gaps only print official
-# instructions and fail; uv / Python 3.14 are installed into the user prefix.
-function host_env_ok() {
-    local sh mode="${1:-install}"
-    sh="$(host_env_script)" || return 1
-    if [[ -n "${UV:-}" ]]; then
-        as_owner env HOST_ENV_PREFIX="${APP_DIR}" BIOBOX_PREFIX="${APP_DIR}" \
-            CUDA_HOME="${CUDA_HOME:-/usr/local/cuda-13.0}" UV="${UV}" \
-            bash "${sh}" "${mode}"
-    else
-        as_owner env HOST_ENV_PREFIX="${APP_DIR}" BIOBOX_PREFIX="${APP_DIR}" \
-            CUDA_HOME="${CUDA_HOME:-/usr/local/cuda-13.0}" \
-            bash "${sh}" "${mode}"
-    fi
+    }
+    as_owner env HOST_ENV_PREFIX="${APP_DIR}" BIOBOX_PREFIX="${APP_DIR}" \
+        CUDA_HOME="${CUDA_HOME:-/usr/local/cuda-13.0}" UV="${UV:-}" \
+        bash "$tools" prepare
 }
 
 # 整合模式：显式把运行时目录传给 install_<app>.sh（<APP>_PREFIX），覆盖调用者环境里的同名变量，
@@ -517,11 +499,11 @@ UPDATE_NOTES_NAME=UPDATE_NOTES.txt
 
 function copy_file_as_owner() {
     local src=$1 dest=$2 mode=${3:-0644}
-    owner_mkdir "$(dirname "${dest}")"
+    owner_mkdir "$(dirname "${dest}")" || return 1
     if [[ "$(id -u)" -eq 0 ]]; then
         command install -o "${INSTALL_USER}" -g "${INSTALL_GROUP}" -m "${mode}" "${src}" "${dest}"
     else
-        cp -f "${src}" "${dest}"
+        cp -f "${src}" "${dest}" || return 1
         chmod "${mode}" "${dest}"
     fi
 }
@@ -532,7 +514,8 @@ function update_rel_protected() {
         conf|conf/*|*/conf|*/conf/*) return 0 ;;
         config.yaml|*/config.yaml) return 0 ;;
         *.env) return 0 ;;
-        data|data/*|logs|logs/*) return 0 ;;
+        data|data/*|logs|logs/*|runtime|runtime/*) return 0 ;;
+        install_"${APP_NAME}".sh|check_host_env.sh|prepare_runtime_tools.sh) return 0 ;;
     esac
     return 1
 }
@@ -570,9 +553,14 @@ function apply_update_list() {
             if [[ "${backup_unit}" -eq 1 && -f "${SYSTEMD_PATH}/${APP_NAME}.service" && -z "${UNIT_BAK:-}" ]]; then
                 UNIT_BAK="${SYSTEMD_PATH}/${APP_NAME}.service.bak_${TIMESTAMP}"
                 echo "备份用户单元 ${SYSTEMD_PATH}/${APP_NAME}.service → ${UNIT_BAK}"
-                cp -f "${SYSTEMD_PATH}/${APP_NAME}.service" "${UNIT_BAK}"
+                cp -f "${SYSTEMD_PATH}/${APP_NAME}.service" "${UNIT_BAK}" || return 1
             fi
             write_user_unit || return 1
+            continue
+        fi
+        if [[ "$rel" == example_test/ ]]; then
+            # 清单逐个列出示例文件，保留运维人员另外放入的文件。
+            owner_mkdir "$APP_DIR/example_test" || return 1
             continue
         fi
         if [[ "${rel}" == */ ]]; then
@@ -587,28 +575,24 @@ function apply_update_list() {
         if [[ "${rel}" == "${APP_NAME}" ]]; then
             mode=0755
             saw_binary=1
+        elif [[ "$rel" == example_test/bbcall.sh ]]; then
+            mode=0755
         fi
         echo "更新文件 ${SCRIPT_DIR}/${rel} → ${APP_DIR}/${rel}"
-        copy_file_as_owner "${SCRIPT_DIR}/${rel}" "${APP_DIR}/${rel}" "${mode}"
+        copy_file_as_owner "${SCRIPT_DIR}/${rel}" "${APP_DIR}/${rel}" "${mode}" || return 1
     done < "${list}"
     if [[ "${saw_binary}" -ne 1 ]]; then
         echo "${UPDATE_LIST_NAME} 未列出二进制 ${APP_NAME}，仍更新二进制。"
         echo "更新文件 ${SCRIPT_DIR}/${APP_NAME} → ${APP_DIR}/${APP_NAME}"
-        copy_file_as_owner "${SCRIPT_DIR}/${APP_NAME}" "${APP_DIR}/${APP_NAME}" 0755
+        copy_file_as_owner "${SCRIPT_DIR}/${APP_NAME}" "${APP_DIR}/${APP_NAME}" 0755 || return 1
     fi
     echo "已按 ${UPDATE_LIST_NAME} 更新必要文件。配置不自动覆盖，说明见 ${notes}"
-}
-
-function install_example_test() {
-    if [[ -d "${SCRIPT_DIR}/example_test" ]]; then
-        copy_tree_as_owner "${SCRIPT_DIR}/example_test" "${APP_DIR}/example_test"
-    fi
 }
 
 function install() {
     if [[ -f ${SCRIPT_DIR}/${APP_NAME} ]] && [[ -f ${SCRIPT_DIR}/${APP_NAME}.service ]] && runtime_pkg_ok; then
         legacy_identity_preflight || exit 1
-        host_env_ok install || exit 1
+        bb_install_prepare_tools || exit 1
         echo "开始安装 ${APP_NAME}：安装目录 ${APP_DIR}，用户单元 ${SYSTEMD_PATH}/${APP_NAME}.service，用户 ${INSTALL_USER}"
         owner_mkdir "${APP_DIR}" "${APP_DIR}/logs" "${APP_DIR}/conf" "${APP_DIR}/data"
 
@@ -668,7 +652,7 @@ function updateBinary() {
         echo "开始更新 ${APP_NAME}：安装目录 ${APP_DIR}，用户单元 ${SYSTEMD_PATH}/${APP_NAME}.service，用户 ${INSTALL_USER}"
         runtime_pkg_ok || exit 1
         legacy_identity_preflight || exit 1
-        host_env_ok install || exit 1
+        bb_install_prepare_tools || exit 1
         TIMESTAMP=$(date +"%Y-%m-%d_%H-%M-%S")
         BINARY_BAK=""
         UNIT_BAK=""

@@ -15,8 +15,8 @@ if [[ -z "$product_name" || -z "$CURRENT_VERSION" ]]; then
 fi
 
 RUN_MODE="${RUN_MODE:-release}"
-build_path=../build
-BUILD_MODE_ROOT="${build_path}/${RUN_MODE}"
+# 本机构建传入独立暂存目录，Linux 打包沿用原有 SDK 材料目录。
+BUILD_MODE_ROOT="${1:-$PWD/../build/$RUN_MODE}"
 
 if [[ -z "${GOOS_TARGET:-}" ]]; then
     GOOS_TARGET="$(go env GOOS)"
@@ -122,8 +122,6 @@ build_one_sdk() {
     local prefix="$2"
     local out_dir="${BUILD_MODE_ROOT}/bb_sdk_${kind}"
     local libname="libbb_sdk_${kind}.a"
-    # -o 相对模块根（../）；包路径也相对模块根。
-    local out_from_mod="build/${RUN_MODE}/bb_sdk_${kind}/${libname}"
     local pkg="./bb_binarys/bb_sdk_${kind}"
 
     mkdir -p "${out_dir}"
@@ -136,10 +134,10 @@ build_one_sdk() {
     echo "build bb_sdk_${kind} ${GOOS_TARGET}/${GOARCH_TARGET} c-archive ${RUN_MODE}"
     if [[ -n "${CC:-}" ]]; then
         CGO_ENABLED=1 GOOS="${GOOS_TARGET}" GOARCH="${GOARCH_TARGET}" CC="${CC}" \
-            go build -C .. -buildmode=c-archive -o "${out_from_mod}" -trimpath -ldflags "${ld_flags}" "${pkg}"
+            go build -C .. -buildmode=c-archive -o "${out_dir}/${libname}" -trimpath -ldflags "${ld_flags}" "${pkg}"
     else
         CGO_ENABLED=1 GOOS="${GOOS_TARGET}" GOARCH="${GOARCH_TARGET}" \
-            go build -C .. -buildmode=c-archive -o "${out_from_mod}" -trimpath -ldflags "${ld_flags}" "${pkg}"
+            go build -C .. -buildmode=c-archive -o "${out_dir}/${libname}" -trimpath -ldflags "${ld_flags}" "${pkg}"
     fi
 
     if [[ ! -s "${out_dir}/${libname}" || ! -s "${out_dir}/libbb_sdk_${kind}.h" ]]; then

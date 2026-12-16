@@ -1,38 +1,43 @@
 # 原生双架构打包与发版操作
 
-现行发版矩阵、上传路径与公开附件清单见 [docs/dev/build.md](../dev/build.md)。本页部分包名与“六包 + 校验清单”描述已过时，仅保留仍有效的原生门禁与本地检查命令。
-
-发版入口和工作流职责已按 project_template_go 的三段链路恢复，并保留本仓库必要的双架构/三产品适配。对照、越界项、已恢复项和模板自带的 latest/旧 release 清理语义见[模板审计与恢复说明](release_template_audit.md)。不要再使用 `--publish` / `--check`。本页只保留仍有效的打包与门禁边界。
+发版入口是无参 `./git_tag.sh`。[Release 工作流](../../.github/workflows/release.yml) 使用 Linux `pack` 交付包。本机 `./build.sh`、`./build.sh all` 和 `./build.sh release` 都输出到 `build/local/release/`，这些产物不参与上传。命令用法见 [构建、打包与发版](../dev/build.md)。
 
 ## 原生矩阵与依赖边界
 
-| matrix.arch | runs-on | 本 job 目标 |
+| matrix.arch | runs-on | 打包目标 |
 | --- | --- | --- |
-| amd64 | ubuntu-24.04 | linux_amd64 三包 |
-| arm64 | ubuntu-24.04-arm | linux_arm64 三包 |
+| amd64 | ubuntu-24.04 | linux_amd64，release 和 test |
+| arm64 | ubuntu-24.04-arm | linux_arm64，release 和 test |
 
-`check_native_build.sh` 同时核对 Linux/uname、Go host 与 target、CGo 开启、本机 gcc 的 GNU target；不是只改 GOARCH。服务构建入口仍强制 CGO_ENABLED=1（SQLite），门禁还检查 zip 内服务 ELF machine 与 Go build info 的 GOOS/GOARCH/CGO_ENABLED。
+CI 使用 `go.mod` 指定的 Go 版本，构建工具包括 gcc/build-essential、pkg-config、zip/unzip 和 Bun。`scripts/check_native_build.sh` 核对 Linux 与机器架构、Go 宿主与目标、`CGO_ENABLED=1` 及 gcc 目标。这项检查针对构建机。`pack` 仅归档部署材料，不运行目标机的 `check_host_env.sh`，不准备套件环境。
 
-CI 使用 `go.mod`（当前要求 1.26.10）。打包依赖还包括原生 gcc/build-essential、pkg-config、zip/unzip、bun。Actions 只执行 `FORCE_PACK=1 bash ./build.sh pack release linux_<arch>`，不跑 `all`，避免把打包变成 prefix 安装或 GPU 任务。成功打包不等于目标机器已完成依赖安装或 GPU 推理。
+## 打包、检查与上传
 
-## 六包与清单门禁
+两个原生 runner 并行工作。每个 runner 独立完成以下步骤。
 
-每架构固定三个文件（版本与预构建配置一致）：
+1. 校验原生构建环境和版本，生成预构建配置。
+2. 设置 `FORCE_PACK=1`，依次执行 `./build.sh pack release "linux_$TARGET_ARCH"` 和 `./build.sh pack test "linux_$TARGET_ARCH"`。
+3. 用 `scripts/check_bundle_resources.sh` 检查实际产出的 `build/upload_tmp_dir/bioBox_linux_<arch>_release_<version>.zip`。这一项只检查 release 整合包。
+4. 通过后，`Upload to Assets` 一次上传 `./build/upload_tmp_dir/bioBox_*.zip` 到 GitHub Release。
+
+每个架构的每种模式公开以下三类附件，`<version>` 取带 `v` 的项目版本号。
 
 ```text
-protenix_linux_<arch>_release_vX.Y.Z.zip
-pxdesign_linux_<arch>_release_vX.Y.Z.zip
-bb_service_linux_<arch>_release_vX.Y.Z.zip
+bioBox_linux_<arch>_<mode>_<version>.zip
+bioBox_sdk_server_linux_<arch>_<mode>_<version>.zip
+bioBox_sdk_client_linux_<arch>_<mode>_<version>.zip
 ```
 
-各原生 job 只上传自己的三个 zip 加本架构 manifest/checksum；`Build` 在两架构都成功后要求完整六包、当前提交、dirty=0、嵌套 runtime BUILD_INFO、ELF/CGo 和 SHA-256，再按模板上传到第一段已创建的 GitHub release。缺包或半套输入会被拒绝。
+每个 runner 上传 6 个 ZIP，两个架构合计 12 个。独立 `protenix_*`、`pxdesign_*` ZIP 留在打包目录，不公开上传。工作流不上传总 `SHA256SUMS`，不经 Actions artifacts 中转，也不回拉附件二次上传。
 
 ## 本地检查
 
 ```bash
 go run scripts/gen_release_assets.go self-test
 bash scripts/check_native_build.sh arm64  # amd64 原生机器使用 amd64
-bash -n git_tag.sh scripts/linux_release_pack.sh scripts/check_native_build.sh
+bash -n git_tag.sh
+bash -n scripts/linux_release_pack.sh
+bash -n scripts/check_native_build.sh
 ```
 
-self-test 是 fixture/静态检查，另含隔离仓库中的无参 `git_tag.sh` 契约测试，不是真实产品发版，也不是 Actions 双 runner 实证。GPU/HTTP 成品验收见 [本轮产物验收](acceptance_product_matrix_20261119.md)。
+`self-test` 包含静态检查、测试样例和隔离仓库中的无参 `git_tag.sh` 契约测试。它不在 Release 工作流中执行。判断发版结果需查看两台 runner 的实际运行与上传结果，目标机安装和业务验收另行核实。

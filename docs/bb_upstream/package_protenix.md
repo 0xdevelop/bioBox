@@ -2,16 +2,18 @@
 
 在一台装了 NVIDIA GPU（如 GB10 / aarch64）的机器上，从结构输入做蛋白结构预测。本包是命令行工具，不是常驻服务。
 
-> 本包可独立使用（下文）。与 Go 服务 `bioBox` 一起安装时，改用整合包 `bioBox_linux_<arch>_release_v*.zip`：其中 `runtime/protenix/` 就是本包内容，由普通用户跑 `install_bioBox.sh` 装到 `$INSTALL_HOME/.bioBox/runtime/protenix`（可用 `BIOBOX_PREFIX` 覆盖），与本包的独立安装目录互不影响。
+> 本单产品包由 Linux `pack` 生成，不单独上传到公开 Release。独立模式仍有下文所述的协调器依赖。公开的 API 整合包 `bioBox_linux_<arch>_release_v*.zip` 在 `runtime/protenix/` 下包含本包内容，由普通用户通过 `install_bioBox.sh` 装到 `$INSTALL_HOME/.bioBox/runtime/protenix`（可用 `BIOBOX_PREFIX` 覆盖），与本包的独立安装目录互不影响。
 
 ## 前置条件
 
 - NVIDIA 驱动与 CUDA 13 工具链（有 `nvidia-smi`、`nvcc`，默认 `CUDA_HOME=/usr/local/cuda-13.0`）
-- [uv](https://github.com/astral-sh/uv)，且能解析 Python 3.14（`uv python list` 里有 3.14）
-- 能访问公网（装 pip 依赖、下载公开权重）
+- [uv](https://github.com/astral-sh/uv) 与 Python 3.14 属于用户工具，交付安装流程可按需补齐
+- 安装软件依赖需要网络。模型资源另行管理，默认关闭自动下载。
 - 不需要 sudo、Docker、conda
 
 ## 安装
+
+包内 `scripts/check_host_env.sh` 无参数或传 `check` 时只读检查并输出脱敏结果，拒绝旧参数 `install`。缺少系统级依赖时停止安装，包括用户工具。对外入口仍为 `install_protenix.sh`。`scripts/prepare_runtime_protenix.sh` 和 `scripts/prepare_runtime_tools.sh` 由安装流程内部调用。
 
 ```bash
 unzip protenix_linux_arm64_release_v*.zip
@@ -24,7 +26,7 @@ cd protenix
 
 安装完成后命令入口是 `~/.local/share/protenix/bin/protenix-run`。
 
-> **独立模式当前边界（未完成闭环）**：`WEIGHTS_REUSE_FROM` 已退役；独立安装脚本与包装器 `protenix-run` 会查找相邻 Go 协调器 `${PREFIX}/../../bioBox`（独立单产品包未随包提供该协调器），缺失时将明确以 **exit code 4** 拒绝执行。独立安装与独立预测流程当前尚未通过验收，请优先使用整合包 `bioBox_linux_<arch>_release_v*.zip`。
+> **独立模式尚未验收。** 单产品包未附带资源协调器。安装脚本在检查资源时查找相对于解压目录的 `../../bioBox`，缺失时以状态码 `1` 退出。`protenix-run` 对不支持的子命令或选项返回 `4`。公开交付使用整合包 `bioBox_linux_<arch>_release_v*.zip`。
 
 ## 跑一次预测
 
@@ -35,7 +37,7 @@ cp examples/input.json ~/px_job/input.json
 "$RUN" pred -i ~/px_job/input.json -o ~/px_job/output --use_msa false -s 101
 ```
 
-整合包（或提供相邻 `bioBox` 协调器并完成资源就绪后）的成功判断：命令退出码为 0、`~/px_job/output/` 下有 `.cif` 文件、没有 `output/ERR/` 目录、运行时 `nvidia-smi` 看得到 GPU 占用；未配置协调器的独立单产品包执行会以 exit 4 失败。
+整合包（或提供相邻 `bioBox` 协调器并完成资源就绪后）的成功判断：命令退出码为 0、`~/px_job/output/` 下有 `.cif` 文件、没有 `output/ERR/` 目录、运行时 `nvidia-smi` 看得到 GPU 占用。
 （上游在个别样本出错时自身仍返回 0 并只写 `ERR/`；`protenix-run` 检测到 `ERR/` 会改为返回 3。）
 
 ## 切换模型
@@ -63,7 +65,7 @@ cp examples/input.json ~/px_job/input.json
 
 | 现象 | 处理 |
 |------|------|
-| 找不到 uv 或 Python 3.14 | 装 uv 后确认 `uv python list` 含 3.14 |
+| 找不到 uv 或 Python 3.14 | 先核对系统级依赖，系统项满足后由安装流程处理用户工具 |
 | 找不到 nvcc | 装 CUDA 13 工具链，或把 `CUDA_HOME` 指对 |
 | 退出码 0 但只有 `ERR/`、没有 CIF | 按失败样本排查输入；别只看退出码 |
 | GPU 利用率一直 0 | 查驱动、`nvidia-smi`、`torch.cuda.is_available()` |

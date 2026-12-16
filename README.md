@@ -8,14 +8,16 @@
 
 两种用法互不干扰：
 
-- **独立使用**：单产品包，解压后执行 `install_<app>.sh`，默认装到 `~/.local/share/<app>`（`<APP>_PREFIX` 可改），不需要 sudo。单包说明见 [docs/bb_upstream](docs/bb_upstream/)。
+- **独立单产品包**由 Linux `pack` 生成，不列入公开 Release。包内入口为 `install_<app>.sh`，默认目录为 `~/.local/share/<app>`（`<APP>_PREFIX` 可改）。独立模式仍有协调器依赖，使用限制见 [单包说明](docs/bb_upstream/)。
 - **与 Go 服务一起安装**：到 [GitHub Release](https://github.com/0xdevelop/bioBox/releases) 取当前正式版的 API 整合包，用即将运行服务的普通用户执行 `install_bioBox.sh`。默认装到 `$INSTALL_HOME/.bioBox`（通常是该用户家目录下的 `.bioBox`，可用 `BIOBOX_PREFIX` 覆盖）。开机未登录自启需要一次明确授权：`sudo loginctl enable-linger <用户>`。不要用纯 root 登录安装。`WEIGHTS_REUSE_FROM` 已退役。
 
 安装步骤、菜单、目录与权限约束见 [安装规则](docs/dev/install.md)。手动升级用 `bioBox update` / `rollback`，读安装前缀 `conf/config.yaml` 的 `update` 段，不自动升级，说明见 [在线升级](docs/dev/online_update.md)。
 
 ## 开发手册
 
-构建、打包、发版入口、目录约定和套件边界，统一从 [docs/dev](docs/dev/README.md) 进入。
+以下用法对应当前源码。已发布的 `v0.0.14` 沿用该版本的构建和安装脚本，未包含这次入口调整。
+
+`./build.sh`、`./build.sh all` 和 `./build.sh release` 都构建本机 release。主程序和 SDK 位于 `build/local/<mode>/`。构建不检测或安装运行环境。Linux 交付包用 `./build.sh pack`。`./prepare_runtime.sh` 需显式选择套件，只准备开发环境，不下载模型资源。详见 [构建、打包与发版](docs/dev/build.md) 和 [开发手册](docs/dev/README.md)。
 
 ## 调试手册
 
@@ -43,7 +45,8 @@ debug / test / release 读哪份配置、默认端口、test_ui，以及 GoLand 
 - `bb_suites/` — Protenix / PXDesign 包装、依赖与安装脚本；[详情](docs/dev/suites.md)
 - `build_srcs/` — 上游源码 submodule，不改内部源码
 - `build.sh` / `git_tag.sh` / `gen_*.sh` — 构建、发版与生成入口；[详情](docs/dev/build.md)
-- `scripts/` — Linux 打包、前缀安装与检查；[详情](docs/dev/build.md#脚本与生成器)
+- `prepare_runtime.sh` — 开发环境准备入口，[用法](docs/dev/build.md#开发环境准备)
+- `scripts/` — Linux 打包、套件环境准备与检查，[详情](docs/dev/build.md#脚本与生成器)
 - `example_files/` — 安装脚本与配置示例；[安装规则](docs/dev/install.md)
 - `example_test/` — 正式测试资产；[用法](example_test/README.md)
 - `docs/`
@@ -58,9 +61,7 @@ debug / test / release 读哪份配置、默认端口、test_ui，以及 GoLand 
 
 当前正式版是 [v0.0.14](https://github.com/0xdevelop/bioBox/releases/tag/v0.0.14)。公开 Release 附件是 **12 个** `bioBox_*.zip`：API 整合包、SDK server、SDK client，各有 release / test，再乘 linux amd64 / arm64。没有总 `SHA256SUMS`。打包过程仍会生成独立的 `protenix_*` / `pxdesign_*` zip，但不作为公开 Release 附件。
 
-发版由无参 `./git_tag.sh` 触发。`.github/workflows/release.yml` 在 `ubuntu-24.04`（amd64）与 `ubuntu-24.04-arm`（arm64）上并跑：每台机执行 `FORCE_PACK=1 bash ./build.sh pack release linux_<arch>`，再 `pack test linux_<arch>`。步骤名 `Upload to Assets` 只上传 `./build/upload_tmp_dir/bioBox_*.zip`，不会把 `upload_tmp_dir/*` 全传上（避免带上独立套件 zip，也避免同名校验文件冲突）。不经 Actions artifacts 中转，也不再回拉后二次上传总 `SHA256SUMS`。
-
-本机入口仍是 `bash ./build.sh` 与 `bash ./build.sh test`；正式发版在原生分 arch 的 runner 上用上述 `pack` 等价命令。构建与上传细节见 [构建、打包与发版](docs/dev/build.md)。历史验收记录留在 [docs/bb_build](docs/bb_build/)，不当作现行发版说明。
+发版由无参 `./git_tag.sh` 触发。[Release 工作流](.github/workflows/release.yml) 的两台原生 runner 各自依次执行 `pack release` 和 `pack test`，检查实际 release 整合包后各上传一次 `./build/upload_tmp_dir/bioBox_*.zip`。详见 [发版工作流](docs/dev/build.md#发版工作流)。[历史验收记录](docs/bb_build/) 只对应当时的版本。
 
 ## 其它说明
 

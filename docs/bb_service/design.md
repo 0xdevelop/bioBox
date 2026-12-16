@@ -10,30 +10,35 @@
 
 ## 源码与约束
 
-- 上游在 `build_srcs/{protenix,pxdesign}` submodule；**不修改** submodule 内文件
+- `build_srcs/protenix` 引用 [bytedance/Protenix](https://github.com/bytedance/Protenix)，`build_srcs/pxdesign` 引用 [bytedance/PXDesign](https://github.com/bytedance/PXDesign)。主仓以 Git submodule 记录提交，`.gitignore` 的 `build_srcs/*` 忽略额外文件。Linux 打包通过 `git archive` 导出各子模块当前检出的提交，并在 `src/SRC_SHA` 记录来源。构建不自动跟随远端 `latest`。
 - 上游 `requirements.txt` 钉位在 3.14/aarch64/cu130 上不可用时，用仓库 `bb_suites/<suite>/deps.txt` 覆盖，并在文件内逐条写原因
 - 运行期兼容补丁（如 argparse `%`、pxdbench json float32）只打在 prefix 内快照或 site-packages，不回写 submodule
 
 ## 双 prefix
 
 - `bb_prefix/protenix` 与 `bb_prefix/pxdesign` 两套独立 venv，禁止合并
-- pxdesign 链依赖官方钉死的 Protenix@v0.5.0+pxd（与 protenix prefix 的「最新 submodule」不是同一套）
+- pxdesign 链依赖官方钉死的 Protenix@v0.5.0+pxd（独立于 `build_srcs/protenix` 的检出版本）
 
 ## 交付物
 
-两种用法、两类包：Protenix / PXDesign 单独使用时是各自独立的**命令行工具**（单产品包）；与 Go 服务 `bioBox` 结合时按 Go 模板 install 体系整合成**一套服务**（整合包、一个 install 脚本）。
+**构建与部署的约定**　2026-12-16 16:55（北京时间），bioBox 构建讨论中用户要求「build.sh all build.sh 默认是同理啊」「默认构建是构建  准备运行环境是准备运行环境 不能混在一块」。
 
-- `./build.sh pack` 每个 arch 产出独立单产品包 `protenix_` / `pxdesign_linux_<arch>_<mode>_<version>.zip`（内容即下述运行时安装材料），以及整合包 `bioBox_linux_<arch>_<mode>_<version>.zip`：顶层是服务二进制、`install_bioBox.sh`、systemd 单元、`conf/config.yaml`、`BUILD_INFO.txt`；`runtime/<app>/` 下是运行时安装材料——安装脚本（`install_<app>.sh` + `scripts/install_common.sh` + `install_prefix_*`）、命令入口 `bin/<app>-run`、配置模板 `conf/<app>.env`、**git archive 的上游快照**（`src/<product>/` + `src/SRC_SHA`）、`deps/`、`patches/`、`examples/`、`README.md`、`BUILD_INFO.txt`
-- 包内安装只读包内路径；联网仅用于 pip 与权重
-- 仓库内 `./build.sh protenix|pxdesign` 通过 `scripts/repo_src_defaults.sh` 指向 submodule（该文件不打进 zip）
+**当前实现**　根目录 `build.sh` 负责编译和打包，不执行运行环境检查或安装。`./build.sh`、`./build.sh all` 和 `./build.sh release` 都构建本机 release。`all [mode]` 等同 `[mode]`，旧 `all` 用法只有显式指定平台目标才进入 `pack`。
+
+- 本机主程序、SDK server、SDK client 及各自的 ZIP 位于 `build/local/<mode>/`。本机 ZIP 不含 Linux 安装脚本、systemd 单元、`runtime/` 或宿主检测脚本。
+- Linux `pack` 将整合包、两份 SDK 包和两个独立单产品包写入 `build/upload_tmp_dir/`。公开 Release 只上传 `bioBox_*.zip`，详见 [发版工作流](../dev/build.md#发版工作流)。
+- 整合包 `bioBox_linux_<arch>_<mode>_<version>.zip` 含服务二进制、`install_bioBox.sh`、用户级 systemd 单元、`check_host_env.sh`、`prepare_runtime_tools.sh`、`example_test/`、`BUILD_INFO.txt` 和更新清单及说明。包内不带 `conf/config.yaml`，已有配置保留，缺失时由程序生成。
+- `runtime/<app>/` 与对应单产品包共用安装材料。`install_<app>.sh` 是对外入口，`scripts/` 下有 `install_common.sh`、`prepare_runtime_<app>.sh`、`check_host_env.sh` 和 `prepare_runtime_tools.sh`。其余材料包括命令入口 `bin/<app>-run`、配置模板 `conf/<app>.env`、`git archive` 上游快照（`src/<product>/` + `src/SRC_SHA`）、`deps/`、`patches/`、可选的 `examples/`、`README.md` 和 `BUILD_INFO.txt`。
+
+仓库开发环境由根目录 `prepare_runtime.sh` 显式选择 `protenix`、`pxdesign` 或 `all`，通过 `scripts/repo_src_defaults.sh` 定位 submodule。该仓库路径配置不随包交付。`scripts/check_host_env.sh` 默认或传 `check` 只读检查并输出脱敏结果，拒绝旧参数 `install`。系统项缺失时阻止所有安装。系统项满足后，用户工具由显式准备或交付安装流程处理。
 
 ## 安装布局
 
 - 独立模式（单产品包 `install_<app>.sh`）：安装目录默认 `~/.local/share/<app>`（`<APP>_PREFIX` 覆盖），不需要 sudo
-- 整合模式：服务与两个运行时是同一套服务、同一个 zip：root 跑 `install_bioBox.sh`（模板 install 体系，`APP_DIR=/bioBox`），它调用包内 `runtime/<app>/install_<app>.sh` 并显式传入 `<APP>_PREFIX`，运行时固定装到 `/bioBox/runtime/<app>`，uv 托管的 Python 与缓存在 `/bioBox/runtime/uv/`
-- Python 环境和权重不打进 zip：安装时用 uv/pip 现场建 venv。调用前由服务层统一前置检查按该组件已配置阈值核对权重和运行环境；缺文件时走 API 方法 `resource.prepare`，不把 `resource` 加回 `main`。`WEIGHTS_REUSE_FROM` 已退役。zip 只带源码快照、依赖覆盖、补丁和脚本
-- `releases/<版本>/` 每版一套 venv；`current` / `previous` 符号链接，`update` 先构建新版本、校验通过再原子切换，失败不动旧版本；`rollback` 切回 `previous`
-- `conf/`（配置）、`data/`（权重）在 `update` 时保留；单个运行时 `install_<app>.sh uninstall` 默认保留、`--purge` 才删；`install_bioBox.sh` 菜单 3 整体卸载会删除整个 `/bioBox`（含权重）
+- 整合包由运行服务的普通用户通过 `install_bioBox.sh` 安装。安装前缀默认为 `$INSTALL_HOME/.bioBox`，可用 `BIOBOX_PREFIX` 覆盖。安装脚本调用包内 `runtime/<app>/install_<app>.sh` 并显式传入 `<APP>_PREFIX`，运行时位于 `<安装前缀>/runtime/<app>/`，uv 托管的 Python 与缓存位于 `<安装前缀>/runtime/uv/`。用户身份与权限见 [安装规则](../dev/install.md#前缀与身份)。
+- Python 环境和权重不打进 ZIP。安装时用 uv/pip 现场建 venv。调用前由服务层统一前置检查按该组件已配置阈值核对权重和运行环境。缺文件时走 API 方法 `resource.prepare`。`WEIGHTS_REUSE_FROM` 已退役。
+- `releases/<版本>/` 每版一套 venv，`current` 和 `previous` 是符号链接。`update` 先准备新版本的运行环境，校验通过再原子切换，失败不动旧版本。`rollback` 切回 `previous`。
+- `update` 保留 `conf/`（配置）和 `data/`（权重）。单个运行时的 `install_<app>.sh uninstall` 默认保留两者，加 `--purge` 才删除。`install_bioBox.sh` 菜单 3 整体卸载会删除整个安装前缀（含权重）。
 
 ## 验收分层
 
@@ -44,5 +49,5 @@
 ## 套件扩展点与当前机制边界
 
 - 当前仅支持两套硬编码套件：`protenix`（默认 `v1`、`use_msa=false`；`cli_cfg.protenix.version_runtimes.v2.binary` 默认为空字符串，未配置时 fail-closed 拒绝）与 `pxdesign`（固定 `PINNED_PROTENIX_REF=d18aa1daadd02a001b32bc7fa2278fc8a2f8f025`、`preview`、`use_msa=false`）。
-- 现行结构为「一份材料、多处点名」，扩展新套件或同名多版本必须同步修改：`bb_build/pre_build_config_template.yaml`（`products[]`）、`bb_suites/<suite>/`、`scripts/suites/<suite>/`、`scripts/linux_release_pack.sh`、`scripts/suites/protenix/install_prefix_protenix.sh`、`scripts/suites/pxdesign/install_prefix_pxdesign.sh`、`example_files/install_bioBox.sh`（`RUNTIME_APPS`）与 `scripts/install_common.sh`（`case` 分支）。
+- `bb_build/pre_build_config_template.yaml` 的 `products[]` 记录套件清单。`install_script` 指向 `bb_suites/<suite>/install_<suite>.sh`，`runtime_prepare_script` 指向 `scripts/suites/<suite>/prepare_runtime_<suite>.sh`。`scripts/linux_release_pack.sh` 归档这些脚本。整合安装涉及 `example_files/install_bioBox.sh`（`RUNTIME_APPS`）与 `scripts/install_common.sh`。
 - 机制缺口：尚未建立动态多套件加载器或 `bb_suites/<suite>/<version>` 同名多版本目录轴，不宣称任意套件或同名多版本已开箱支持。

@@ -11,11 +11,25 @@
 
 默认整合安装目录是 `$INSTALL_HOME/.bioBox`（通常是该普通用户家目录下的 `.bioBox`），不是 `/protenix_service`，也不再默认用 `~/.local/share/bioBox`。`WEIGHTS_REUSE_FROM` 已退役；既有资源只改 `runtime/<app>/conf/<app>.env` 的根路径，或对既有目录做软链接，不复制。
 
+## 宿主检查与安装
+
+本页按当前源码生成的 Linux `pack` 交付包说明。已发布的 `v0.0.14` 仍使用旧版宿主检查脚本，未单独提供 `prepare_runtime_tools.sh`，请以该版本随包说明为准。本机 `build/local/<mode>/` 下的 ZIP 不带安装入口和宿主检测脚本。源码仓库的开发环境由 [prepare_runtime.sh](build.md#开发环境准备) 单独准备。
+
+| 所在目录 | 只读检查 | 安装入口 |
+| --- | --- | --- |
+| 独立单产品包根目录 | `./scripts/check_host_env.sh` | `install_protenix.sh` 或 `install_pxdesign.sh` |
+| API 整合包根目录 | `./check_host_env.sh` | `install_bioBox.sh` |
+
+`check_host_env.sh` 无参数或传 `check` 时只读，输出脱敏的检查结果。检测到缺项时返回非零状态，旧参数 `install` 会被拒绝。`prepare_runtime_tools.sh` 是开发准备和交付安装共用的内部脚本，在整合包中与 `install_bioBox.sh` 同级，在各套件包中位于 `scripts/` 下。
+
+- 缺少系统级依赖时，所有安装都停止，包括用户工具的安装。系统依赖由宿主管理员处理。
+- 仅缺少用户工具时，显式的开发环境准备或交付包的安装、更新流程可按需为普通用户补齐 uv 和 Python 3.14。
+
 ## 独立单产品包
 
 公开 Release 不附带独立 `protenix_*` / `pxdesign_*` zip；若使用内部打出的单产品包，解压后在包目录执行安装脚本。
 
-前置条件：NVIDIA 驱动 + CUDA 13 工具链（`nvidia-smi`、`nvcc`，默认 `CUDA_HOME=/usr/local/cuda-13.0`）；能解析 Python 3.14 的 [uv](https://docs.astral.sh/uv/getting-started/installation/)。系统级缺项只提示官方安装指令，脚本不会自动 `apt`。软件级缺项（uv / Python 3.14）可跑 `./check_host_env.sh install` 装到用户前缀。公网访问用于 pip 依赖和模型权重。
+系统需要 NVIDIA 驱动和 CUDA 13 工具链（`nvidia-smi`、`nvcc`，默认 `CUDA_HOME=/usr/local/cuda-13.0`）。[uv](https://docs.astral.sh/uv/getting-started/installation/) 和 Python 3.14 按上述用户工具规则处理。安装软件依赖需要网络，模型资源默认关闭自动下载。
 
 ```bash
 unzip protenix_linux_arm64_release_v*.zip && cd protenix
@@ -28,24 +42,28 @@ unzip pxdesign_linux_arm64_release_v*.zip && cd pxdesign
 | 命令 | 行为 |
 | --- | --- |
 | `install` | 首次安装到 `$<APP>_PREFIX`（默认 `~/.local/share/<app>`） |
-| `update` | 用当前包升级；新版本构建失败不影响原版本，配置和权重保留 |
+| `update` | 用当前包升级。新版本运行环境准备失败不影响原版本，配置和权重保留 |
 | `rollback` | 回到上一版本 |
 | `uninstall` / `uninstall --purge` | 卸载程序保留配置和权重 / 连同配置和权重一起删除 |
 | `status` | 版本、提交、是否可运行 |
 
-换安装目录：`PROTENIX_PREFIX=/dir`（或 `PXDESIGN_PREFIX=/dir`）。安装后目录含 `bin/<app>-run`、`conf/<app>.env`、`data/`（权重）、`releases/<版本>/`（每版一套 venv，`current` / `previous` 符号链接指向）。独立包内的包装入口若找不到相邻整合前缀 `${PREFIX}/../../bioBox`，会以 exit code 4 拒绝。
+换安装目录：`PROTENIX_PREFIX=/dir`（或 `PXDESIGN_PREFIX=/dir`）。安装后目录含 `bin/<app>-run`、`conf/<app>.env`、`data/`（权重）、`releases/<版本>/`（每版一套 venv，`current` / `previous` 符号链接指向）。独立包未附带协调器。安装脚本在资源检查时若找不到相对于解压目录的 `../../bioBox`，会以状态码 `1` 退出。独立安装尚未验收。
 
 成功条件：退出码 0、输出目录有 `.cif`、无 `ERR/`、GPU 有占用。详细步骤见各包内 `README.md` 与 [计算套件](suites.md)。
 
 ## 整合包
 
-到 [GitHub Release](https://github.com/0xdevelop/bioBox/releases) 取当前正式版的 `bioBox_linux_<arch>_release_v*.zip`。包内主要包含服务二进制（前端已嵌入）、用户级 systemd 单元模板、`install_bioBox.sh`、`check_host_env.sh`、`example_test/` 和 `runtime/protenix`、`runtime/pxdesign`。包内不含 `conf/config.yaml`：首次启动时若安装目录还没有该文件，由程序按缺省生成（端口从 17168 起，只绑 `127.0.0.1`；运行时路径相对安装前缀）。仓库里的 `example_files/config_example.yaml` 只是示例，不是安装拷贝源。已有配置在安装、重装和升级时一律保留。
+在 [GitHub Release](https://github.com/0xdevelop/bioBox/releases) 中按架构选择 `bioBox_linux_<arch>_release_v*.zip`。当前源码打出的整合包包含服务二进制（前端已嵌入）、用户级 systemd 单元模板、`install_bioBox.sh`、`check_host_env.sh`、`prepare_runtime_tools.sh`、`example_test/` 和 `runtime/protenix`、`runtime/pxdesign`。安装与更新均由 `install_bioBox.sh` 调用内部的用户工具准备脚本。
+
+包内不含 `conf/config.yaml`。首次启动时若安装目录还没有该文件，由程序按缺省生成（端口从 17168 起，只绑 `127.0.0.1`，运行时路径相对安装前缀）。仓库里的 `example_files/config_example.yaml` 仅供参考。已有配置在安装、重装和升级时一律保留。
+
+服务启动后，可在安装目录执行 `./example_test/bbcall.sh --check`。它只检查本机公开 JSON-RPC 方法 `test`，不提交计算任务。该检查需要 `curl` 和 `jq`，不验证 GPU、运行时或资源状态。
 
 ### 前置条件
 
 - 用即将运行服务的普通用户执行安装脚本。不要用纯 root 登录安装。不自动创建专用用户。
-- NVIDIA 驱动与 CUDA 13 工具链（`nvidia-smi`、`nvcc`，默认 `CUDA_HOME=/usr/local/cuda-13.0`）。这些系统级依赖不能打进包：`./check_host_env.sh`（默认只检测）缺项时打印当前架构的官方指令并以非 0 退出，不会自动 `apt`。linux_amd64 与 linux_arm64（GB10 / DGX Spark 用 NVIDIA sbsa 源）指令不同。
-- uv 与 Python 3.14 不是“主机必须先装好”的硬前提。`./check_host_env.sh install`（安装菜单选项 1 开始时也会调用）若缺失，会按 [uv 官方方式](https://docs.astral.sh/uv/getting-started/installation/)装到用户前缀；不用 root 装 uv，也不伪造 uv 的 apt 包。也可用 `UV=/path/to/uv` 指定已有二进制。
+- NVIDIA 驱动与 CUDA 13 工具链（`nvidia-smi`、`nvcc`，默认 `CUDA_HOME=/usr/local/cuda-13.0`）由宿主提供。缺少系统项时检查失败，脚本不会自动执行 `apt`。
+- uv 与 Python 3.14 可由交付安装流程按需补齐。可用 `UV=/path/to/uv` 指定已有二进制。只读检查不会写入用户前缀。
 - 公网访问用于 uv/pip 创建 Python 环境。权重默认使用明确本地内容 pin，且默认关闭下载。安装脚本以 `--root "$BIOBOX_PREFIX"` 和已替换的 `PROTENIX_ENV_FILE` / `PXDESIGN_ENV_FILE` 组合调用同一套 `resource status` / `resource prepare`；状态与 `conf/config.yaml` 落在安装前缀。缺权重且默认关下载时状态是 `download_disabled`（配置错误是 `misconfigured`，已开下载待确认是 `awaiting_confirmation`），会列出应放置的路径；该步可原样重跑。整合安装遇到这些状态时退出码为 10：日常 API 服务（二进制、配置、用户单元）仍会装完，但不得把这次安装理解成已经可推理。不要把默认 `DownloadEnabled` 改成 true 来假装下载即用。详见 [计算套件](suites.md#资源准备入口)。
 
 ### 安装
@@ -81,7 +99,7 @@ sudo loginctl enable-linger "$USER"
 | `conf/config.yaml` | 服务配置；由程序在缺失时生成，安装脚本不覆盖 |
 | `data/` | SQLite（`bioBox.db`）、作业目录 `cli_jobs/<task_id>/` |
 | `logs/` | 服务日志 |
-| `example_test/` | 正式测试资产 |
+| `example_test/` | 示例和调用脚本按 `UPDATE_LIST.txt` 逐个更新。目录中未列出的文件保留。 |
 | `runtime/protenix/` | `bin/protenix-run`、`conf/protenix.env`、`data/`（权重与 CCD）、`releases/<版本>/venv`、`current`、`previous` |
 | `runtime/pxdesign/` | `bin/pxdesign-run`、`conf/pxdesign.env`、`data/`（权重、AF2/MPNN）、`releases/<版本>/venv`、`current`、`previous` |
 | `runtime/uv/` | uv 托管的 Python 解释器（venv 依赖它）与 uv 缓存 |
@@ -107,7 +125,7 @@ sudo loginctl enable-linger "$USER"
 
 ## 配置
 
-- 不把 `config_example.yaml` 拷进安装目录，也不覆盖已有 `conf/config.yaml` 或 `runtime/<app>.env`。
+- 不把 `config_example.yaml` 拷进安装目录，也不覆盖已有 `conf/config.yaml` 或 `runtime/<app>/conf/<app>.env`。
 - 首次安装若还没有 `conf/config.yaml`，留给程序启动时生成。
 - `update` 按发布包内 `UPDATE_LIST.txt` 只更新必要文件，不动 `conf/config.yaml`。自动更新项与需手动处理的配置见打包时生成的 `UPDATE_NOTES.txt`。
 - 手动在线升级用安装前缀里的 `bioBox update` / `bioBox rollback`，读 `conf/config.yaml` 的 `update` 段，不自动升级。取包、校验、备份和回退见 [在线升级](online_update.md)。

@@ -6,11 +6,6 @@ project_path=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "${project_path}"
 
 TAG="[build]"
-CANONICAL_PREFIX_ROOT="${project_path}/bb_prefix"
-PREFIX_ROOT="${PREFIX_ROOT:-${CANONICAL_PREFIX_ROOT}}"
-PROTENIX_PREFIX="${PROTENIX_PREFIX:-${PREFIX_ROOT}/protenix}"
-PXDESIGN_PREFIX="${PXDESIGN_PREFIX:-${PREFIX_ROOT}/pxdesign}"
-export PREFIX_ROOT PROTENIX_PREFIX PXDESIGN_PREFIX
 
 usage() {
   cat <<'EOF'
@@ -25,19 +20,13 @@ Packs Linux release zips into build/upload_tmp_dir/：
             也不含 SDK）
             bioBox_sdk_{server,client}_linux_<arch>_<mode>_<version>.zip（独立 SDK 包：
             .a / .h，与服务整合包路径和依赖分开，拷走不影响 API 程序）
-Idempotency:
-  已就绪则跳过。强制重做：FORCE_PROTENIX=1 / FORCE_PXDESIGN=1 / FORCE_PACK=1
-  或 RECREATE_VENV=1 传给 protenix 安装脚本。
-
-Prefix:
-  PREFIX_ROOT=<dir>     安装到 <dir>/{protenix,pxdesign}（默认 <repo>/bb_prefix）
-
+每次调用均重新组装 ZIP，不使用已有压缩包跳过构建。
 Notes:
   - 不做发布（发版走根目录 git_tag.sh / Actions）
-  - 不合并两个 prefix venv；不用 Docker / conda / Python 3.11
+  - 只归档部署材料；不检查部署宿主，也不准备运行环境
   - 版本号来自 bb_build/gen_pre_build_config_*.yaml（由 scripts/gen_pre_build_config.sh 生成）
   - BUILD_INFO：工作区相对 HEAD dirty 时 commit 带 -dirty 后缀，并写 dirty=1
-  - 交付 zip 前应先提交再 FORCE_PACK=1 打包，使 BUILD_INFO.commit == HEAD
+  - 交付 zip 前应先提交再打包，使 BUILD_INFO.commit == HEAD
   - 服务二进制用 cgo（SQLite）：目标 arch 与本机不同时需交叉编译器，
     默认 x86_64-linux-gnu-gcc / aarch64-linux-gnu-gcc，可用 CC_linux_amd64 / CC_linux_arm64 指定
   - 前端与 test_ui 由根目录 gen_frontend.sh、gen_test_ui.sh 现场构建（需 bun）
@@ -147,7 +136,7 @@ resolve_config() {
 }
 
 
-# 解析要打包的 gen yaml 列表（pack / all 用）
+# 解析 Linux 打包目标。
 GO_CONFIGS=()
 if [[ ${#ARCH_ARGS[@]} -eq 0 ]]; then
   if [[ "${TARGET}" == "pack" || "${TARGET}" == "all" ]]; then
@@ -182,18 +171,10 @@ load_export() {
   local config_file="$1"
   [[ -f "${config_file}" ]] || { echo "${TAG} missing ${config_file}; run ./scripts/gen_pre_build_config.sh all first" >&2; exit 1; }
   local export_file="tmp/build_export_${config_file##*/}.env"
-  # yaml 导出也含 PREFIX_ROOT，不能冲掉用户指定的安装根
-  local _keep_prefix_root="${PREFIX_ROOT}"
-  local _keep_protenix_prefix="${PROTENIX_PREFIX}"
-  local _keep_pxdesign_prefix="${PXDESIGN_PREFIX}"
   go run scripts/gen_pre_build_config.go -validate "${config_file}"
   go run scripts/gen_pre_build_config.go -export "${config_file}" > "${export_file}"
   # shellcheck disable=SC1090
   source "${export_file}"
-  PREFIX_ROOT="${_keep_prefix_root}"
-  PROTENIX_PREFIX="${_keep_protenix_prefix}"
-  PXDESIGN_PREFIX="${_keep_pxdesign_prefix}"
-  export PREFIX_ROOT PROTENIX_PREFIX PXDESIGN_PREFIX
 }
 
 # 独立单产品包：<BUILD_MODE_ROOT>/<subdir> → <app>_linux_<arch>_<mode>_<version>.zip
@@ -203,17 +184,18 @@ pack_one_product() {
   local up
   up="$(echo "${name}" | tr 'a-z-' 'A-Z_')"
   local src_var="PRODUCT_${up}_SRC" sub_var="PRODUCT_${up}_BUILD_SUBDIR" env_var="PRODUCT_${up}_ENV"
-  local wrap_var="PRODUCT_${up}_WRAPPER" inst_var="PRODUCT_${up}_INSTALL" pinst_var="PRODUCT_${up}_PREFIX_INSTALL"
+  local wrap_var="PRODUCT_${up}_WRAPPER" inst_var="PRODUCT_${up}_INSTALL" prep_var="PRODUCT_${up}_RUNTIME_PREPARE"
   local policy_var="PRODUCT_${up}_ENV_POLICY" pinned_var="PRODUCT_${up}_PINNED_PROTENIX_REF" torch_var="PRODUCT_${up}_TORCH_HINT"
   local src="${!src_var}" subdir="${!sub_var}" envf="${!env_var}" wrapper="${!wrap_var}"
-  local install_sh="${!inst_var}" prefix_install="${!pinst_var}"
+  local install_sh="${!inst_var}" runtime_prepare="${!prep_var}"
   local policy="${!policy_var}" pinned_ref="${!pinned_var}" torch_hint="${!torch_var}"
 
   local out_dir="${BUILD_MODE_ROOT}/${subdir}"
   rm -rf "${out_dir}"
   mkdir -p "${out_dir}/bin" "${out_dir}/conf" "${out_dir}/scripts" "${out_dir}/deps" "${out_dir}/patches" "${out_dir}/src/${name}"
 
-  [[ -d "${src}" ]] || { echo "${TAG} missing upstream src ${src}" >&2; exit 1; }
+  [[ -e "${src}/.git" && -f "${src}/setup.py" ]] \
+    || { echo "${TAG} missing source checkout: ${src}" >&2; exit 1; }
   git -C "${src}" rev-parse --verify HEAD >/dev/null 2>&1 \
     || { echo "${TAG} upstream src is not a git work tree: ${src}" >&2; exit 1; }
   local src_sha
@@ -230,20 +212,20 @@ pack_one_product() {
   fi
 
   local readme="${project_path}/docs/bb_upstream/package_${name}.md"
-  for f in "${envf}" "${wrapper}" "${install_sh}" "${prefix_install}" "${readme}" \
+  for f in "${envf}" "${wrapper}" "${install_sh}" "${runtime_prepare}" "${readme}" \
            "${project_path}/scripts/install_common.sh"; do
     [[ -f "${f}" ]] || { echo "${TAG} missing ${f}" >&2; exit 1; }
   done
   cp -f "${install_sh}" "${out_dir}/install_${name}.sh"
   cp -f "${wrapper}" "${out_dir}/bin/${name}-run"
   cp -f "${envf}" "${out_dir}/conf/${name}.env"
-  cp -f "${prefix_install}" "${project_path}/scripts/install_common.sh" \
-    "${project_path}/scripts/check_host_env.sh" \
+  cp -f "${runtime_prepare}" "${project_path}/scripts/install_common.sh" \
+    "${project_path}/scripts/check_host_env.sh" "${project_path}/scripts/prepare_runtime_tools.sh" \
     "${out_dir}/scripts/"
   cp -f "${readme}" "${out_dir}/README.md"
   chmod a+x "${out_dir}/install_${name}.sh" "${out_dir}/bin/${name}-run" "${out_dir}/scripts/"*.sh
-  if [[ -d "${src}/examples" ]]; then
-    cp -a "${src}/examples" "${out_dir}/examples"
+  if [[ -d "${out_dir}/src/${name}/examples" ]]; then
+    cp -a "${out_dir}/src/${name}/examples" "${out_dir}/examples"
   fi
 
   cat > "${out_dir}/BUILD_INFO.txt" <<PBINFO
@@ -328,17 +310,16 @@ pack_service_bundle() {
   mkdir -p "${bundle}/conf" "${bundle}/runtime"
   for f in "${SERVICE_SRC}/example_files/${SERVICE_APP}.service" \
            "${SERVICE_SRC}/example_files/install_${SERVICE_APP}.sh" \
-           "${project_path}/scripts/check_host_env.sh"; do
+           "${project_path}/scripts/check_host_env.sh" "${project_path}/scripts/prepare_runtime_tools.sh"; do
     [[ -f "${f}" ]] || { echo "${TAG} missing ${f}" >&2; exit 1; }
   done
   [[ -d "${SERVICE_SRC}/example_test" ]] || { echo "${TAG} missing example_test" >&2; exit 1; }
   build_service_binary "${bundle}/${SERVICE_APP}"
   cp -f "${SERVICE_SRC}/example_files/${SERVICE_APP}.service" "${bundle}/"
   cp -f "${SERVICE_SRC}/example_files/install_${SERVICE_APP}.sh" "${bundle}/install_${SERVICE_APP}.sh"
-  cp -f "${project_path}/scripts/check_host_env.sh" "${bundle}/check_host_env.sh"
-  chmod a+x "${bundle}/install_${SERVICE_APP}.sh" "${bundle}/check_host_env.sh"
-  rm -rf "${bundle}/example_test"
-  cp -a "${SERVICE_SRC}/example_test" "${bundle}/example_test"
+  cp -f "${project_path}/scripts/check_host_env.sh" "${project_path}/scripts/prepare_runtime_tools.sh" "${bundle}/"
+  chmod a+x "${bundle}/install_${SERVICE_APP}.sh" "${bundle}/check_host_env.sh" "${bundle}/prepare_runtime_tools.sh"
+  git ls-files -z -- example_test | tar -cf - --null -T - | tar -xf - -C "$bundle"
   mkdir -p "${bundle}/data" "${bundle}/conf"
   # 不把 config_example.yaml 打进包或装进 conf/config.yaml；首次启动由程序生成。
   # 运行时材料与独立单产品包同一份（pack_one_product 已生成）
@@ -357,7 +338,7 @@ run_mode=${RUN_MODE}
 goos=${GOOS_TARGET}
 goarch=${GOARCH_TARGET}
 runtimes=${PRODUCT_NAMES}
-install_dir=/${SERVICE_APP}
+install_dir=~/.${SERVICE_APP}
 commit=${commit_for_info}
 commit_head=${commit_hash}
 dirty=${commit_dirty}
@@ -375,64 +356,21 @@ SBINFO
 # SDK 归档须由仓库根 ./build.sh pack 预先构建。本脚本只打包已有产物。
 pack_sdk_libraries() {
   echo "${TAG} pack SDK libraries ${GOOS_TARGET}/${GOARCH_TARGET}"
-  local kind subdir zip_name zip_path
+  local kind subdir zip_name zip_path file
   for kind in server client; do
     subdir="bb_sdk_${kind}"
     zip_name="${SERVICE_APP}_sdk_${kind}_${GOOS_TARGET}_${GOARCH_TARGET}_${RUN_MODE}_${PROJECT_VERSION}.zip"
     zip_path="${project_path}/${UPLOAD_TMP_DIR}/${zip_name}"
     [[ -d "${BUILD_MODE_ROOT}/${subdir}" ]] || { echo "${TAG} missing ${subdir}; build SDK first via ./build.sh pack" >&2; exit 1; }
-    [[ -s "${BUILD_MODE_ROOT}/${subdir}/libbb_sdk_${kind}.a" ]] || { echo "${TAG} missing ${subdir} archive; build SDK first via ./build.sh pack" >&2; exit 1; }
-    [[ -s "${BUILD_MODE_ROOT}/${subdir}/libbb_sdk_${kind}.h" ]] || { echo "${TAG} missing ${subdir} header; build SDK first via ./build.sh pack" >&2; exit 1; }
+    for file in "libbb_sdk_${kind}.a" "libbb_sdk_${kind}.h" BUILD_INFO.txt README.md; do
+      [[ -s "$BUILD_MODE_ROOT/$subdir/$file" ]] || { echo "$TAG missing $subdir/$file; build SDK via ./build.sh pack" >&2; exit 1; }
+    done
     rm -f "${zip_path}"
-    ( cd "${BUILD_MODE_ROOT}" && zip -qr "${zip_path}" "${subdir}" )
+    ( cd "$BUILD_MODE_ROOT" && zip -q "$zip_path" "$subdir/" \
+        "$subdir/libbb_sdk_${kind}.a" "$subdir/libbb_sdk_${kind}.h" \
+        "$subdir/BUILD_INFO.txt" "$subdir/README.md" )
     echo "${TAG} packed ${UPLOAD_TMP_DIR}/${zip_name}"
   done
-}
-
-pack_ready() {
-  local mode="$1"
-  [[ "${FORCE_PACK:-0}" == "1" ]] && return 1
-  [[ "${commit_dirty}" == "1" ]] && return 1
-  local zip_path="${UPLOAD_TMP_DIR}/${SERVICE_APP}_${GOOS_TARGET}_${GOARCH_TARGET}_${mode}_${PROJECT_VERSION}.zip"
-  local s="${SERVICE_APP}" bi
-  [[ -s "${zip_path}" ]] || return 1
-  bi="$(unzip -p "${zip_path}" "${s}/BUILD_INFO.txt" 2>/dev/null || true)"
-  echo "${bi}" | grep -qx "commit=${commit_hash}" || return 1
-  echo "${bi}" | grep -qx "dirty=0" || return 1
-  for f in "${s}/${s}" "${s}/${s}.service" "${s}/install_${s}.sh" "${s}/check_host_env.sh" \
-           "${s}/example_test/README.md" "${s}/example_test/bbcall.sh" \
-           "${s}/UPDATE_LIST.txt" "${s}/UPDATE_NOTES.txt"; do
-    unzip -l "${zip_path}" "${f}" >/dev/null 2>&1 || return 1
-  done
-  for product in ${PRODUCT_NAMES}; do
-    local up sub_var subdir
-    up="$(echo "${product}" | tr 'a-z-' 'A-Z_')"
-    sub_var="PRODUCT_${up}_BUILD_SUBDIR"
-    subdir="${!sub_var}"
-    unzip -l "${zip_path}" "${s}/runtime/${subdir}/install_${product}.sh" >/dev/null 2>&1 || return 1
-    unzip -l "${zip_path}" "${s}/runtime/${subdir}/scripts/check_host_env.sh" >/dev/null 2>&1 || return 1
-    unzip -l "${zip_path}" "${s}/runtime/${subdir}/src/${product}/setup.py" >/dev/null 2>&1 || return 1
-    # 独立单产品包
-    local pzip="${UPLOAD_TMP_DIR}/${product}_${GOOS_TARGET}_${GOARCH_TARGET}_${mode}_${PROJECT_VERSION}.zip" pbi
-    [[ -s "${pzip}" ]] || return 1
-    pbi="$(unzip -p "${pzip}" "${subdir}/BUILD_INFO.txt" 2>/dev/null || true)"
-    echo "${pbi}" | grep -qx "commit=${commit_hash}" || return 1
-    echo "${pbi}" | grep -qx "dirty=0" || return 1
-    unzip -l "${pzip}" "${subdir}/scripts/check_host_env.sh" >/dev/null 2>&1 || return 1
-    unzip -l "${pzip}" "${subdir}/install_${product}.sh" >/dev/null 2>&1 || return 1
-    unzip -l "${pzip}" "${subdir}/src/${product}/setup.py" >/dev/null 2>&1 || return 1
-  done
-  local kind szk szi
-  for kind in server client; do
-    szk="${UPLOAD_TMP_DIR}/${SERVICE_APP}_sdk_${kind}_${GOOS_TARGET}_${GOARCH_TARGET}_${mode}_${PROJECT_VERSION}.zip"
-    [[ -s "${szk}" ]] || return 1
-    szi="$(unzip -p "${szk}" "bb_sdk_${kind}/BUILD_INFO.txt" 2>/dev/null || true)"
-    echo "${szi}" | grep -qx "commit=${commit_hash}" || return 1
-    echo "${szi}" | grep -qx "dirty=0" || return 1
-    unzip -l "${szk}" "bb_sdk_${kind}/libbb_sdk_${kind}.a" >/dev/null 2>&1 || return 1
-    unzip -l "${szk}" "bb_sdk_${kind}/libbb_sdk_${kind}.h" >/dev/null 2>&1 || return 1
-  done
-  return 0
 }
 
 build_pack_one() {
@@ -441,10 +379,6 @@ build_pack_one() {
   local RUN_MODE="${RUN_MODE_ARG}"
   local BUILD_MODE_ROOT="${BUILD_ROOT}/${RUN_MODE}"
   mkdir -p "${BUILD_MODE_ROOT}" "${UPLOAD_TMP_DIR}"
-  if pack_ready "${RUN_MODE}"; then
-    echo "${TAG} skip pack ${GOOS_TARGET}/${GOARCH_TARGET} (ready: ${PROJECT_VERSION} @ ${commit_hash:0:12} dirty=0)"
-    return 0
-  fi
   echo "${TAG} project=${PROJECT_NAME} version=${PROJECT_VERSION} mode=${RUN_MODE} target=${GOOS_TARGET}/${GOARCH_TARGET}"
   echo "${TAG} commit=${commit_for_info} build_time=${build_time}"
   for product in ${PRODUCT_NAMES}; do
@@ -453,7 +387,7 @@ build_pack_one() {
   pack_service_bundle
   pack_sdk_libraries
   if [[ "${commit_dirty}" == "1" ]]; then
-    echo "${TAG} WARN: working tree dirty -> BUILD_INFO.commit=${commit_for_info}; commit then FORCE_PACK=1" >&2
+    echo "${TAG} WARN: working tree dirty -> BUILD_INFO.commit=${commit_for_info}; commit then repack" >&2
   fi
 }
 

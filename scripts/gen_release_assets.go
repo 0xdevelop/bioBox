@@ -550,18 +550,18 @@ func checkBinary(b []byte, a string) error {
 func requiredPackageMaterials(p string) []string {
 	root := p + "/"
 	req := []string{root + "install_" + p + ".sh"}
-	if p != "bioBox" {
-		req = append(req, root+"scripts/check_host_env.sh")
-	}
 	if p == "bioBox" {
-		req = append(req, root+p+".service", root+"check_host_env.sh", root+"example_test/README.md", root+"example_test/bbcall.sh", root+"UPDATE_LIST.txt", root+"UPDATE_NOTES.txt")
-		for _, runtime := range []string{"protenix", "pxdesign"} {
-			r := root + "runtime/" + runtime + "/"
-			req = append(req, r+"install_"+runtime+".sh", r+"scripts/check_host_env.sh", r+"src/"+runtime+"/setup.py")
+		req = append(req, root+p+".service", root+"check_host_env.sh", root+"prepare_runtime_tools.sh",
+			root+"example_test/README.md", root+"example_test/bbcall.sh", root+"UPDATE_LIST.txt", root+"UPDATE_NOTES.txt")
+		for _, suite := range []string{"protenix", "pxdesign"} {
+			for _, file := range requiredPackageMaterials(suite) {
+				req = append(req, root+"runtime/"+file)
+			}
 		}
 		return req
 	}
-	return append(req, root+"bin/"+p+"-run", root+"scripts/install_prefix_"+p+".sh", root+"deps/"+p+".txt", root+"src/"+p+"/setup.py")
+	return append(req, root+"bin/"+p+"-run", root+"scripts/install_common.sh", root+"scripts/check_host_env.sh",
+		root+"scripts/prepare_runtime_tools.sh", root+"scripts/prepare_runtime_"+p+".sh", root+"deps/"+p+".txt", root+"src/"+p+"/setup.py")
 }
 
 func writeSDKFixtureZip(file, kind string, info []byte, validArchive, validHeader bool) error {
@@ -1128,7 +1128,12 @@ func selfTest() error {
 		return err
 	}
 	checks++
-	for _, script := range []string{"git_tag.sh", "build.sh", "scripts/linux_release_pack.sh", "bb_binarys/build_bb_binarys.sh", "scripts/suites/protenix/install_prefix_protenix.sh", "scripts/suites/pxdesign/install_prefix_pxdesign.sh", "scripts/check_native_build.sh", "scripts/gen_pre_build_config.sh"} {
+	for _, script := range []string{
+		"git_tag.sh", "build.sh", "prepare_runtime.sh", "bb_binarys/build_bb_binarys.sh",
+		"scripts/linux_release_pack.sh", "scripts/check_native_build.sh", "scripts/gen_pre_build_config.sh",
+		"scripts/check_host_env.sh", "scripts/prepare_runtime_tools.sh", "scripts/install_common.sh",
+		"scripts/suites/protenix/prepare_runtime_protenix.sh", "scripts/suites/pxdesign/prepare_runtime_pxdesign.sh",
+	} {
 		if e := exec.Command("bash", "-n", script).Run(); e != nil {
 			return fmt.Errorf("shell syntax: %s", script)
 		}
