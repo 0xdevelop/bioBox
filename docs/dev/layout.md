@@ -39,4 +39,6 @@
 | `bb_storage/` | 唯一存储入口，业务经 `GormDB` / `GormAutoMigrate` |
 | `bb_test_ui/` | 多协议 API 调试台；`GET /docs_api` 是对外文档的唯一渲染页 |
 | `bb_binarys/` | SDK server/client 的 C 归档入口，构建规则见 [build.md](build.md#sdk) |
-| `example_test/` | 正式测试资产与 `bbcall.sh`；用法见 [example_test/README.md](../../example_test/README.md) |
+| `bb_build/` | 预构建模板与两份 Linux 架构配置，见 [上游版本选择](build.md#上游版本选择) |
+| `build_srcs/` | `protenix`、`pxdesign` 子模块，构建版本由主仓 gitlink 锁定 |
+| `example_test/` | 主仓维护 [README.md](../../example_test/README.md)、`bbcall.sh` 和 `params/`。仅打包时改用 [`example_datas/`](build.md#包内示例) |

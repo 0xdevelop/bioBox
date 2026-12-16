@@ -15,7 +15,7 @@
 
 ## 开发手册
 
-以下用法对应当前源码。已发布的 `v0.0.14` 沿用该版本的构建和安装脚本，未包含这次入口调整。
+以下用法对应开发中的源码。已发布的 `v0.0.14` 沿用旧构建和安装入口，不含上游版本选择和示例目录改名。
 
 `./build.sh`、`./build.sh all` 和 `./build.sh release` 都构建本机 release。主程序和 SDK 位于 `build/local/<mode>/`。构建不检测或安装运行环境。Linux 交付包用 `./build.sh pack`。`./prepare_runtime.sh` 需显式选择套件，只准备开发环境，不下载模型资源。详见 [构建、打包与发版](docs/dev/build.md) 和 [开发手册](docs/dev/README.md)。
 
@@ -43,12 +43,12 @@ debug / test / release 读哪份配置、默认端口、test_ui，以及 GoLand 
 - `bb_binarys/` — SDK server/client 的 C 归档；[详情](docs/dev/build.md#sdk)
 - `bb_build/` — 预构建配置模板与双架构固化清单；[详情](docs/dev/build.md)
 - `bb_suites/` — Protenix / PXDesign 包装、依赖与安装脚本；[详情](docs/dev/suites.md)
-- `build_srcs/` — 上游源码 submodule，不改内部源码
+- `build_srcs/` — 主仓用 gitlink 锁定的上游子模块，[版本选择](docs/dev/build.md#上游版本选择)
 - `build.sh` / `git_tag.sh` / `gen_*.sh` — 构建、发版与生成入口；[详情](docs/dev/build.md)
 - `prepare_runtime.sh` — 开发环境准备入口，[用法](docs/dev/build.md#开发环境准备)
 - `scripts/` — Linux 打包、套件环境准备与检查，[详情](docs/dev/build.md#脚本与生成器)
 - `example_files/` — 安装脚本与配置示例；[安装规则](docs/dev/install.md)
-- `example_test/` — 正式测试资产；[用法](example_test/README.md)
+- `example_test/` — [开发示例与调用脚本](example_test/README.md)，新包中放在 [`example_datas/`](docs/dev/build.md#包内示例)
 - `docs/`
   - `bb_service/` — 服务与 API 成品文档
   - `bb_build/` — 构建、发版与验收记录

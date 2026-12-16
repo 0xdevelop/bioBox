@@ -28,15 +28,17 @@ env_strategy_note: >
   protenix 与 pxdesign 必须两套独立 prefix 环境；仅二者依赖 Python；
   本仓编排走 Go + shell。目标栈以 host_capability（CUDA 13 / Python 3.14 / Node 24）为准。
 
+# source_ref 仅供显式同步。latest 取远端默认分支 HEAD，也可填精确标签或完整提交 SHA。
 products:
   - name: protenix
     src_path: build_srcs/protenix
+    source_ref: latest
     build_subdir: protenix
     env_file: bb_suites/protenix/protenix.env
     wrapper: bb_suites/protenix/protenix-run
     install_script: bb_suites/protenix/install_protenix.sh
     runtime_prepare_script: scripts/suites/protenix/prepare_runtime_protenix.sh
-    env_policy: latest_submodule
+    env_policy: submodule
     torch_hint: "2.14.1+cu130"
     cli_name: protenix
     wrapper_name: protenix-run
@@ -44,6 +46,7 @@ products:
 
   - name: pxdesign
     src_path: build_srcs/pxdesign
+    source_ref: latest
     build_subdir: pxdesign
     env_file: bb_suites/pxdesign/pxdesign.env
     wrapper: bb_suites/pxdesign/pxdesign-run

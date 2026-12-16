@@ -4,6 +4,8 @@ set -euo pipefail
 
 project_path=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "${project_path}"
+ROOT="$project_path"
+source scripts/repo_src_defaults.sh
 
 TAG="[build]"
 
@@ -15,7 +17,7 @@ Usage:
 Packs Linux release zips into build/upload_tmp_dir/：
             <app>_linux_<arch>_<mode>_<version>.zip（独立单产品包，protenix / pxdesign）
             bioBox_linux_<arch>_<mode>_<version>.zip（整合包：服务二进制 + install 脚本 +
-            用户级 systemd 单元模板 + example_test + runtime/{protenix,pxdesign} +
+            用户级 systemd 单元模板 + example_datas + runtime/{protenix,pxdesign} +
             UPDATE_LIST.txt / UPDATE_NOTES.txt；不含 conf/config.yaml，首次启动由程序生成，
             也不含 SDK）
             bioBox_sdk_{server,client}_linux_<arch>_<mode>_<version>.zip（独立 SDK 包：
@@ -186,22 +188,19 @@ pack_one_product() {
   local src_var="PRODUCT_${up}_SRC" sub_var="PRODUCT_${up}_BUILD_SUBDIR" env_var="PRODUCT_${up}_ENV"
   local wrap_var="PRODUCT_${up}_WRAPPER" inst_var="PRODUCT_${up}_INSTALL" prep_var="PRODUCT_${up}_RUNTIME_PREPARE"
   local policy_var="PRODUCT_${up}_ENV_POLICY" pinned_var="PRODUCT_${up}_PINNED_PROTENIX_REF" torch_var="PRODUCT_${up}_TORCH_HINT"
+  local ref_var="PRODUCT_${up}_SOURCE_REF" src_sha
   local src="${!src_var}" subdir="${!sub_var}" envf="${!env_var}" wrapper="${!wrap_var}"
   local install_sh="${!inst_var}" runtime_prepare="${!prep_var}"
   local policy="${!policy_var}" pinned_ref="${!pinned_var}" torch_hint="${!torch_var}"
 
+  src_sha=$(bb_source_gitlink "$commit_hash" "$src")
+  bb_source_check_checkout "$src" "$src_sha"
   local out_dir="${BUILD_MODE_ROOT}/${subdir}"
   rm -rf "${out_dir}"
   mkdir -p "${out_dir}/bin" "${out_dir}/conf" "${out_dir}/scripts" "${out_dir}/deps" "${out_dir}/patches" "${out_dir}/src/${name}"
 
-  [[ -e "${src}/.git" && -f "${src}/setup.py" ]] \
-    || { echo "${TAG} missing source checkout: ${src}" >&2; exit 1; }
-  git -C "${src}" rev-parse --verify HEAD >/dev/null 2>&1 \
-    || { echo "${TAG} upstream src is not a git work tree: ${src}" >&2; exit 1; }
-  local src_sha
-  src_sha="$(git -C "${src}" rev-parse HEAD)"
   echo "${TAG} bundle upstream ${name} @ ${src_sha:0:12} via git archive"
-  git -C "${src}" archive --format=tar HEAD | tar -x -C "${out_dir}/src/${name}"
+  git -C "${src}" archive --format=tar "$src_sha" | tar -x -C "${out_dir}/src/${name}"
   printf '%s\n' "${src_sha}" > "${out_dir}/src/SRC_SHA"
   [[ -f "${out_dir}/src/${name}/setup.py" ]] || { echo "${TAG} git archive missing setup.py for ${name}" >&2; exit 1; }
 
@@ -225,7 +224,8 @@ pack_one_product() {
   cp -f "${readme}" "${out_dir}/README.md"
   chmod a+x "${out_dir}/install_${name}.sh" "${out_dir}/bin/${name}-run" "${out_dir}/scripts/"*.sh
   if [[ -d "${out_dir}/src/${name}/examples" ]]; then
-    cp -a "${out_dir}/src/${name}/examples" "${out_dir}/examples"
+    # 交付和安装均使用套件顶层 examples，压缩包内只存一份完整示例树。
+    mv "${out_dir}/src/${name}/examples" "${out_dir}/examples"
   fi
 
   cat > "${out_dir}/BUILD_INFO.txt" <<PBINFO
@@ -235,6 +235,7 @@ version=${PROJECT_VERSION}
 run_mode=${RUN_MODE}
 goos=${GOOS_TARGET}
 goarch=${GOARCH_TARGET}
+source_ref=${!ref_var}
 src_sha=${src_sha}
 env_policy=${policy}
 pinned_protenix_ref=${pinned_ref}
@@ -319,7 +320,6 @@ pack_service_bundle() {
   cp -f "${SERVICE_SRC}/example_files/install_${SERVICE_APP}.sh" "${bundle}/install_${SERVICE_APP}.sh"
   cp -f "${project_path}/scripts/check_host_env.sh" "${project_path}/scripts/prepare_runtime_tools.sh" "${bundle}/"
   chmod a+x "${bundle}/install_${SERVICE_APP}.sh" "${bundle}/check_host_env.sh" "${bundle}/prepare_runtime_tools.sh"
-  git ls-files -z -- example_test | tar -cf - --null -T - | tar -xf - -C "$bundle"
   mkdir -p "${bundle}/data" "${bundle}/conf"
   # 不把 config_example.yaml 打进包或装进 conf/config.yaml；首次启动由程序生成。
   # 运行时材料与独立单产品包同一份（pack_one_product 已生成）
@@ -330,6 +330,7 @@ pack_service_bundle() {
     subdir="${!sub_var}"
     cp -a "${BUILD_MODE_ROOT}/${subdir}" "${bundle}/runtime/${subdir}"
   done
+  bb_source_stage_examples "$bundle" "$commit_hash" pack
   cat > "${bundle}/BUILD_INFO.txt" <<SBINFO
 product=${SERVICE_APP}
 project=${PROJECT_NAME}

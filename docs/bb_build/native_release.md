@@ -11,14 +11,21 @@
 
 CI 使用 `go.mod` 指定的 Go 版本，构建工具包括 gcc/build-essential、pkg-config、zip/unzip 和 Bun。`scripts/check_native_build.sh` 核对 Linux 与机器架构、Go 宿主与目标、`CGO_ENABLED=1` 及 gcc 目标。这项检查针对构建机。`pack` 仅归档部署材料，不运行目标机的 `check_host_env.sh`，不准备套件环境。
 
+工作流按发版提交的 gitlink 递归检出子模块，不调用 `scripts/update_upstreams.sh` 查询上游新版本。需要变更上游版本时，在发版前按 [上游版本选择](../dev/build.md#上游版本选择) 核对并提交实际改动。
+
 ## 打包、检查与上传
 
 两个原生 runner 并行工作。每个 runner 独立完成以下步骤。
 
-1. 校验原生构建环境和版本，生成预构建配置。
+1. 校验原生构建环境和版本，从模板生成两份架构配置。
 2. 设置 `FORCE_PACK=1`，依次执行 `./build.sh pack release "linux_$TARGET_ARCH"` 和 `./build.sh pack test "linux_$TARGET_ARCH"`。
 3. 用 `scripts/check_bundle_resources.sh` 检查实际产出的 `build/upload_tmp_dir/bioBox_linux_<arch>_release_<version>.zip`。这一项只检查 release 整合包。
 4. 通过后，`Upload to Assets` 一次上传 `./build/upload_tmp_dir/bioBox_*.zip` 到 GitHub Release。
+
+Linux `pack` 遇到子模块未检出或 HEAD 与 gitlink 不符时拒绝打包。已发布的 `v0.0.14` 不含以下 [示例交付调整](../dev/build.md#包内示例)。
+
+- 整合包将主仓 `example_test/` 的自有材料放入 `example_datas/`，按锁定版本生成 `INDEX.md` 和 `files/`。
+- 套件归档将同一份快照中的 `src/<app>/examples/`（如有）移到套件顶层 `examples/`，只保留一份。
 
 每个架构的每种模式公开以下三类附件，`<version>` 取带 `v` 的项目版本号。
 

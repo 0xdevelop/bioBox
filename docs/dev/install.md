@@ -13,7 +13,7 @@
 
 ## 宿主检查与安装
 
-本页按当前源码生成的 Linux `pack` 交付包说明。已发布的 `v0.0.14` 仍使用旧版宿主检查脚本，未单独提供 `prepare_runtime_tools.sh`，请以该版本随包说明为准。本机 `build/local/<mode>/` 下的 ZIP 不带安装入口和宿主检测脚本。源码仓库的开发环境由 [prepare_runtime.sh](build.md#开发环境准备) 单独准备。
+本页说明当前源码的 Linux `pack` 交付约定。已发布的 `v0.0.14` 仍使用旧版宿主检查脚本，未单独提供 `prepare_runtime_tools.sh`，也没有 `example_datas/`，请以该版本随包说明为准。本机 `build/local/<mode>/` 下的 ZIP 不带安装入口和宿主检测脚本。源码仓库的开发环境由 [prepare_runtime.sh](build.md#开发环境准备) 单独准备。
 
 | 所在目录 | 只读检查 | 安装入口 |
 | --- | --- | --- |
@@ -53,11 +53,11 @@ unzip pxdesign_linux_arm64_release_v*.zip && cd pxdesign
 
 ## 整合包
 
-在 [GitHub Release](https://github.com/0xdevelop/bioBox/releases) 中按架构选择 `bioBox_linux_<arch>_release_v*.zip`。当前源码打出的整合包包含服务二进制（前端已嵌入）、用户级 systemd 单元模板、`install_bioBox.sh`、`check_host_env.sh`、`prepare_runtime_tools.sh`、`example_test/` 和 `runtime/protenix`、`runtime/pxdesign`。安装与更新均由 `install_bioBox.sh` 调用内部的用户工具准备脚本。
+在 [GitHub Release](https://github.com/0xdevelop/bioBox/releases) 中按架构选择 `bioBox_linux_<arch>_release_v*.zip`。当前源码的整合包包含服务二进制（前端已嵌入）、用户级 systemd 单元模板、`install_bioBox.sh`、`check_host_env.sh`、`prepare_runtime_tools.sh`、`example_datas/` 和 `runtime/protenix`、`runtime/pxdesign`。安装与更新均由 `install_bioBox.sh` 调用内部的用户工具准备脚本。
 
 包内不含 `conf/config.yaml`。首次启动时若安装目录还没有该文件，由程序按缺省生成（端口从 17168 起，只绑 `127.0.0.1`，运行时路径相对安装前缀）。仓库里的 `example_files/config_example.yaml` 仅供参考。已有配置在安装、重装和升级时一律保留。
 
-服务启动后，可在安装目录执行 `./example_test/bbcall.sh --check`。它只检查本机公开 JSON-RPC 方法 `test`，不提交计算任务。该检查需要 `curl` 和 `jq`，不验证 GPU、运行时或资源状态。
+新包的示例索引是 `example_datas/INDEX.md`，上游文件在 `example_datas/files/`。服务启动后，可在安装目录执行 `./example_datas/bbcall.sh --check`。该检查需要 `curl` 和 `jq`，只检查本机公开 JSON-RPC 方法 `test`，不提交计算任务。仓库中的 [开发命令](debug.md#本机匿名检查) 仍用 `example_test/`。
 
 ### 前置条件
 
@@ -99,7 +99,8 @@ sudo loginctl enable-linger "$USER"
 | `conf/config.yaml` | 服务配置；由程序在缺失时生成，安装脚本不覆盖 |
 | `data/` | SQLite（`bioBox.db`）、作业目录 `cli_jobs/<task_id>/` |
 | `logs/` | 服务日志 |
-| `example_test/` | 示例和调用脚本按 `UPDATE_LIST.txt` 逐个更新。目录中未列出的文件保留。 |
+| `example_datas/` | 安装和更新只写入新包 `UPDATE_LIST.txt` 列出的示例文件，保留目录内未列出的本地文件。 |
+| `example_test/`（旧版安装遗留） | 安装和更新均原地保留已有文件，新包不再向此目录写入示例。 |
 | `runtime/protenix/` | `bin/protenix-run`、`conf/protenix.env`、`data/`（权重与 CCD）、`releases/<版本>/venv`、`current`、`previous` |
 | `runtime/pxdesign/` | `bin/pxdesign-run`、`conf/pxdesign.env`、`data/`（权重、AF2/MPNN）、`releases/<版本>/venv`、`current`、`previous` |
 | `runtime/uv/` | uv 托管的 Python 解释器（venv 依赖它）与 uv 缓存 |

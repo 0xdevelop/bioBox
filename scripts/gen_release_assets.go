@@ -552,7 +552,8 @@ func requiredPackageMaterials(p string) []string {
 	req := []string{root + "install_" + p + ".sh"}
 	if p == "bioBox" {
 		req = append(req, root+p+".service", root+"check_host_env.sh", root+"prepare_runtime_tools.sh",
-			root+"example_test/README.md", root+"example_test/bbcall.sh", root+"UPDATE_LIST.txt", root+"UPDATE_NOTES.txt")
+			root+"example_datas/README.md", root+"example_datas/bbcall.sh", root+"example_datas/INDEX.md",
+			root+"UPDATE_LIST.txt", root+"UPDATE_NOTES.txt")
 		for _, suite := range []string{"protenix", "pxdesign"} {
 			for _, file := range requiredPackageMaterials(suite) {
 				req = append(req, root+"runtime/"+file)
@@ -561,7 +562,7 @@ func requiredPackageMaterials(p string) []string {
 		return req
 	}
 	return append(req, root+"bin/"+p+"-run", root+"scripts/install_common.sh", root+"scripts/check_host_env.sh",
-		root+"scripts/prepare_runtime_tools.sh", root+"scripts/prepare_runtime_"+p+".sh", root+"deps/"+p+".txt", root+"src/"+p+"/setup.py")
+		root+"scripts/prepare_runtime_tools.sh", root+"scripts/prepare_runtime_"+p+".sh", root+"deps/"+p+".txt", root+"src/SRC_SHA", root+"src/"+p+"/setup.py")
 }
 
 func writeSDKFixtureZip(file, kind string, info []byte, validArchive, validHeader bool) error {
@@ -1131,6 +1132,7 @@ func selfTest() error {
 	for _, script := range []string{
 		"git_tag.sh", "build.sh", "prepare_runtime.sh", "bb_binarys/build_bb_binarys.sh",
 		"scripts/linux_release_pack.sh", "scripts/check_native_build.sh", "scripts/gen_pre_build_config.sh",
+		"scripts/repo_src_defaults.sh", "scripts/update_upstreams.sh",
 		"scripts/check_host_env.sh", "scripts/prepare_runtime_tools.sh", "scripts/install_common.sh",
 		"scripts/suites/protenix/prepare_runtime_protenix.sh", "scripts/suites/pxdesign/prepare_runtime_pxdesign.sh",
 	} {

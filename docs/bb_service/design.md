@@ -10,7 +10,8 @@
 
 ## 源码与约束
 
-- `build_srcs/protenix` 引用 [bytedance/Protenix](https://github.com/bytedance/Protenix)，`build_srcs/pxdesign` 引用 [bytedance/PXDesign](https://github.com/bytedance/PXDesign)。主仓以 Git submodule 记录提交，`.gitignore` 的 `build_srcs/*` 忽略额外文件。Linux 打包通过 `git archive` 导出各子模块当前检出的提交，并在 `src/SRC_SHA` 记录来源。构建不自动跟随远端 `latest`。
+- `build_srcs/protenix` 引用 [bytedance/Protenix](https://github.com/bytedance/Protenix)，`build_srcs/pxdesign` 引用 [bytedance/PXDesign](https://github.com/bytedance/PXDesign)。主仓以两个 gitlink 锁定构建提交。Linux `pack` 要求子模块已检出且 HEAD 与 gitlink 一致，再用 `git archive` 导出快照，在 `src/SRC_SHA` 记录来源。
+- `products[].source_ref` 只供 [显式更新上游](../dev/build.md#上游版本选择) 选择目标。默认 `latest` 指远端默认分支 HEAD。构建不自动解析这个值，更新子模块也不改 PXDesign 自身的依赖。
 - 上游 `requirements.txt` 钉位在 3.14/aarch64/cu130 上不可用时，用仓库 `bb_suites/<suite>/deps.txt` 覆盖，并在文件内逐条写原因
 - 运行期兼容补丁（如 argparse `%`、pxdbench json float32）只打在 prefix 内快照或 site-packages，不回写 submodule
 
@@ -23,12 +24,17 @@
 
 **构建与部署的约定**　2026-12-16 16:55（北京时间），bioBox 构建讨论中用户要求「build.sh all build.sh 默认是同理啊」「默认构建是构建  准备运行环境是准备运行环境 不能混在一块」。
 
+**示例交付约定**　2026-12-16 北京时间，bioBox 构建讨论中用户于 15:59 要求「打包的时候 放在程序里面 example_datas 目录」，16:01 补充「存下索引 列表不就行了？ 针对哪个版本 动态拼接索引」。
+
+**当前实现**　为兼容仓库内已有调用，主仓保留 `example_test/` 下的自有材料和 `scripts/repo_src_defaults.sh` 头部的来源清单，不维护上游示例镜像。本机主程序包和 Linux 整合包按锁定版本生成 [`example_datas/INDEX.md` 和 `files/`](../dev/build.md#包内示例)。本机未检出源码时仍保留自有材料，并在索引中标明。已发布的 `v0.0.14` 不含这项调整。
+
 **当前实现**　根目录 `build.sh` 负责编译和打包，不执行运行环境检查或安装。`./build.sh`、`./build.sh all` 和 `./build.sh release` 都构建本机 release。`all [mode]` 等同 `[mode]`，旧 `all` 用法只有显式指定平台目标才进入 `pack`。
 
 - 本机主程序、SDK server、SDK client 及各自的 ZIP 位于 `build/local/<mode>/`。本机 ZIP 不含 Linux 安装脚本、systemd 单元、`runtime/` 或宿主检测脚本。
 - Linux `pack` 将整合包、两份 SDK 包和两个独立单产品包写入 `build/upload_tmp_dir/`。公开 Release 只上传 `bioBox_*.zip`，详见 [发版工作流](../dev/build.md#发版工作流)。
-- 整合包 `bioBox_linux_<arch>_<mode>_<version>.zip` 含服务二进制、`install_bioBox.sh`、用户级 systemd 单元、`check_host_env.sh`、`prepare_runtime_tools.sh`、`example_test/`、`BUILD_INFO.txt` 和更新清单及说明。包内不带 `conf/config.yaml`，已有配置保留，缺失时由程序生成。
-- `runtime/<app>/` 与对应单产品包共用安装材料。`install_<app>.sh` 是对外入口，`scripts/` 下有 `install_common.sh`、`prepare_runtime_<app>.sh`、`check_host_env.sh` 和 `prepare_runtime_tools.sh`。其余材料包括命令入口 `bin/<app>-run`、配置模板 `conf/<app>.env`、`git archive` 上游快照（`src/<product>/` + `src/SRC_SHA`）、`deps/`、`patches/`、可选的 `examples/`、`README.md` 和 `BUILD_INFO.txt`。
+- 整合包 `bioBox_linux_<arch>_<mode>_<version>.zip` 含服务二进制、`install_bioBox.sh`、用户级 systemd 单元、`check_host_env.sh`、`prepare_runtime_tools.sh`、`example_datas/`、`BUILD_INFO.txt` 和更新清单及说明。包内不带 `conf/config.yaml`，已有配置保留，缺失时由程序生成。
+- `runtime/<app>/` 与对应单产品包共用安装材料。`install_<app>.sh` 是对外入口，`scripts/` 下有 `install_common.sh`、`prepare_runtime_<app>.sh`、`check_host_env.sh` 和 `prepare_runtime_tools.sh`。其余材料包括命令入口 `bin/<app>-run`、配置模板 `conf/<app>.env`、`git archive` 上游快照（`src/<app>/` + `src/SRC_SHA`）、`deps/`、`patches/`、`README.md` 和 `BUILD_INFO.txt`。
+- 套件顶层 `examples/` 沿用原有读取位置。若同一份锁定快照含 `src/<app>/examples/`，打包时将其移到顶层，只保留一份。
 
 仓库开发环境由根目录 `prepare_runtime.sh` 显式选择 `protenix`、`pxdesign` 或 `all`，通过 `scripts/repo_src_defaults.sh` 定位 submodule。该仓库路径配置不随包交付。`scripts/check_host_env.sh` 默认或传 `check` 只读检查并输出脱敏结果，拒绝旧参数 `install`。系统项缺失时阻止所有安装。系统项满足后，用户工具由显式准备或交付安装流程处理。
 

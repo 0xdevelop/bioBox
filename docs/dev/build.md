@@ -2,7 +2,7 @@
 
 本页说明当前源码的构建与上传。运行模式和配置见 [调试手册](debug.md)，交付包的使用见 [安装规则](install.md)。[历史验收记录](../bb_build/) 只对应当时的版本。
 
-**版本区别**　已发布的 `v0.0.14` 仍使用旧脚本，`build.sh all` 会执行 Linux 打包和环境安装。下文的 `all` 语义、本机输出目录和独立开发准备入口适用于当前源码。
+**版本区别**　已发布的 `v0.0.14` 仍使用旧脚本，`build.sh all` 会执行 Linux 打包和环境安装。下文的本机构建、独立开发准备、上游版本选择和 `example_datas/` 约定均适用于开发中的源码。
 
 ## 入口
 
@@ -20,7 +20,7 @@
 ./build.sh debug           # 本机 debug
 ```
 
-`build/local/<mode>/` 下有主程序目录 `bioBox/`、两个 SDK 目录 `bb_sdk_server/` 和 `bb_sdk_client/`，以及分别生成的三个 ZIP。主程序包只收录 `example_test/` 下由 Git 跟踪的文件。即使在 Linux 上，本机 ZIP 也不含 Linux 安装脚本、systemd 单元、`runtime/` 或 `check_host_env.sh`。
+`build/local/<mode>/` 下有主程序目录 `bioBox/`、两个 SDK 目录 `bb_sdk_server/` 和 `bb_sdk_client/`，以及分别生成的三个 ZIP。主程序包带 [`example_datas/`](#包内示例)。即使在 Linux 上，本机 ZIP 也不含 Linux 安装脚本、systemd 单元、`runtime/` 或 `check_host_env.sh`。
 
 本机 `test` 模式在编译前执行 `go run scripts/gen_release_assets.go self-test`，检查发版约定。Linux `pack test` 不执行这项自检。
 
@@ -37,7 +37,7 @@ git submodule update --init --recursive
 ./build.sh pack release linux_arm64
 ```
 
-`pack` 在 `build/<mode>/` 组装各包，将 ZIP 写入 `build/upload_tmp_dir/`。每次 `pack` 都调用构建工具并重新生成 ZIP。Actions 仍传 `FORCE_PACK=1`，本地无需额外设置。整合包保留安装脚本、用户级 systemd 单元、`runtime/`、宿主检测脚本和 `example_test/`。打包只收集安装材料，目标机上的安装与验收另行进行。
+`pack` 在 `build/<mode>/` 组装各包，将 ZIP 写入 `build/upload_tmp_dir/`。每次 `pack` 都调用构建工具并重新生成 ZIP。Actions 仍传 `FORCE_PACK=1`，本地无需额外设置。整合包保留安装脚本、用户级 systemd 单元、`runtime/`、宿主检测脚本和 [`example_datas/`](#包内示例)。打包只收集安装材料，目标机上的安装与验收另行进行。
 
 交叉编译 Linux 包时，默认编译器为 `x86_64-linux-gnu-gcc` / `aarch64-linux-gnu-gcc`，可用 `CC_linux_amd64` / `CC_linux_arm64` 指定。`tmp/`、`build/`、`bb_prefix/`、前端 `dist/` 和 `node_modules/` 都是可再生成产物，不进 git。
 
@@ -46,6 +46,25 @@ git submodule update --init --recursive
 仓库根目录的 `./prepare_runtime.sh <suite>` 只准备开发环境，不构建程序、不安装服务、不下载模型资源。必须显式选择 `protenix`、`pxdesign` 或 `all`。这里的 `all` 表示准备两套开发环境。省略选择会报错退出。`build.sh` 的旧单套件子命令 `protenix` 和 `pxdesign` 会报错并提示迁移到新入口。
 
 只检查宿主时用 `./scripts/check_host_env.sh` 或 `./scripts/check_host_env.sh check`。两者都只读并输出脱敏结果，旧参数 `install` 会被拒绝。缺少系统级依赖时停止所有安装，包括用户工具。显式准备与交付安装共用内部脚本 `scripts/prepare_runtime_tools.sh`，系统项满足后才按需补齐用户工具。脚本分工见 [计算套件](suites.md#安装脚本)。
+
+## 上游版本选择
+
+在 `bb_build/pre_build_config_template.yaml` 中为每个产品设置 `products[].source_ref`。只有显式执行 `scripts/update_upstreams.sh [--dry-run]` 才按 `.gitmodules` 中的 URL 解析目标。默认值 `latest` 取远端默认分支的 HEAD，不查 GitHub Latest Release。也可指定精确的 Git 标签名或完整提交 SHA。PXDesign 自身固定的依赖保持不变。
+
+用 `./scripts/update_upstreams.sh --dry-run` 预览候选提交。指定完整 SHA 但本地缺少该对象时，预览会提示尚未验证。执行 `./scripts/update_upstreams.sh` 时，脚本先取得并验证两个候选版本，再切换检出并刷新 `bb_build/gen_pre_build_config_linux_{amd64,arm64}.yaml`。若子模块有本地改动、gitlink 已暂存，或需要覆盖固化文件的未提交手改，脚本会停止。中断后可按原配置重跑。
+
+脚本不自动提交。请核对模板、两份固化 YAML 和 `build_srcs/protenix`、`build_srcs/pxdesign` 两个 gitlink，自行提交实际改动。构建和发版按主仓 gitlink 取源码，不自动查询上游最新版本。
+
+## 包内示例
+
+主仓保留 [`example_test/`](../../example_test/README.md) 下的 `README.md`、`bbcall.sh` 和 `params/`，开发命令和外部调用路径不变。本机主程序包和 Linux 整合包将这些材料放入 `example_datas/`。
+
+主仓只在 `scripts/repo_src_defaults.sh` 头部维护上游示例来源清单，不保存镜像。构建时按锁定版本收集文件到包内 `example_datas/files/`，生成的 `example_datas/INDEX.md` 逐项列出来源仓库、提交和原始路径。
+
+- 本机构建允许缺少子模块，仍带主仓自有材料。缺失项在索引中标明源码未检出，只列来源。已检出的子模块须与 gitlink 一致。
+- Linux `pack` 要求两个子模块都已检出，且各自 HEAD 与主仓 gitlink 一致。缺失或不符时拒绝打包。
+
+单产品包与整合包的 `runtime/<app>/` 共用套件归档。若锁定的源码快照含 `src/<app>/examples/`，打包时将其移到套件顶层 `examples/`。原有读取路径不变，快照内不再保留副本。
 
 ## SDK
 
@@ -58,7 +77,7 @@ git submodule update --init --recursive
 - `.proto` 源在 `bb_api/bb_api_grpc/proto/`，生成的 `.pb.go` 在 `bb_api/bb_api_grpc/bb_protobuf/`，只由 `gen_proto.sh` 生成。
 - `bb_docs/api_methods.md` 只由 `gen_api_docs.sh` 从方法注册表生成，禁止手改。
 - `git_tag.sh` 打 tag 并发版。预构建配置里的版本必须与 `bb_config` 中的 `ProjectVersion` 一致。
-- `scripts/gen_pre_build_config.sh` 从 `bb_build/pre_build_config_template.yaml` 固化 `bb_build/gen_pre_build_config_linux_{amd64,arm64}.yaml`。固化文件可手改后用工具 `-validate` 校验。生成器不写文件头注释。
+- `scripts/gen_pre_build_config.sh all` 从 `bb_build/pre_build_config_template.yaml` 生成两份架构配置。变更上游版本见 [上游版本选择](#上游版本选择)。
 
 ## 发版工作流
 

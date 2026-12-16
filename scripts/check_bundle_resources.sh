@@ -4,15 +4,27 @@ set -euo pipefail
 archive="$1"
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "${repo_root}"
+ROOT="$repo_root"
+source scripts/repo_src_defaults.sh
 mkdir -p tmp
 stage=$(mktemp -d tmp/bundle-resource-smoke.XXXXXX)
 trap 'rm -rf "$stage"' EXIT
 unzip -q "$archive" -d "$stage"
 root="$(cd "$stage/bioBox" && pwd)"
-[[ -f "$root/example_test/README.md" ]] || { echo 'release zip missing example_test' >&2; exit 1; }
-for script in bioBox check_host_env.sh prepare_runtime_tools.sh install_bioBox.sh example_test/bbcall.sh; do
+[[ -f "$root/example_datas/README.md" ]] || { echo 'release zip missing example_datas' >&2; exit 1; }
+for script in bioBox check_host_env.sh prepare_runtime_tools.sh install_bioBox.sh example_datas/bbcall.sh; do
     [[ -x "$root/$script" ]] || { echo "release zip missing executable $script" >&2; exit 1; }
 done
+for row in "${BB_SOURCE_EXAMPLES[@]}"; do
+    read -r suite path file <<< "$row"
+    data="example_datas/files/$file"
+    sha=$(cat "$root/runtime/$suite/src/SRC_SHA")
+    [[ "$sha" =~ ^[a-f0-9]{40}$ && -s "$root/$data" ]] || { echo "missing $suite example or SHA" >&2; exit 1; }
+    cmp "$root/$data" "$root/runtime/$suite/$path"
+    grep -Fq "@$sha/$path" "$root/example_datas/INDEX.md"
+    grep -Fxq "$data" "$root/UPDATE_LIST.txt"
+done
+grep -Fxq 'example_datas/INDEX.md' "$root/UPDATE_LIST.txt"
 for suite in protenix pxdesign; do
     [[ -x "$root/runtime/$suite/install_$suite.sh" ]] || { echo "release zip missing $suite installer" >&2; exit 1; }
     for script in check_host_env.sh prepare_runtime_tools.sh install_common.sh "prepare_runtime_$suite.sh"; do

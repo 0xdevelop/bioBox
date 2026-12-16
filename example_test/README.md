@@ -1,6 +1,8 @@
-# example_test
+# bioBox 示例与检查工具
 
-正式测试资产：预置流程、调用客户端、正式参数、业务必需的上传样例。临时测试产物不放这里（放仓库 `./tmp`）。
+源码中的 `example_test/` 保存 bioBox 自有材料。新构建的主程序包把它们和选定的第三方示例放在 `example_datas/`。请在交付目录内使用下面的相对路径。升级会保留老版本安装时留下的 `example_test/`。
+
+想先确认服务是否响应，可在服务启动后运行 `./bbcall.sh --check`。无需登录，不上传文件，也不会提交计算任务。
 
 ## 目录
 
@@ -8,7 +10,8 @@
 |---|---|
 | `bbcall.sh` | 统一调用客户端（curl + jq），JSON-RPC 或 MCP 调任意注册方法 |
 | `params/` | 正式参数：`protenix_deca_ala.json`（十丙氨酸）、`pxdesign_pdl1.json`（5o45 PD-L1，需替换 `<file_id>`） |
-| `files/5o45.cif` | PD-L1 靶标结构（上游 PXDesign `examples/5o45.cif`，498156 字节），PXDesign 设计用 |
+| `INDEX.md` | 构建时生成。逐项列出原始仓库、提交、文件路径及大小。本机包缺少子模块时，索引会标出未收录的文件。 |
+| `files/` | 从锁定提交取得的原始示例。文件来源以本包索引为准，第三方输入格式与 bioBox 的 `params/` 不同。 |
 
 ## 本机匿名检查
 

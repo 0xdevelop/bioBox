@@ -4,7 +4,7 @@ Protenix 与 PXDesign 的依赖、包装入口和安装脚本在 `bb_suites/`。
 
 ## 两套环境不可合并
 
-`protenix` 用最新上游；`pxdesign` 链依赖官方钉死的 Protenix v0.5.0+pxd。两者始终是独立 venv。独立模式各自安装；同机整合安装放在安装前缀的 `runtime/` 下（默认 `$INSTALL_HOME/.bioBox/runtime/`）。这不是两条命令必须在同一台机器上的配置约束。
+`protenix` 按主仓 gitlink 固定的 `bytedance/Protenix` 提交打包，版本选择见[上游版本选择](build.md#上游版本选择)。`pxdesign` 链依赖官方钉死的 Protenix v0.5.0+pxd。两者始终是独立 venv。独立模式各自安装；同机整合安装放在安装前缀的 `runtime/` 下（默认 `$INSTALL_HOME/.bioBox/runtime/`）。这不是两条命令必须在同一台机器上的配置约束。
 
 ## 包装入口
 

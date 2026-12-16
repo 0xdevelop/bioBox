@@ -62,3 +62,83 @@ for app in protenix pxdesign; do
     printf 'PASS %s: Git subtree, copy inside/outside repository, package SHA, explicit mode\n' "${app}"
   )
 done
+
+# 两个本地上游验证版本选择、保护未提交改动和无子模块的构建路径。只操作本次临时仓库。
+bb_test_source_commit() {
+  git -C "$1" -c user.name=fixture -c user.email=fixture@example.invalid commit -qam "$2"
+}
+bb_test_source_reject() {
+  if bash scripts/update_upstreams.sh > "$WORK/rejected" 2>&1; then die "accepted $1"; fi
+  grep -Fq "$1" "$WORK/rejected" || { cat "$WORK/rejected" >&2; die "expected $1"; }
+  for app in protenix pxdesign; do
+    bb_source_check_checkout "build_srcs/$app" "$(git rev-parse "HEAD:build_srcs/$app")"
+  done
+}
+(
+  mkdir -p "$WORK/consumer"/{scripts,example_test,bb_build}
+  cp "$ROOT"/{go.mod,go.sum} "$WORK/consumer/"
+  cp "$ROOT"/scripts/{repo_src_defaults.sh,gen_pre_build_config.go,update_upstreams.sh} "$WORK/consumer/scripts/"
+  cp "$ROOT"/bb_build/{pre_build_config_template,gen_pre_build_config_linux_amd64,gen_pre_build_config_linux_arm64}.yaml "$WORK/consumer/bb_build/"
+  # 现场可固定为任意标签或 SHA。临时仓库使用自己的版本候选。
+  sed -E 's/^( +source_ref:).*/\1 latest/' "$ROOT/bb_build/pre_build_config_template.yaml" > "$WORK/consumer/bb_build/pre_build_config_template.yaml"
+  ROOT="$WORK/consumer"
+  cd "$ROOT"
+  source scripts/repo_src_defaults.sh
+  git init -q
+  printf 'fixture\n' > example_test/README.md
+  cp example_test/README.md example_test/bbcall.sh
+  chmod +x example_test/bbcall.sh
+  for app in protenix pxdesign; do
+    upstream="$WORK/origin-$app"
+    git init -q "$upstream"
+    touch "$upstream/setup.py"
+    for row in "${BB_SOURCE_EXAMPLES[@]}"; do
+      read -r owner path file <<< "$row"
+      [[ "$owner" == "$app" ]] || continue
+      mkdir -p "$upstream/$(dirname "$path")"
+      echo old > "$upstream/$path"
+    done
+    git -C "$upstream" add setup.py examples
+    bb_test_source_commit "$upstream" old
+    git -c protocol.file.allow=always submodule add -q --name "bb_sources/$app" "$upstream" "build_srcs/$app"
+    echo new > "$upstream/setup.py"
+    bb_test_source_commit "$upstream" new
+    git -C "$upstream" -c user.name=fixture -c user.email=fixture@example.invalid tag -a fixture-v1 -m fixture
+    echo latest > "$upstream/setup.py"
+    bb_test_source_commit "$upstream" latest
+  done
+  git add bb_build example_test
+  bb_test_source_commit "$ROOT" locked
+  rev=$(git rev-parse HEAD)
+  mv build_srcs withheld
+  bb_source_stage_examples "$WORK/local" "$rev" local
+  grep -q '未检出' "$WORK/local/example_datas/INDEX.md" || die 'missing offline source note'
+  mv withheld build_srcs
+  template=bb_build/pre_build_config_template.yaml
+  pinned=$(git -C "$WORK/origin-pxdesign" rev-parse HEAD~1)
+  bb_test_pins() {
+    awk -v ref="$1" '/source_ref:/ { $0="    source_ref: " (++n==1 ? "fixture-v1" : ref) } {print}' "$WORK/template" > "$template"
+  }
+  cp "$template" "$WORK/template"
+  bash scripts/update_upstreams.sh --dry-run > "$WORK/preview"
+  grep -Fq "$(git -C "$WORK/origin-protenix" rev-parse HEAD)" "$WORK/preview" || die 'latest must resolve HEAD'
+  git diff --quiet HEAD -- build_srcs bb_build || die 'dry run changed consumer'
+  bb_test_pins nonexistent-tag
+  bb_test_source_reject 'cannot resolve pxdesign'
+  bb_test_pins "$pinned"
+  echo local > build_srcs/pxdesign/preserve.txt
+  bb_test_source_reject 'local changes in build_srcs/pxdesign'
+  mv build_srcs/pxdesign/preserve.txt "$WORK/preserved"
+  cfg=bb_build/gen_pre_build_config_linux_arm64.yaml
+  echo '# user edit' >> "$cfg"
+  bb_test_source_reject "locally modified: $cfg"
+  git show "HEAD:$cfg" > "$cfg"
+  bash scripts/update_upstreams.sh > "$WORK/updated" 2>&1 || { cat "$WORK/updated" >&2; die 'update failed'; }
+  bb_source_check_checkout build_srcs/protenix "$(git -C "$WORK/origin-protenix" rev-parse 'fixture-v1^{}')"
+  bb_source_check_checkout build_srcs/pxdesign "$pinned"
+  git diff --cached --quiet || die 'update staged files'
+  for cfg in bb_build/gen_*.yaml; do grep -Fq "$pinned" "$cfg" || die 'generated config drift'; done
+  if bb_source_stage_examples "$WORK/drift" "$rev" local 2>"$WORK/drift.log"; then die 'accepted uncommitted gitlink'; fi
+  grep -q 'differs from gitlink' "$WORK/drift.log"
+  echo 'PASS upstream sync: latest, annotated tag, SHA, offline index, drift and user files'
+)

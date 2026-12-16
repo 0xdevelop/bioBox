@@ -2,6 +2,8 @@
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")"
+ROOT="$PWD"
+source scripts/repo_src_defaults.sh
 
 bb_build_usage() {
     cat <<'EOF'
@@ -191,7 +193,7 @@ bb_build_local() {
     mkdir -p "$local_stage/$product_name"/{conf,data}
     go build -o "$local_stage/$product_name/$bin_name" -trimpath -ldflags "$ld_flags" .
     chmod a+x "$local_stage/$product_name/$bin_name"
-    git ls-files -z -- example_test | tar -cf - --null -T - | tar -xf - -C "$local_stage/$product_name"
+    bb_source_stage_examples "$local_stage/$product_name" "$commit_hash" local
     RUN_MODE="$RUN_MODE" GOOS_TARGET="$GOOS" GOARCH_TARGET="$GOARCH" \
         bash ./bb_binarys/build_bb_binarys.sh "$local_stage"
 
@@ -203,6 +205,13 @@ bb_build_local() {
         bb_build_local_zip "${product_name}_sdk_client_$suffix" bb_sdk_client
     )
     mkdir -p "$output"
+    # 仅清理本机构建目录中本次未收录的清单项，避免上次检出的示例留在解压目录。
+    local row file
+    for row in "${BB_SOURCE_EXAMPLES[@]}"; do
+        read -r _ _ file <<< "$row"
+        file="$product_name/example_datas/files/$file"
+        [[ -f "$local_stage/$file" ]] || rm -f "$output/$file"
+    done
     cp -R "$local_stage/." "$output/"
     echo "Local build complete: $output/"
 }

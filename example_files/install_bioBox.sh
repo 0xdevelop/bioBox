@@ -514,7 +514,7 @@ function update_rel_protected() {
         conf|conf/*|*/conf|*/conf/*) return 0 ;;
         config.yaml|*/config.yaml) return 0 ;;
         *.env) return 0 ;;
-        data|data/*|logs|logs/*|runtime|runtime/*) return 0 ;;
+        data|data/*|logs|logs/*|runtime|runtime/*|example_test|example_test/*) return 0 ;;
         install_"${APP_NAME}".sh|check_host_env.sh|prepare_runtime_tools.sh) return 0 ;;
     esac
     return 1
@@ -558,9 +558,9 @@ function apply_update_list() {
             write_user_unit || return 1
             continue
         fi
-        if [[ "$rel" == example_test/ ]]; then
+        if [[ "$rel" == example_datas/ ]]; then
             # 清单逐个列出示例文件，保留运维人员另外放入的文件。
-            owner_mkdir "$APP_DIR/example_test" || return 1
+            owner_mkdir "$APP_DIR/example_datas" || return 1
             continue
         fi
         if [[ "${rel}" == */ ]]; then
@@ -575,7 +575,7 @@ function apply_update_list() {
         if [[ "${rel}" == "${APP_NAME}" ]]; then
             mode=0755
             saw_binary=1
-        elif [[ "$rel" == example_test/bbcall.sh ]]; then
+        elif [[ "$rel" == example_datas/bbcall.sh ]]; then
             mode=0755
         fi
         echo "更新文件 ${SCRIPT_DIR}/${rel} → ${APP_DIR}/${rel}"

@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -44,6 +45,7 @@ type preBuildConfig struct {
 type productSpec struct {
 	Name                 string `yaml:"name"`
 	SrcPath              string `yaml:"src_path"`
+	SourceRef            string `yaml:"source_ref"`
 	BuildSubdir          string `yaml:"build_subdir"`
 	EnvFile              string `yaml:"env_file"`
 	Wrapper              string `yaml:"wrapper"`
@@ -67,6 +69,8 @@ type pathSpec struct {
 func main() {
 	validatePath := flag.String("validate", "", "校验已有 gen yaml 路径")
 	exportPath := flag.String("export", "", "导出 shell 变量（供 build.sh source）")
+	sources := flag.Bool("sources", false, "从模板读取各子模块的同步目标")
+	output := flag.String("output", "", "指定 -target 生成路径，供同步前比较")
 	target := flag.String("target", "", "生成目标：linux_amd64 或 linux_arm64")
 	flag.Parse()
 
@@ -76,6 +80,17 @@ func main() {
 	}
 
 	switch {
+	case *sources:
+		cfg, err := loadConfig(filepath.Join(root, templateFile))
+		if err != nil {
+			fail(err.Error())
+		}
+		if err := validateConfig(cfg, false); err != nil {
+			fail(err.Error())
+		}
+		for _, p := range cfg.Products {
+			fmt.Printf("%s\t%s\t%s\n", p.Name, p.SrcPath, p.SourceRef)
+		}
 	case *validatePath != "":
 		cfg, err := loadConfig(filepath.Join(root, *validatePath))
 		if err != nil {
@@ -101,6 +116,9 @@ func main() {
 			fail(err.Error())
 		}
 		outPath := filepath.Join(root, outName)
+		if *output != "" {
+			outPath = *output
+		}
 		if err := generateFromTemplate(root, goos, goarch, outPath); err != nil {
 			fail(err.Error())
 		}
@@ -114,6 +132,7 @@ func main() {
 		fmt.Printf("[gen_pre_build_config] wrote %s (%s/%s)\n", outName, goos, goarch)
 	default:
 		fmt.Fprintf(os.Stderr, "usage:\n")
+		fmt.Fprintf(os.Stderr, "  go run scripts/gen_pre_build_config.go -sources\n")
 		fmt.Fprintf(os.Stderr, "  go run scripts/gen_pre_build_config.go -target linux_amd64|linux_arm64\n")
 		fmt.Fprintf(os.Stderr, "  go run scripts/gen_pre_build_config.go -validate bb_build/gen_pre_build_config_linux_amd64.yaml\n")
 		fmt.Fprintf(os.Stderr, "  go run scripts/gen_pre_build_config.go -export bb_build/gen_pre_build_config_linux_amd64.yaml\n")
@@ -238,6 +257,7 @@ func validateConfig(cfg *preBuildConfig, requireConcreteTarget bool) error {
 			k, v string
 		}{
 			{"src_path", p.SrcPath},
+			{"source_ref", p.SourceRef},
 			{"build_subdir", p.BuildSubdir},
 			{"env_file", p.EnvFile},
 			{"wrapper", p.Wrapper},
@@ -252,11 +272,17 @@ func validateConfig(cfg *preBuildConfig, requireConcreteTarget bool) error {
 				return fmt.Errorf("products[%s].%s required", p.Name, field.k)
 			}
 		}
+		if p.SrcPath != "build_srcs/"+p.Name || p.BuildSubdir != p.Name {
+			return fmt.Errorf("unexpected source or bundle path for %s", p.Name)
+		}
+		if p.SourceRef != "latest" && exec.Command("git", "check-ref-format", "refs/tags/"+p.SourceRef).Run() != nil {
+			return fmt.Errorf("invalid source_ref for %s: %q", p.Name, p.SourceRef)
+		}
 		switch p.Name {
 		case "protenix":
 			haveProtenix = true
-			if p.EnvPolicy != "latest_submodule" {
-				return fmt.Errorf("protenix.env_policy must be latest_submodule")
+			if p.EnvPolicy != "submodule" {
+				return fmt.Errorf("protenix.env_policy must be submodule")
 			}
 		case "pxdesign":
 			havePXDesign = true
@@ -297,6 +323,7 @@ func printExport(cfg *preBuildConfig) {
 		names = append(names, p.Name)
 		prefix := strings.ToUpper(strings.ReplaceAll(p.Name, "-", "_"))
 		fmt.Printf("PRODUCT_%s_SRC='%s'\n", prefix, escape(p.SrcPath))
+		fmt.Printf("PRODUCT_%s_SOURCE_REF='%s'\n", prefix, escape(p.SourceRef))
 		fmt.Printf("PRODUCT_%s_BUILD_SUBDIR='%s'\n", prefix, escape(p.BuildSubdir))
 		fmt.Printf("PRODUCT_%s_ENV='%s'\n", prefix, escape(p.EnvFile))
 		fmt.Printf("PRODUCT_%s_WRAPPER='%s'\n", prefix, escape(p.Wrapper))
