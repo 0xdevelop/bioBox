@@ -5806,8 +5806,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         </div>
         <ul>
           <li>Protenix 与 PXDesign 是各自的进程、venv 和 binary，互不合并</li>
-          <li>整合安装可以和 bioBox 同机，目录是 runtime/protenix 与 runtime/pxdesign</li>
-          <li>也可以各自装到独立前缀。这条图不把远程调度画成已经接通</li>
+          <li>两套 CLI 只在 bioBox 所在机器执行。整合安装使用 runtime/protenix 与 runtime/pxdesign，也可在本机各用独立前缀</li>
+          <li>cli_cfg 中两项 host 均留空。host 非空时，Run 拒绝启动对应命令，不会调用 SSH</li>
           <li>没有 CUDA 的机器可以走调用和看状态，本地 Python 推理起不来</li>
         </ul>
       </div>
@@ -15074,9 +15074,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         grpc: ["配置里 Enabled 才监听", "绑在本协议自己的地址和端口", "只拆开协议外壳", "把 tools/call 交给 APIExecuter"],
         executer: ["多路调用同时进入", "只收 tools/call，取出 name 和 arguments", "非公开方法先鉴权，并去掉 jwt_token", "异步方法写入排队区并返回 task_id，同步方法直接 Execute"],
         policy: ["按空闲名额从排队区派发", "一条 Worker 只认领一条任务", "调用该任务注册的同一个 Execute", "执行完释放名额"],
-        resource_prep: ["bioBox 检查这套工具的权重和运行环境", "分机时，两端须以相同路径访问预检文件和作业目录", "检查通过后进入包装进程", "资源缺失时先做 resource.prepare"],
-        protenix_wrap: ["按 v1 或 v2 选择已配置的运行环境", "输入暂存到隔离作业目录", "在配置的机器上执行命令", "进程结束后检查作业目录里的产物"],
-        pxdesign_wrap: ["选择已配置的运行环境", "输入暂存到隔离作业目录", "在配置的机器上执行命令", "进程结束后检查作业目录里的产物"]
+        resource_prep: ["bioBox 在本机检查这套工具的权重和运行环境", "GoLand 远程调试时，本机指运行 bioBox 的调试目标机", "检查通过后进入包装进程", "资源缺失时先做 resource.prepare"],
+        protenix_wrap: ["按 v1 或 v2 选择已配置的运行环境", "输入暂存到隔离作业目录", "只在 bioBox 本机执行，host 非空则拒绝启动", "进程结束后检查作业目录里的产物"],
+        pxdesign_wrap: ["选择已配置的运行环境", "输入暂存到隔离作业目录", "只在 bioBox 本机执行，host 非空则拒绝启动", "进程结束后检查作业目录里的产物"]
       };
       var chip = document.getElementById("focus-chip");
       var stepList = document.getElementById("biobox-steps");

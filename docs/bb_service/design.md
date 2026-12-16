@@ -4,7 +4,7 @@
 
 ## 运行栈
 
-- Protenix 与 pxdesign 封装各自独立。`cli_cfg` 里各自有可选 `host`：空则本机 exec，非空则用本机 ssh 在那台机器上跑，两条可以不同。本机没有 CUDA 不影响封装。CUDA 13 与 Python 3.14 是计算那台机器的安装条件，Node 24 LTS 在编排侧。
+- Protenix 与 pxdesign 封装各自独立，CLI 当前只在 bioBox 所在机器执行。`cli_cfg` 中两项 `host` 均须留空。`bb_cli_proc.Run` 在启动命令前拒绝非空的 `Spec.Host`，不会调用 SSH。当前未实现跨机文件传输和远程进程管理。本机没有 CUDA 不影响封装。CUDA 13 与 Python 3.14 是本机执行计算的安装条件，Node 24 LTS 在编排侧。
 - torch：仅从 `https://download.pytorch.org/whl/cu130` 安装 cp314 轮子（当前验证 2.14.1+cu130）
 - 不用 Docker / conda / micromamba；不用 Python 3.11 回退
 

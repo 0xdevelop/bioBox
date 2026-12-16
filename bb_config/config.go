@@ -88,7 +88,7 @@ type FileConfig struct {
 	TestUICfg   *TestUIConfig                        `yaml:"test_ui_cfg" json:"test_ui_cfg" toml:"test_ui_cfg" comment:"开发测试台"`
 	AuthCfg     *bb_api_auth_config.AuthConfig       `yaml:"auth_cfg" json:"auth_cfg" toml:"auth_cfg" comment:"Auth configurations"`
 	PolicyCfg   *bb_policy_config.PolicyConfig       `yaml:"policy_cfg" json:"policy_cfg" toml:"policy_cfg" comment:"Policy scheduling configurations"`
-	CliCfg      *CLIConfig                           `yaml:"cli_cfg" json:"cli_cfg" toml:"cli_cfg" comment:"protenix 与 pxdesign 各写各的命令。host 都空则同机本机 exec；可以只填一条，或填两台不同机器。远程依赖本机 ssh"`
+	CliCfg      *CLIConfig                           `yaml:"cli_cfg" json:"cli_cfg" toml:"cli_cfg" comment:"两个套件分别配置本机命令，host 均须留空。"`
 	UpdateCfg   *OnlineUpdateConfig                  `yaml:"update" json:"update" toml:"update" comment:"在线升级。用命令 update/rollback；不自动升级"`
 }
 

@@ -106,7 +106,7 @@ sudo loginctl enable-linger "$USER"
 | `runtime/uv/` | uv 托管的 Python 解释器（venv 依赖它）与 uv 缓存 |
 | `~/.config/systemd/user/bioBox.service` | 用户级 systemd 单元 |
 
-同机整合安装时，两条 `host` 留空，服务在本机 exec `<前缀>/runtime/<app>/bin/<app>-run`。分机时给那一条填 `host`（本机 ssh 的目标，如 `user@gpu-a`），`binary` 写那台机器上的路径；可以只填一条，或填两台不同机器。远程依赖本机 `ssh`。`protenix` 的 v2 需要授权权重，`cli_cfg.protenix.version_runtimes.v2.binary` 默认为空（未配置时直接拒绝，不回退 v1）。
+当前 CLI 只在 bioBox 所在机器执行。`cli_cfg.protenix.host` 和 `cli_cfg.pxdesign.host` 均留空（`host: ""`），整合安装的 `binary` 指向本机 `<前缀>/runtime/<app>/bin/<app>-run`。`host` 非空时，`bb_cli_proc.Run` 拒绝启动对应命令，不会通过 SSH 分机执行。`protenix` 的 v2 需要授权权重，`cli_cfg.protenix.version_runtimes.v2.binary` 默认为空（未配置时直接拒绝，不回退 v1）。
 
 ## 前缀与身份
 

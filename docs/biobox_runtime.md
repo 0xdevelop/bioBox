@@ -156,12 +156,13 @@ Protenix 的 `out_dir`、pxdesign 的 `dump_dir`
 只做必填校验，不拿去当 CLI 的输出路径。
 pxdesign 再按正文里的相对路径拷伴随文件。
 
-`host` 为空时 `Run` 本机 exec 该条 binary。
-非空时本机 ssh 到该 host，在那台机器上执行这条 binary。
-两条的 host 可以不同。
-检查不过不会走到 exec，也不会 ssh。
-bioBox 在自己所在的机器检查运行环境和资源，并在 `work_root` 暂存输入、读取产物。
-分机时，预检所用文件与作业目录须在两端以相同路径可见。Mac 的 GoLand 远程调试 Spark 时，以上操作都在 Spark 完成。
+当前 CLI 只在 bioBox 所在机器执行。`cli_cfg.protenix.host` 和 `cli_cfg.pxdesign.host` 均留空。
+bioBox 在本机检查运行环境和资源，并在 `work_root` 暂存输入、读取产物。
+`Spec.Host` 去掉首尾空白后仍非空时，`bb_cli_proc.Run` 拒绝启动对应命令，不会调用 SSH。
+即使两端共享相同路径，当前也不支持分机执行。
+
+用 Mac 上的 GoLand 远程调试运行在 Spark 上的 bioBox 时，“本机”指 Spark。
+IDE 的远程调试不改变任务执行位置。上述检查、文件读写和 CLI 执行都在 Spark 完成，两项 `host` 仍留空。
 
 Protenix 包装加载 `conf/protenix.env` 和 venv 后执行 Python，
 子命令只接受 `pred`。`--use_msa` 必须是 false。

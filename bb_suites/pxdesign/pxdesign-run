@@ -3,7 +3,7 @@
 set -euo pipefail
 
 PREFIX="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
-# 权重与运行环境由服务在 exec/ssh 之前核对。本包装只启动已通过检查的 Python。
+# 服务在启动本机命令前检查资源和运行环境。
 
 ENV_FILE="${PREFIX}/conf/pxdesign.env"
 # Ignore inherited owned-resource roots; only this runtime config is authoritative.

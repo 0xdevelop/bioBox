@@ -363,7 +363,7 @@ func exitCode(err error) int {
 	return -1
 }
 
-// ConfirmCommandReady 在 exec 或 ssh 之前核对这一条命令带上的权重与运行环境阈值。
+// ConfirmCommandReady 检查本机命令所需的资源和运行环境。
 // 符合返回 nil。不符合返回错误，调用方不得启动该条进程。缺文件时先走 resource.prepare。
 func ConfirmCommandReady(ctx context.Context, spec Spec) error {
 	if ctx == nil {
