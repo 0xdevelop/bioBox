@@ -1,6 +1,6 @@
 import { parseStructureText, backboneLinks } from "../structure_parse.ts";
 import { createStructureStage, parseSecondaryRecords, type StructureSnapshot } from "../structure_stage.ts";
-import { DEFAULT_CARTOON_STYLE } from "../structure_cartoon.ts";
+import { DEFAULT_CARTOON_STYLE } from "@biobox/structure-cartoon";
 import { mountSceneStage, type StageHandle } from "./stage.ts";
 import { fitDomTextBox } from "./wrap_text.ts";
 import { scenePalette } from "./theme.ts";

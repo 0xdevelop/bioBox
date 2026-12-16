@@ -31,7 +31,7 @@ debug / test / release 读哪份配置、默认端口、test_ui，以及 GoLand 
 - `bb_ability/` — 领域能力注册与装配；[详情](docs/dev/layout.md#bb_ability)
 - `bb_api/` — 协议适配与唯一执行入口；[详情](docs/dev/layout.md#bb_api)
 - `bb_cli_proc/` — 计算能力共用的进程执行基础设施；[详情](docs/dev/layout.md#其它包)
-- `bb_common/` — 路径解析与资源准备等通用件；[详情](docs/dev/layout.md#其它包)
+- `bb_common/` — 路径解析、资源管理与两套 Web 共用的绘图源码 [详情](docs/dev/layout.md#其它包)
 - `bb_config/` — 服务配置
 - `bb_custom_cmd/` — 自定义命令
 - `bb_docs/` — 对外 API 文档的 embed

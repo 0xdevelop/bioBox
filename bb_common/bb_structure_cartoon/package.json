@@ -1,0 +1,9 @@
+{
+  "name": "@biobox/structure-cartoon",
+  "private": true,
+  "type": "module",
+  "exports": "./structure_cartoon.ts",
+  "peerDependencies": {
+    "three": "^0.187.0"
+  }
+}

@@ -30,6 +30,7 @@
 | `bb_cli_proc/` | 两个计算能力共用的命令/进程执行基础设施，不放进 `bb_ability` |
 | `bb_common/bb_app_path` | 在不改 cwd 和环境变量的前提下解析本服务拥有的路径 |
 | `bb_common/bb_resource` | 在消费方启动前准备并校验资源文件 |
+| `bb_common/bb_structure_cartoon` | 业务 Web 和调试台共用的结构绘图源码。两端用 `file:` 引用本地包 `@biobox/structure-cartoon`，各自提供 Three.js 并维护自己的 `structure_stage.ts` |
 | `bb_config/` | 服务配置与缺省资源清单 |
 | `bb_custom_cmd/` | 自定义命令 |
 | `bb_docs/` | 只 embed `gen_api_docs.sh` 生成的 `api_methods.md`，内部契约不进包 |

@@ -7,7 +7,7 @@ import {
   assignSecondary, buildCartoonGeometry, collectResidues, parseSecondaryRecords, secondaryCounts, splitSegments,
   type CartoonBreak, type CartoonResidue, type SecondaryRecords, type SecondarySource, type SecondaryType, type CartoonStyle,
   DEFAULT_CARTOON_STYLE,
-} from "./structure_cartoon";
+} from "@biobox/structure-cartoon";
 
 export { parseSecondaryRecords };
 export type StructureRepresentation = "cartoon" | "atoms" | "trace";

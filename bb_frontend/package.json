@@ -8,6 +8,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@biobox/structure-cartoon": "file:../bb_common/bb_structure_cartoon",
     "three": "0.187.0"
   },
   "devDependencies": {

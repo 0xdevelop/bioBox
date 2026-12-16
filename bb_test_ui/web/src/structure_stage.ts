@@ -3,7 +3,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import {
   assignSecondary, buildCartoonGeometry, collectResidues, parseSecondaryRecords, secondaryCounts, splitSegments,
   type CartoonBreak, type CartoonResidue, type SecondaryRecords, type SecondarySource, type SecondaryType,
-} from "./structure_cartoon";
+} from "@biobox/structure-cartoon";
 
 export { parseSecondaryRecords };
 export type StructureRepresentation = "cartoon" | "atoms" | "trace";

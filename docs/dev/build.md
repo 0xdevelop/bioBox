@@ -26,6 +26,8 @@
 
 不经过 `build.sh` 时先跑 `./gen_test_ui.sh && ./gen_frontend.sh`（`dist/` 不进仓，缺产物时 `go build` 会失败），再 `go build -o bioBox .`。本地起服务的配置与端口见 [调试手册](debug.md)。
 
+业务 Web 和调试台各自安装依赖，两个生成脚本都会从 [共享绘图目录](../../bb_common/bb_structure_cartoon/) 读取本地包。改动共享源码后，在 `bb_frontend/` 和 `bb_test_ui/web/` 分别执行 `bun install --frozen-lockfile --ignore-scripts && bun run typecheck && bun test`，确保两端都检查到新文件。
+
 ### Linux 打包
 
 `./build.sh pack [release|test|debug] [linux_amd64|linux_arm64|both|*.yaml]` 生成 Linux 交付包。省略模式时用 `release`，省略目标时打两个架构。使用 `.yaml` 或 `.yml` 参数时，根脚本从路径中的 `linux_amd64` 或 `linux_arm64` 识别目标，按架构选择固化配置。

@@ -3,7 +3,7 @@ import * as THREE from "three";
 import {
   assignSecondary, buildCartoonGeometry, collectResidues, inferSecondary, parseSecondaryRecords, splitSegments,
   type CartoonAtom, type Vec3,
-} from "./structure_cartoon";
+} from "@biobox/structure-cartoon";
 
 // NeRF placement with standard backbone geometry (Engh & Huber); used only to build test chains.
 function place(a: Vec3, b: Vec3, c: Vec3, length: number, angleDeg: number, torsionDeg: number): Vec3 {
