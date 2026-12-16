@@ -58,120 +58,71 @@ const jobs: Record<JobName, JobView> = {
   pxdesign: { method: "flow.pxdesign.design", lines: ["idle"], taskId: "", abort: null, ticket: 0 },
 };
 
-const loginScreen = document.querySelector<HTMLElement>("#login-screen");
-const appShell = document.querySelector<HTMLElement>("#app-shell");
-const pageBusiness = document.querySelector<HTMLElement>("#page-business");
-const pageManage = document.querySelector<HTMLElement>("#page-manage");
-const navBusiness = document.querySelector<HTMLAnchorElement>("#nav-business");
-const navManage = document.querySelector<HTMLAnchorElement>("#nav-manage");
-const manageAccess = document.querySelector<HTMLElement>("#manage-access");
-const manageInstanceDl = document.querySelector<HTMLElement>("#manage-instance-dl");
-const manageBack = document.querySelector<HTMLAnchorElement>("#manage-back");
-const loginForm = document.querySelector<HTMLFormElement>("#login-form");
-const loginState = document.querySelector<HTMLElement>("#login-state");
-const logoutButton = document.querySelector<HTMLButtonElement>("#logout-submit");
-const protenixForm = document.querySelector<HTMLFormElement>("#protenix-form");
-const pxdesignForm = document.querySelector<HTMLFormElement>("#pxdesign-form");
-const protenixEntities = document.querySelector<HTMLElement>("#protenix-entities");
-const protenixAddEntity = document.querySelector<HTMLButtonElement>("#protenix-add-entity");
-const protenixExample = document.querySelector<HTMLButtonElement>("#protenix-example");
-const pxdesignChains = document.querySelector<HTMLElement>("#pxdesign-chains");
-const pxdesignAddChain = document.querySelector<HTMLButtonElement>("#pxdesign-add-chain");
-const pxdesignExample = document.querySelector<HTMLButtonElement>("#pxdesign-example");
-const bbFrontendTargetInput = document.querySelector<HTMLInputElement>('#pxdesign-form input[name="target"]')!;
-const pxdesignFileName = document.querySelector<HTMLElement>("#pxdesign-file-name");
-const protenixOutput = document.querySelector<HTMLElement>("#protenix-output");
-const pxdesignOutput = document.querySelector<HTMLElement>("#pxdesign-output");
-const protenixValidate = document.querySelector<HTMLElement>("#protenix-validate")!;
-const pxdesignValidate = document.querySelector<HTMLElement>("#pxdesign-validate")!;
-const protenixPreview = document.querySelector<HTMLElement>("#protenix-preview")!;
-const pxdesignPreview = document.querySelector<HTMLElement>("#pxdesign-preview")!;
-const sceneRoot = document.querySelector<HTMLElement>("#scene-root");
-const sceneCanvas = document.querySelector<HTMLCanvasElement>("#scene-canvas");
-const sceneNucleus = document.querySelector<HTMLElement>("#scene-nucleus");
-const sceneMetrics = document.querySelector<HTMLElement>("#scene-metrics");
-const sceneCaption = document.querySelector<HTMLElement>("#scene-caption");
-const sceneFps = document.querySelector<HTMLElement>("#scene-fps");
-const themeToggle = document.querySelector<HTMLButtonElement>("#theme-toggle");
-const sceneReset = document.querySelector<HTMLButtonElement>("#scene-reset");
-const structureSelect = document.querySelector<HTMLSelectElement>("#structure-select");
-const instrumentLog = document.querySelector<HTMLElement>("#instrument-log");
-const instrumentResource = document.querySelector<HTMLElement>("#instrument-resource");
-const refreshBusinessResource = document.querySelector<HTMLButtonElement>("#refresh-business-resource");
-const dockTabs = document.querySelector<HTMLElement>("#dock-tabs");
-const instrumentDock = document.querySelector<HTMLElement>("#instrument-dock");
-const taskList = document.querySelector<HTMLElement>("#task-list");
-const taskDetail = document.querySelector<HTMLElement>("#task-detail");
-const refreshTasks = document.querySelector<HTMLButtonElement>("#refresh-tasks");
-const manageTools = document.querySelector<HTMLElement>("#manage-tools");
-const userList = document.querySelector<HTMLElement>("#user-list");
-const refreshUsers = document.querySelector<HTMLButtonElement>("#refresh-users");
-const adminTaskList = document.querySelector<HTMLElement>("#admin-task-list");
-const adminTaskDetail = document.querySelector<HTMLElement>("#admin-task-detail");
-const refreshAdminTasks = document.querySelector<HTMLButtonElement>("#refresh-admin-tasks");
-const resourceSet = document.querySelector<HTMLSelectElement>("#resource-set");
-const resourceStatus = document.querySelector<HTMLButtonElement>("#resource-status");
-const resourcePrepare = document.querySelector<HTMLButtonElement>("#resource-prepare");
-const resourceDetail = document.querySelector<HTMLElement>("#resource-detail");
-const sessionList = document.querySelector<HTMLElement>("#session-list");
-const refreshSessions = document.querySelector<HTMLButtonElement>("#refresh-sessions");
-
-if (
-  loginScreen === null ||
-  appShell === null ||
-  pageBusiness === null ||
-  pageManage === null ||
-  navBusiness === null ||
-  navManage === null ||
-  manageAccess === null ||
-  manageInstanceDl === null ||
-  manageBack === null ||
-  loginForm === null ||
-  loginState === null ||
-  logoutButton === null ||
-  protenixForm === null ||
-  pxdesignForm === null ||
-  protenixEntities === null ||
-  protenixAddEntity === null ||
-  protenixExample === null ||
-  pxdesignChains === null ||
-  pxdesignAddChain === null ||
-  pxdesignExample === null ||
-  pxdesignFileName === null ||
-  protenixOutput === null ||
-  pxdesignOutput === null ||
-  sceneRoot === null ||
-  sceneCanvas === null ||
-  sceneNucleus === null ||
-  sceneMetrics === null ||
-  sceneCaption === null ||
-  sceneFps === null ||
-  themeToggle === null ||
-  sceneReset === null ||
-  structureSelect === null ||
-  instrumentLog === null ||
-  instrumentResource === null ||
-  refreshBusinessResource === null ||
-  dockTabs === null ||
-  instrumentDock === null ||
-  taskList === null ||
-  taskDetail === null ||
-  refreshTasks === null ||
-  manageTools === null ||
-  userList === null ||
-  refreshUsers === null ||
-  adminTaskList === null ||
-  adminTaskDetail === null ||
-  refreshAdminTasks === null ||
-  resourceSet === null ||
-  resourceStatus === null ||
-  resourcePrepare === null ||
-  resourceDetail === null ||
-  sessionList === null ||
-  refreshSessions === null
-) {
-  throw new Error("frontend controls are missing");
+function bbFrontendRequireElement<T extends HTMLElement>(selector: string, elementType: new () => T): T {
+  const element = document.querySelector(selector);
+  if (!(element instanceof elementType)) {
+    throw new Error(`前端控件缺失或类型不匹配（${selector}，需要 ${elementType.name}）`);
+  }
+  return element;
 }
+
+const loginScreen = bbFrontendRequireElement("#login-screen", HTMLElement);
+const appShell = bbFrontendRequireElement("#app-shell", HTMLElement);
+const pageBusiness = bbFrontendRequireElement("#page-business", HTMLElement);
+const pageManage = bbFrontendRequireElement("#page-manage", HTMLElement);
+const navBusiness = bbFrontendRequireElement("#nav-business", HTMLAnchorElement);
+const navManage = bbFrontendRequireElement("#nav-manage", HTMLAnchorElement);
+const manageAccess = bbFrontendRequireElement("#manage-access", HTMLElement);
+const manageInstanceDl = bbFrontendRequireElement("#manage-instance-dl", HTMLElement);
+const manageBack = bbFrontendRequireElement("#manage-back", HTMLAnchorElement);
+const loginForm = bbFrontendRequireElement("#login-form", HTMLFormElement);
+const loginState = bbFrontendRequireElement("#login-state", HTMLElement);
+const logoutButton = bbFrontendRequireElement("#logout-submit", HTMLButtonElement);
+const protenixForm = bbFrontendRequireElement("#protenix-form", HTMLFormElement);
+const pxdesignForm = bbFrontendRequireElement("#pxdesign-form", HTMLFormElement);
+const protenixEntities = bbFrontendRequireElement("#protenix-entities", HTMLElement);
+const protenixAddEntity = bbFrontendRequireElement("#protenix-add-entity", HTMLButtonElement);
+const protenixExample = bbFrontendRequireElement("#protenix-example", HTMLButtonElement);
+const pxdesignChains = bbFrontendRequireElement("#pxdesign-chains", HTMLElement);
+const pxdesignAddChain = bbFrontendRequireElement("#pxdesign-add-chain", HTMLButtonElement);
+const pxdesignExample = bbFrontendRequireElement("#pxdesign-example", HTMLButtonElement);
+const bbFrontendTargetInput = bbFrontendRequireElement('#pxdesign-form input[name="target"]', HTMLInputElement);
+const pxdesignFileName = bbFrontendRequireElement("#pxdesign-file-name", HTMLElement);
+const protenixOutput = bbFrontendRequireElement("#protenix-output", HTMLElement);
+const pxdesignOutput = bbFrontendRequireElement("#pxdesign-output", HTMLElement);
+const protenixValidate = bbFrontendRequireElement("#protenix-validate", HTMLElement);
+const pxdesignValidate = bbFrontendRequireElement("#pxdesign-validate", HTMLElement);
+const protenixPreview = bbFrontendRequireElement("#protenix-preview", HTMLElement);
+const pxdesignPreview = bbFrontendRequireElement("#pxdesign-preview", HTMLElement);
+const sceneRoot = bbFrontendRequireElement("#scene-root", HTMLElement);
+const sceneCanvas = bbFrontendRequireElement("#scene-canvas", HTMLCanvasElement);
+const sceneNucleus = bbFrontendRequireElement("#scene-nucleus", HTMLElement);
+const sceneMetrics = bbFrontendRequireElement("#scene-metrics", HTMLElement);
+const sceneCaption = bbFrontendRequireElement("#scene-caption", HTMLElement);
+const sceneFps = bbFrontendRequireElement("#scene-fps", HTMLElement);
+const themeToggle = bbFrontendRequireElement("#theme-toggle", HTMLButtonElement);
+const sceneReset = bbFrontendRequireElement("#scene-reset", HTMLButtonElement);
+const structureSelect = bbFrontendRequireElement("#structure-select", HTMLSelectElement);
+const instrumentLog = bbFrontendRequireElement("#instrument-log", HTMLElement);
+const instrumentResource = bbFrontendRequireElement("#instrument-resource", HTMLElement);
+const refreshBusinessResource = bbFrontendRequireElement("#refresh-business-resource", HTMLButtonElement);
+const dockTabs = bbFrontendRequireElement("#dock-tabs", HTMLElement);
+const instrumentDock = bbFrontendRequireElement("#instrument-dock", HTMLElement);
+const taskList = bbFrontendRequireElement("#task-list", HTMLElement);
+const taskDetail = bbFrontendRequireElement("#task-detail", HTMLElement);
+const refreshTasks = bbFrontendRequireElement("#refresh-tasks", HTMLButtonElement);
+const manageTools = bbFrontendRequireElement("#manage-tools", HTMLElement);
+const userList = bbFrontendRequireElement("#user-list", HTMLElement);
+const refreshUsers = bbFrontendRequireElement("#refresh-users", HTMLButtonElement);
+const adminTaskList = bbFrontendRequireElement("#admin-task-list", HTMLElement);
+const adminTaskDetail = bbFrontendRequireElement("#admin-task-detail", HTMLElement);
+const refreshAdminTasks = bbFrontendRequireElement("#refresh-admin-tasks", HTMLButtonElement);
+const resourceSet = bbFrontendRequireElement("#resource-set", HTMLSelectElement);
+const resourceStatus = bbFrontendRequireElement("#resource-status", HTMLButtonElement);
+const resourcePrepare = bbFrontendRequireElement("#resource-prepare", HTMLButtonElement);
+const resourceDetail = bbFrontendRequireElement("#resource-detail", HTMLElement);
+const sessionList = bbFrontendRequireElement("#session-list", HTMLElement);
+const refreshSessions = bbFrontendRequireElement("#refresh-sessions", HTMLButtonElement);
 
 // 同一次选择的校验、预览和提交共用上传结果，换文件即失效。
 let bbFrontendTargetUpload: Promise<string | null> | null = null;

@@ -1099,8 +1099,7 @@ function spawnPackets(geo: Geo, state: SceneState, packets: Packet[], now: numbe
   const from = index > 0 ? hubPoint(geo, index - 1, state.hubs.length) : (state.history[0] ? historyPoint(geo, currentIndex, Math.max(state.history.length, 1)) : dest);
   const count = burst ? 3 : 1;
   for (let i = 0; i < count; i += 1) {
-    packets.push(historyPath(geo, dest, from, index + i));
-    packets[packets.length - 1].start = now + i * 40;
+    packets.push({ ...historyPath(geo, dest, from, index + i), start: now + i * 40 });
   }
   while (packets.length > 36) {
     packets.shift();
