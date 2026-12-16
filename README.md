@@ -56,7 +56,7 @@ debug / test / release 读哪份配置、默认端口、test_ui，以及 GoLand 
 
 ## 交付物与现行发版
 
-当前正式版是 [v0.0.13](https://github.com/0xdevelop/bioBox/releases/tag/v0.0.13)。公开 Release 附件是 **12 个** `bioBox_*.zip`：API 整合包、SDK server、SDK client，各有 release / test，再乘 linux amd64 / arm64。没有总 `SHA256SUMS`。打包过程仍会生成独立的 `protenix_*` / `pxdesign_*` zip，但不作为公开 Release 附件。
+当前正式版是 [v0.0.14](https://github.com/0xdevelop/bioBox/releases/tag/v0.0.14)。公开 Release 附件是 **12 个** `bioBox_*.zip`：API 整合包、SDK server、SDK client，各有 release / test，再乘 linux amd64 / arm64。没有总 `SHA256SUMS`。打包过程仍会生成独立的 `protenix_*` / `pxdesign_*` zip，但不作为公开 Release 附件。
 
 发版由无参 `./git_tag.sh` 触发。`.github/workflows/release.yml` 在 `ubuntu-24.04`（amd64）与 `ubuntu-24.04-arm`（arm64）上并跑：每台机执行 `FORCE_PACK=1 bash ./build.sh pack release linux_<arch>`，再 `pack test linux_<arch>`。步骤名 `Upload to Assets` 只上传 `./build/upload_tmp_dir/bioBox_*.zip`，不会把 `upload_tmp_dir/*` 全传上（避免带上独立套件 zip，也避免同名校验文件冲突）。不经 Actions artifacts 中转，也不再回拉后二次上传总 `SHA256SUMS`。
 
