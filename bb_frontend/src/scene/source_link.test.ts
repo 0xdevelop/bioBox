@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { buildPXDesignArgs, pdl1Example } from "../job_forms";
+import { buildSceneState } from "./from_task";
 import { failedStepPrefix, hubIdFromFailedStep, hubsFromTask, unlitHubs } from "./hubs.ts";
 import { sourcesFromTask } from "./sources.ts";
-import { layoutGeometry } from "./layout.ts";
-import { cubicPoint } from "./layout.ts";
+import { cubicPoint, layoutGeometry } from "./layout.ts";
 import {
   flowDestinationHubId,
   materialDrive,
@@ -176,6 +177,37 @@ describe("source-to-stream wiring contract", () => {
 });
 
 describe("sourcesFromTask reads official and form-shaped payloads", () => {
+  test("a selected target connects to the current task without exposing its file reference", () => {
+    const form = buildPXDesignArgs({ ...pdl1Example, targetRef: "bbfile:test-file" });
+    if (!form.ok) throw new Error(form.reason);
+    const task = { task_id: "test", method: "pxdesign", run_status: "queued", input_payload: form.args };
+    const state = buildSceneState({ theme: "dark", tasks: [], currentValue: { task } });
+    expect(state.sources).toHaveLength(1);
+    expect(state.sources[0].label).toBe(pdl1Example.taskName);
+    expect(state.sources[0].units).toBe(pdl1Example.chains.length);
+    expect(JSON.stringify(state.sources)).not.toContain("bbfile:");
+    expect(wiringActive(state)).toBe(true);
+    expect(flowDestinationHubId(state)).toBe("accepted");
+  });
+
+  test("a single ion entry activates the connection and keeps its count", () => {
+    const sequences = [{ ion: { ion: "MG", count: 2 } }];
+    const task = { task_id: "ion", method: "protenix", run_status: "queued", input_payload: JSON.stringify({ input_data: { sequences } }) };
+    const state = buildSceneState({ theme: "dark", tasks: [], currentValue: { task } });
+    expect(state.sources).toHaveLength(1);
+    expect(state.sources[0].units).toBe(2);
+    expect(state.sources[0].detail).toContain("MG");
+    expect(wiringActive(state)).toBe(true);
+  });
+
+  test("incomplete inputs leave the current task disconnected", () => {
+    const input_data = { target: { file: "bbfile:test-file" }, sequences: [{ ion: { ion: " " } }] };
+    const task = { task_id: "empty", run_status: "queued", input_payload: { input_data } };
+    const state = buildSceneState({ theme: "dark", tasks: [], currentValue: { task } });
+    expect(state.sources).toEqual([]);
+    expect(wiringActive(state)).toBe(false);
+  });
+
   test("accepts input_data as an object (form submit) as well as an array", () => {
     const fromForm = sourcesFromTask({
       task_id: "t",

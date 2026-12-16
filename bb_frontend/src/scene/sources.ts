@@ -55,6 +55,13 @@ export function sourcesFromTask(value: unknown): SceneSource[] {
   for (const block of blocks) {
     const row = asRecord(block);
     const jobName = typeof row?.name === "string" ? row.name : "";
+    const target = asRecord(row?.target);
+    const chainCount = Object.keys(asRecord(target?.chains) ?? {}).filter((id) => id.trim() !== "").length;
+    if (typeof target?.file === "string" && /^bbfile:\S+$/.test(target.file) && chainCount > 0) {
+      const label = typeof row?.task_name === "string" && row.task_name.trim() !== "" ? row.task_name : "目标结构";
+      out.push({ id: `target-${index}`, label, kind: "other", detail: `目标结构 · ${chainCount} 条链`, units: chainCount });
+      index += 1;
+    }
     const sequences = Array.isArray(row?.sequences) ? row.sequences : [];
     for (const item of sequences) {
       const rec = asRecord(item);
@@ -66,6 +73,13 @@ export function sourcesFromTask(value: unknown): SceneSource[] {
         const sequence = typeof protein.sequence === "string" ? protein.sequence : "";
         const count = typeof protein.count === "number" ? protein.count : 1;
         pushChain(out, "protein", jobName, sequence, count, index);
+        index += 1;
+        continue;
+      }
+      const ion = asRecord(rec.ion);
+      if (typeof ion?.ion === "string" && ion.ion.trim() !== "") {
+        const count = typeof ion.count === "number" && ion.count > 0 ? ion.count : 1;
+        out.push({ id: `ion-${index}`, label: jobName || "离子", kind: "other", detail: `${ion.ion} ×${count}`, units: count });
         index += 1;
         continue;
       }

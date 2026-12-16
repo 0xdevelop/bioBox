@@ -78,6 +78,7 @@ const protenixExample = document.querySelector<HTMLButtonElement>("#protenix-exa
 const pxdesignChains = document.querySelector<HTMLElement>("#pxdesign-chains");
 const pxdesignAddChain = document.querySelector<HTMLButtonElement>("#pxdesign-add-chain");
 const pxdesignExample = document.querySelector<HTMLButtonElement>("#pxdesign-example");
+const bbFrontendTargetInput = document.querySelector<HTMLInputElement>('#pxdesign-form input[name="target"]')!;
 const pxdesignFileName = document.querySelector<HTMLElement>("#pxdesign-file-name");
 const protenixOutput = document.querySelector<HTMLElement>("#protenix-output");
 const pxdesignOutput = document.querySelector<HTMLElement>("#pxdesign-output");
@@ -171,6 +172,16 @@ if (
 ) {
   throw new Error("frontend controls are missing");
 }
+
+// 同一次选择的校验、预览和提交共用上传结果，换文件即失效。
+let bbFrontendTargetUpload: Promise<string | null> | null = null;
+const bbFrontendResetTarget = () => {
+  bbFrontendTargetUpload = null;
+  pxdesignFileName.textContent = "";
+  pxdesignPreview.textContent = "";
+  pxdesignValidate.textContent = "";
+  delete pxdesignValidate.dataset.state;
+};
 
 fillProtenixForm(decaAlanineExample);
 fillPXDesignForm(pdl1Example);
@@ -548,6 +559,8 @@ function goTo(page: AppPage): void {
 function applyRoute(): void {
   const page = currentPage();
   if (!hasSession()) {
+    bbFrontendTargetInput.value = "";
+    bbFrontendResetTarget();
     loginScreen.hidden = false;
     appShell.hidden = true;
     document.title = "bioBox · 登录";
@@ -868,19 +881,7 @@ function readProtenixForm(): BuildResult {
   });
 }
 
-// 同一文件只上传一次；换文件后重新上传。
-let uploadedTarget: { key: string; ref: string; label: string } | null = null;
-
-function targetFile(): File | null {
-  const field = pxdesignForm.elements.namedItem("target");
-  return field instanceof HTMLInputElement ? field.files?.[0] ?? null : null;
-}
-
 async function uploadTarget(file: File): Promise<string> {
-  const key = `${file.name}:${file.size}:${file.lastModified}`;
-  if (uploadedTarget?.key === key) {
-    return uploadedTarget.ref;
-  }
   const content = bytesToBase64(new Uint8Array(await file.arrayBuffer()));
   const outcome = await callTool("file.upload", { name: file.name, content });
   if (outcome.isError) {
@@ -891,14 +892,34 @@ async function uploadTarget(file: File): Promise<string> {
   if (typeof ref !== "string" || ref === "") {
     throw new Error("file.upload 没有返回 ref");
   }
-  uploadedTarget = { key, ref, label: `${file.name} → ${ref}` };
-  pxdesignFileName.textContent = uploadedTarget.label;
   return ref;
 }
 
-async function readPXDesignForm(): Promise<BuildResult> {
-  const file = targetFile();
-  if (file === null) {
+const bbFrontendStartTargetUpload = (file: File) => {
+  pxdesignFileName.textContent = `${file.name}（上传中）`;
+  const pending = uploadTarget(file).then(
+    (ref) => {
+      if (bbFrontendTargetUpload === pending) {
+        pxdesignFileName.textContent = `${file.name} → ${ref}`;
+      }
+      return ref;
+    },
+    (error: unknown) => {
+      if (bbFrontendTargetUpload === pending) {
+        bbFrontendTargetUpload = null;
+        if (!handleAuthFailure(error)) {
+          pxdesignFileName.textContent = error instanceof Error ? error.message : "目标结构上传失败";
+        }
+      }
+      return null;
+    },
+  );
+  bbFrontendTargetUpload = pending;
+};
+
+async function readPXDesignForm(retryUpload = false): Promise<BuildResult> {
+  const file = bbFrontendTargetInput.files?.[0];
+  if (!file) {
     return { ok: false, reason: "请选择目标结构文件（PDB/CIF）" };
   }
   if (!structureFileAllowed(file.name)) {
@@ -920,7 +941,19 @@ async function readPXDesignForm(): Promise<BuildResult> {
   if (!precheck.ok) {
     return precheck;
   }
-  return buildPXDesignArgs({ ...draft, targetRef: await uploadTarget(file) });
+  if (retryUpload && bbFrontendTargetUpload === null) {
+    bbFrontendStartTargetUpload(file);
+    bbFrontendSchedulePXDesignValidation();
+  }
+  const pending = bbFrontendTargetUpload;
+  const targetRef = await pending;
+  if (file !== bbFrontendTargetInput.files?.[0]) {
+    return { ok: false, reason: "目标文件已更换，请重新提交" };
+  }
+  if (!targetRef || pending !== bbFrontendTargetUpload) {
+    return { ok: false, reason: "目标结构上传失败，请重新提交" };
+  }
+  return buildPXDesignArgs({ ...draft, targetRef });
 }
 
 function textValue(form: HTMLFormElement, name: string): string {
@@ -1450,11 +1483,10 @@ function bindDebouncedValidation(
   preview: HTMLElement,
   read: () => BuildResult | Promise<BuildResult>,
   rows: () => HTMLElement[],
-): void {
+): () => void {
   let timer: number | undefined;
   let ticket = 0;
-  const run = async () => {
-    const mine = ++ticket;
+  const run = async (mine: number) => {
     const plan = await read();
     if (mine !== ticket) {
       return;
@@ -1491,9 +1523,10 @@ function bindDebouncedValidation(
     }
   };
   const schedule = () => {
+    const mine = ++ticket;
     window.clearTimeout(timer);
     timer = window.setTimeout(() => {
-      void run();
+      void run(mine);
     }, VALIDATE_DEBOUNCE_MS);
   };
   form.addEventListener("input", schedule);
@@ -1503,48 +1536,13 @@ function bindDebouncedValidation(
       schedule();
     }
   });
-}
-
-function previewPXDesignDraft(): BuildResult {
-  const file = targetFile();
-  const chains = Array.from(pxdesignChains.querySelectorAll(".chain-row")).map((row) => ({
-    id: rowValue(row, "id"),
-    crop: rowValue(row, "crop"),
-    hotspots: rowValue(row, "hotspots"),
-  }));
-  const targetRef = uploadedTarget !== null && file !== null && uploadedTarget.key === `${file.name}:${file.size}:${file.lastModified}`
-    ? uploadedTarget.ref
-    : file === null ? "" : `bbfile:<提交时上传 ${file.name}>`;
-  return buildPXDesignArgs({
-    taskName: textValue(pxdesignForm, "task_name"),
-    binderLength: Number(textValue(pxdesignForm, "binder_length")),
-    targetRef,
-    chains,
-    useMSA: checkedValue(pxdesignForm, "use_msa"),
-  });
-}
-
-async function validatePXDesignDraft(): Promise<BuildResult> {
-  const file = targetFile();
-  if (file !== null && structureFileAllowed(file.name)) {
-    const key = `${file.name}:${file.size}:${file.lastModified}`;
-    if (uploadedTarget?.key !== key) {
-      try {
-        await uploadTarget(file);
-      } catch (error: unknown) {
-        if (!handleAuthFailure(error)) {
-          return { ok: false, reason: error instanceof Error ? error.message : "目标结构上传失败" };
-        }
-      }
-    }
-  }
-  return previewPXDesignDraft();
+  return schedule;
 }
 
 bindDebouncedValidation(protenixForm, "protenix.input.validate", protenixValidate, protenixPreview, readProtenixForm, () =>
   Array.from(protenixEntities.querySelectorAll<HTMLElement>(".entity-row")),
 );
-bindDebouncedValidation(pxdesignForm, "pxdesign.input.validate", pxdesignValidate, pxdesignPreview, validatePXDesignDraft, () =>
+const bbFrontendSchedulePXDesignValidation = bindDebouncedValidation(pxdesignForm, "pxdesign.input.validate", pxdesignValidate, pxdesignPreview, readPXDesignForm, () =>
   Array.from(pxdesignChains.querySelectorAll<HTMLElement>(".chain-row")),
 );
 
@@ -1557,23 +1555,17 @@ protenixAddEntity.addEventListener("click", () => addEntityRow({ kind: "proteinC
 protenixExample.addEventListener("click", () => fillProtenixForm(decaAlanineExample));
 pxdesignAddChain.addEventListener("click", () => addChainRow({ id: "", crop: "", hotspots: "" }));
 pxdesignExample.addEventListener("click", () => fillPXDesignForm(pdl1Example));
-pxdesignForm.addEventListener("change", (event) => {
-  if (event.target instanceof HTMLInputElement && event.target.name === "target") {
-    const file = targetFile();
-    pxdesignFileName.textContent = file === null ? "" : `${file.name}（上传中）`;
-    if (file !== null && structureFileAllowed(file.name)) {
-      uploadTarget(file).catch((error: unknown) => {
-        if (!handleAuthFailure(error)) {
-          pxdesignFileName.textContent = error instanceof Error ? error.message : "目标结构上传失败";
-        }
-      });
-    }
+bbFrontendTargetInput.addEventListener("change", () => {
+  bbFrontendResetTarget();
+  const file = bbFrontendTargetInput.files?.[0];
+  if (file && structureFileAllowed(file.name)) {
+    bbFrontendStartTargetUpload(file);
   }
 });
 
 pxdesignForm.addEventListener("submit", (event) => {
   event.preventDefault();
-  void submitJob(jobs.pxdesign, pxdesignOutput, readPXDesignForm);
+  void submitJob(jobs.pxdesign, pxdesignOutput, () => readPXDesignForm(true));
 });
 
 
