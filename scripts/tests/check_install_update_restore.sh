@@ -3,8 +3,8 @@
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$repo"
-out="${TEST_OUT:-${repo}/tmp/install-update-restore-fixture}"
-rm -rf "$out"
+mkdir -p "$repo/tmp"
+out="${TEST_OUT:-$(mktemp -d "$repo/tmp/install-update-restore.XXXXXX")}"
 mkdir -p "$out"
 
 write_runtime_stub() {
@@ -27,6 +27,7 @@ case "$cmd" in
     if [[ -n "${APP_DIR:-}" ]]; then
       echo "fixture $app installed" >> "$APP_DIR/events.log"
     fi
+    if [[ -f "$prefix/not-ready" ]]; then exit 10; fi
     ;;
   update)
     if [[ -f "$prefix/fail-update" ]]; then
@@ -109,6 +110,10 @@ if [[ "${1:-}" == "show" ]]; then
   exit 0
 fi
 if [[ "${1:-}" == "restart" && -f /fixture-state/fail-restart ]]; then
+  exit 1
+fi
+if [[ "${1:-}" == "daemon-reload" && -f /fixture-state/fail-reload-once ]]; then
+  rm /fixture-state/fail-reload-once
   exit 1
 fi
 if [[ "${1:-}" == "is-active" ]]; then
@@ -204,9 +209,12 @@ setup_world() {
   fi
   if [[ "$mode" == "existing" ]]; then
     mkdir -p "$app_root/conf" "$app_root/data" "$app_root/runtime/protenix/conf" "$app_root/runtime/pxdesign/conf"
-    printf 'old-binary\n' > "$app_root/bioBox"
+    printf '#!/bin/bash\n[[ "$1" == version ]] || exit 1\necho "旧版 v0.0.13"\n' > "$app_root/bioBox"
     chmod a+x "$app_root/bioBox"
-    printf 'old-unit\n' > "$systemd_user/bioBox.service"
+    cp "$app_root/bioBox" "$statedir/old-binary"
+    printf 'version=v0.0.13\n' > "$app_root/BUILD_INFO.txt"
+    printf '# old-unit\nExecStart=/home/fixture/.bioBox/bioBox\nWorkingDirectory=/home/fixture/.bioBox\n' > "$systemd_user/bioBox.service"
+    cp "$systemd_user/bioBox.service" "$statedir/old-unit"
     printf 'keep-config-sentinel\n' > "$app_root/conf/config.yaml"
     printf 'keep-protenix-env\n' > "$app_root/runtime/protenix/conf/protenix.env"
     printf 'keep-pxdesign-env\n' > "$app_root/runtime/pxdesign/conf/pxdesign.env"
@@ -218,6 +226,9 @@ setup_world() {
     done
   fi
   printf 'new-binary\n' > "$pkg/bioBox"
+  printf 'keep\n' > "$root/pkg/bioBox_other.zip"
+  mkdir -p "$root/pkg/other/.bioBox"
+  printf 'keep\n' > "$root/pkg/other/.bioBox/bioBox"
   chmod a+x "$pkg/bioBox"
   cp -f example_files/bioBox.service "$pkg/bioBox.service"
   mkdir -p "$pkg/example_datas"
@@ -276,7 +287,7 @@ run_installer() {
   local world=$1
   local input_seq=$2
   local extra_setup=${3:-}
-  local as_root=${4:-0}
+  local role=${4:-user}
   local home app_root systemd_dir sys_systemd pkg bindir statedir fake_etc
   home=$(cat "$out/$world/binds/home")
   app_root=$(cat "$out/$world/binds/app_root")
@@ -304,6 +315,8 @@ run_installer() {
     --setenv HOME /home/fixture
     --setenv USER fixture
     --setenv LOGNAME fixture
+    --unsetenv BIOBOX_PREFIX
+    --unsetenv XDG_CONFIG_HOME
     --setenv UV /fixture-bin/uv
     --setenv CUDA_HOME /opt/cuda-13.0
     --setenv TMPDIR /tmp
@@ -313,10 +326,20 @@ run_installer() {
   )
   if [[ -d /lib64 ]]; then binds+=(--ro-bind /lib64 /lib64); fi
   if [[ -d /sbin ]]; then binds+=(--ro-bind /sbin /sbin); fi
-  if [[ "$as_root" == "1" ]]; then
-    binds+=(--uid 0 --gid 0 --setenv SUDO_USER fixture)
+  if [[ "$role" == "root" ]]; then
+    binds+=(--uid 0 --gid 0 --unsetenv SUDO_USER)
   else
     binds+=(--uid 1000 --gid 1000)
+    if [[ "$role" == "sudo" ]]; then
+      # bwrap 只映射一个属主。让真实 install -o/-g 在 fixture 身份下写文件，仅模拟调用者的 id -u。
+      binds+=(--setenv SUDO_USER fixture)
+      cat > "$bindir/id" <<'ID'
+#!/bin/bash
+if [[ $# == 1 && $1 == -u ]]; then echo 0; exit 0; fi
+exec /usr/bin/id "$@"
+ID
+      chmod +x "$bindir/id"
+    fi
   fi
   if [[ -n "$extra_setup" ]]; then
     # shellcheck disable=SC2206
@@ -333,19 +356,19 @@ run_installer() {
 run_update() {
   local world=$1
   extra_cmd_prefix=""
-  run_installer "$world" '2\nyes\n' "${2:-}" "${3:-0}"
+  run_installer "$world" '2\nyes\n' "${2:-}" "${3:-user}"
 }
 
 run_install() {
   local world=$1
   extra_cmd_prefix=""
-  run_installer "$world" '1\n' "${2:-}" "${3:-0}"
+  run_installer "$world" '1\n' "${2:-}" "${3:-user}"
 }
 
 run_uninstall() {
   local world=$1
   extra_cmd_prefix=""
-  run_installer "$world" '3\nyes\n' "${2:-}" "${3:-0}"
+  run_installer "$world" '3\nyes\n' "${2:-}" "${3:-user}"
 }
 
 current_of() { basename "$(readlink "$1")"; }
@@ -355,11 +378,8 @@ fail() { echo "instance update restore fixture FAILED: $*" >&2; exit 1; }
 assert_no_side_effects() {
   local world=$1
   local statedir="$out/$world/state"
-  if [[ -f "$statedir/systemctl.log" ]] && grep -Eq '(^|[[:space:]])(--user )?(stop|start|enable|disable|restart|daemon-reload)\b' "$statedir/systemctl.log"; then
-    # allow only "show" and "is-active" during blocked preflight; flag mutating commands
-    if grep -E '(^|[[:space:]])(--user )?(stop|start|enable|disable|restart|daemon-reload)\b' "$statedir/systemctl.log" >/dev/null; then
-      fail "$world unexpectedly mutated systemd: $(cat "$statedir/systemctl.log")"
-    fi
+  if [[ -f "$statedir/systemctl.log" ]] && grep -Eq '^(--user )?(stop|start|enable|disable|restart|daemon-reload)([[:space:]]|$)' "$statedir/systemctl.log"; then
+    fail "$world unexpectedly mutated systemd: $(cat "$statedir/systemctl.log")"
   fi
   local app
   app=$(cat "$out/$world/binds/app_root")
@@ -368,6 +388,18 @@ assert_no_side_effects() {
   fi
   if [[ -f "$statedir/loginctl.log" ]] && grep -Eq 'enable-linger|disable-linger' "$statedir/loginctl.log"; then
     fail "$world unexpectedly changed linger: $(cat "$statedir/loginctl.log")"
+  fi
+}
+
+bb_test_install_cleanup() {
+  local world=$1 result=$2 root="$out/$1/pkg"
+  grep -qx keep "$root/bioBox_other.zip" || fail "$world removed adjacent archive"
+  grep -qx keep "$root/other/.bioBox/bioBox" || fail "$world removed unrelated installation"
+  grep -qx new-binary "$root/bioBox/bioBox" || fail "$world removed unpacked program"
+  if [[ $result == success ]]; then
+    [[ ! -e "$root/bioBox/install_bioBox.sh" ]] || fail "$world kept completed installer"
+  else
+    cmp example_files/install_bioBox.sh "$root/bioBox/install_bioBox.sh" || fail "$world lost installer"
   fi
 }
 
@@ -393,13 +425,14 @@ rc=$(cat "$out/complete_restore/installer.rc")
 [[ "$rc" -eq 1 ]] || fail "complete_restore exit $rc: $(cat "$out/complete_restore/installer.log")"
 [[ "$(current_of "$app/runtime/protenix/current")" == old ]] || fail "protenix not restored"
 [[ "$(current_of "$app/runtime/pxdesign/current")" == old ]] || fail "pxdesign not restored"
-grep -qx old-binary "$app/bioBox" || fail "binary changed"
-grep -qx old-unit "$systemd/bioBox.service" || fail "unit changed"
+cmp "$out/complete_restore/state/old-binary" "$app/bioBox" || fail "binary changed"
+cmp "$out/complete_restore/state/old-unit" "$systemd/bioBox.service" || fail "unit changed"
 grep -qx keep-config-sentinel "$app/conf/config.yaml" || fail "config changed during failed update"
 if ! grep -Eq '(^|[[:space:]])--user start bioBox.service$' "$out/complete_restore/state/systemctl.log"; then
   fail "old service not started: $(cat "$out/complete_restore/state/systemctl.log")"
 fi
 grep -q 'runtimes restored' "$out/complete_restore/installer.log" || fail "missing restore message"
+bb_test_install_cleanup complete_restore failed
 
 # Case 2: first runtime updates, second fails, rollback of the first also fails; do not start mixed.
 setup_world mixed_no_start existing
@@ -411,7 +444,7 @@ rc=$(cat "$out/mixed_no_start/installer.rc")
 [[ "$rc" -eq 1 ]] || fail "mixed_no_start exit $rc"
 [[ "$(current_of "$app/runtime/protenix/current")" == new ]] || fail "expected leftover protenix=new"
 [[ "$(current_of "$app/runtime/pxdesign/current")" == old ]] || fail "expected pxdesign=old"
-grep -qx old-binary "$app/bioBox" || fail "binary changed in mixed case"
+cmp "$out/mixed_no_start/state/old-binary" "$app/bioBox" || fail "binary changed in mixed case"
 if grep -Eq '(^|[[:space:]])--user start bioBox.service$' "$out/mixed_no_start/state/systemctl.log"; then
   fail "mixed state started the service"
 fi
@@ -426,6 +459,7 @@ app_clean=$(cat "$out/clean_install_ok/binds/app_root")
 [[ "$app_clean" == *"/home/.bioBox" ]] || fail "expected default user prefix, got $app_clean"
 grep -qx new-binary "$app_clean/bioBox" || fail "clean_install_ok did not install bioBox"
 assert_user_unit "$(cat "$out/clean_install_ok/binds/systemd_dir")/bioBox.service" "/home/fixture/.bioBox"
+bb_test_install_cleanup clean_install_ok success
 [[ ! -f "$app_clean/conf/config.yaml" ]] || fail "clean install must not copy config.yaml; program should generate it"
 [[ -d "$app_clean/data" ]] || fail "clean install should create data/"
 [[ -f "$app_clean/example_datas/README.md" ]] || fail "clean install should install example_datas"
@@ -446,6 +480,7 @@ rc=$(cat "$out/biobox_self_update_ok/installer.rc")
 [[ "$rc" -eq 0 ]] || fail "biobox_self_update_ok exit $rc: $(cat "$out/biobox_self_update_ok/installer.log")"
 grep -qx new-binary "$app_upd/bioBox" || fail "biobox_self_update_ok did not update bioBox"
 assert_user_unit "$(cat "$out/biobox_self_update_ok/binds/systemd_dir")/bioBox.service" "/home/fixture/.bioBox"
+bb_test_install_cleanup biobox_self_update_ok success
 grep -qx keep-config-sentinel "$app_upd/conf/config.yaml" || fail "update must not touch config.yaml"
 grep -qx keep-protenix-env "$app_upd/runtime/protenix/conf/protenix.env" || fail "update must not overwrite protenix.env"
 grep -qx 'sqlite-biobox-sentinel' "$app_upd/data/bioBox.db" || fail "biobox_self_update_ok modified bioBox.db"
@@ -473,7 +508,7 @@ mkdir -p "$legacy_dir_u"
 run_update legacy_dir_blocks_update "--bind $legacy_dir_u /bb_service"
 rc=$(cat "$out/legacy_dir_blocks_update/installer.rc")
 [[ "$rc" -ne 0 ]] || fail "legacy_dir_blocks_update unexpectedly succeeded"
-grep -qx old-binary "$(cat "$out/legacy_dir_blocks_update/binds/app_root")/bioBox" || fail "bioBox changed despite legacy dir"
+cmp "$out/legacy_dir_blocks_update/state/old-binary" "$(cat "$out/legacy_dir_blocks_update/binds/app_root")/bioBox" || fail "bioBox changed despite legacy dir"
 assert_no_side_effects legacy_dir_blocks_update
 
 # Case 7: legacy /bb_service dangling symlink blocks install with zero side effects.
@@ -573,9 +608,8 @@ assert_no_side_effects empty_systemctl_output_blocks
 
 # Case 17: pure root without SUDO_USER is refused.
 setup_world refuse_pure_root empty
-# as_root=1 but we will unset SUDO_USER via a wrapper
-extra_cmd_prefix='unset SUDO_USER;'
-run_installer refuse_pure_root '1\n' "" 1
+extra_cmd_prefix=""
+run_installer refuse_pure_root '1\n' "" root
 rc=$(cat "$out/refuse_pure_root/installer.rc")
 [[ "$rc" -ne 0 ]] || fail "refuse_pure_root unexpectedly succeeded"
 grep -qi 'refusing to run as root' "$out/refuse_pure_root/installer.log" || fail "missing root refusal message"
@@ -585,25 +619,30 @@ if grep -q enable-linger "$out/refuse_pure_root/state/loginctl.log" 2>/dev/null;
   fail "pure root must not enable linger"
 fi
 
-# Case 18: reinstall preserves existing config and runtime env.
-setup_world reinstall_keeps_config existing
-run_install reinstall_keeps_config
-rc=$(cat "$out/reinstall_keeps_config/installer.rc")
-[[ "$rc" -eq 0 ]] || fail "reinstall_keeps_config exit $rc: $(cat "$out/reinstall_keeps_config/installer.log")"
-app18=$(cat "$out/reinstall_keeps_config/binds/app_root")
-grep -qx new-binary "$app18/bioBox" || fail "reinstall did not replace binary"
-grep -qx keep-config-sentinel "$app18/conf/config.yaml" || fail "reinstall overwrote config.yaml"
-grep -qx keep-protenix-env "$app18/runtime/protenix/conf/protenix.env" || fail "reinstall overwrote protenix.env"
-grep -qx keep-pxdesign-env "$app18/runtime/pxdesign/conf/pxdesign.env" || fail "reinstall overwrote pxdesign.env"
-ls "$app18/conf"/config.yaml.bak_* >/dev/null 2>&1 && fail "reinstall must not backup-and-replace config.yaml"
+# Case 18: install on a stopped instance takes the update path after a single confirmation.
+setup_world install_to_update existing
+run_installer install_to_update '1\nyes\n' "" sudo
+rc=$(cat "$out/install_to_update/installer.rc")
+[[ "$rc" -eq 0 ]] || fail "install_to_update exit $rc: $(cat "$out/install_to_update/installer.log")"
+app18=$(cat "$out/install_to_update/binds/app_root")
+grep -qx new-binary "$app18/bioBox" || fail "install did not switch to update"
+grep -qx keep-config-sentinel "$app18/conf/config.yaml" || fail "update overwrote config.yaml"
+grep -qx keep-protenix-env "$app18/runtime/protenix/conf/protenix.env" || fail "update overwrote protenix.env"
+grep -qx keep-pxdesign-env "$app18/runtime/pxdesign/conf/pxdesign.env" || fail "update overwrote pxdesign.env"
+ls "$app18/conf"/config.yaml.bak_* >/dev/null 2>&1 && fail "update must not backup-and-replace config.yaml"
+grep -q 'v0.0.13' "$out/install_to_update/installer.log" || fail "current version missing"
+grep -qx -- '--user restart bioBox.service' "$out/install_to_update/state/systemctl.log" || fail "not an update"
+[[ ! -e "$out/install_to_update/state/linger" ]] || fail "install to update enabled linger"
+bb_test_install_cleanup install_to_update success
 
 # Case 19: sudo install with SUDO_USER enables linger, writes user unit under that user, not /etc/systemd/system, not User=root.
 setup_world sudo_install_linger empty
-run_install sudo_install_linger "" 1
+run_install sudo_install_linger "" sudo
 rc=$(cat "$out/sudo_install_linger/installer.rc")
 [[ "$rc" -eq 0 ]] || fail "sudo_install_linger exit $rc: $(cat "$out/sudo_install_linger/installer.log")"
 app19=$(cat "$out/sudo_install_linger/binds/app_root")
 grep -qx new-binary "$app19/bioBox" || fail "sudo install did not write binary to user prefix"
+[[ -O "$app19/bioBox" && -G "$app19/bioBox" ]] || fail "installed binary owner is not the fixture user"
 assert_user_unit "$(cat "$out/sudo_install_linger/binds/systemd_dir")/bioBox.service" "/home/fixture/.bioBox"
 [[ "$app19" == *"/home/.bioBox" ]] || fail "sudo install must use the regular user's ~/.bioBox, got $app19"
 [[ ! -f "$(cat "$out/sudo_install_linger/binds/sys_systemd")/bioBox.service" ]] || fail "sudo install must not write /etc/systemd/system/bioBox.service"
@@ -611,14 +650,12 @@ assert_user_unit "$(cat "$out/sudo_install_linger/binds/systemd_dir")/bioBox.ser
 [[ "$app19" != *"/root/"* ]] || fail "sudo install must not place the app under /root: $app19"
 grep -Eq 'enable-linger([[:space:]]+fixture)?$' "$out/sudo_install_linger/state/loginctl.log" || fail "sudo install should enable-linger fixture: $(cat "$out/sudo_install_linger/state/loginctl.log")"
 grep -q '开启 lingering' "$out/sudo_install_linger/installer.log" || fail "sudo install should report linger enabled"
-if grep -q 'runuser' "$out/sudo_install_linger/state/runuser.log" 2>/dev/null; then
-  grep -q 'as_user=fixture' "$out/sudo_install_linger/state/runuser.log" || fail "runtime/venv must be run as the regular user, not root"
-fi
+grep -qx 'as_user=fixture' "$out/sudo_install_linger/state/runuser.log" || fail "runtime/venv must be run as the regular user, not root"
 [[ ! -f "$app19/conf/config.yaml" ]] || fail "sudo install must not copy config.yaml"
 
 # Case 20: update under sudo still does not change linger or config.
 setup_world sudo_update_no_linger existing
-run_update sudo_update_no_linger "" 1
+run_update sudo_update_no_linger "" sudo
 rc=$(cat "$out/sudo_update_no_linger/installer.rc")
 [[ "$rc" -eq 0 ]] || fail "sudo_update_no_linger exit $rc: $(cat "$out/sudo_update_no_linger/installer.log")"
 app20=$(cat "$out/sudo_update_no_linger/binds/app_root")
@@ -636,6 +673,7 @@ rc=$(cat "$out/uninstall_leaves_linger/installer.rc")
 [[ "$rc" -eq 0 ]] || fail "uninstall_leaves_linger exit $rc: $(cat "$out/uninstall_leaves_linger/installer.log")"
 app21=$(cat "$out/uninstall_leaves_linger/binds/app_root")
 [[ ! -e "$app21" ]] || fail "uninstall did not remove APP_DIR"
+bb_test_install_cleanup uninstall_leaves_linger success
 [[ ! -f "$(cat "$out/uninstall_leaves_linger/binds/systemd_dir")/bioBox.service" ]] || fail "uninstall did not remove user unit"
 [[ -f "$out/uninstall_leaves_linger/state/linger" ]] || fail "uninstall without auth must not disable linger"
 grep -q '说成开机自启已完全清除' "$out/uninstall_leaves_linger/installer.log" || fail "uninstall should warn that leftover linger is not a full autostart clear"
@@ -649,7 +687,7 @@ fi
 # Case 22: uninstall with sudo/SUDO_USER may disable-linger (explicit auth).
 setup_world uninstall_clears_linger existing
 touch "$out/uninstall_clears_linger/state/linger"
-run_uninstall uninstall_clears_linger "" 1
+run_uninstall uninstall_clears_linger "" sudo
 rc=$(cat "$out/uninstall_clears_linger/installer.rc")
 [[ "$rc" -eq 0 ]] || fail "uninstall_clears_linger exit $rc: $(cat "$out/uninstall_clears_linger/installer.log")"
 [[ ! -f "$out/uninstall_clears_linger/state/linger" ]] || fail "authorized uninstall should disable linger"
@@ -722,7 +760,7 @@ grep -qx 'version=fixture' "$app_list/BUILD_INFO.txt" || fail "update_follows_li
 grep -q 'skip protected config path' "$out/update_follows_list/installer.log" || fail "update should skip a listed config path"
 grep -q '已按 UPDATE_LIST.txt 更新必要文件' "$out/update_follows_list/installer.log" || fail "update should report list-based apply"
 
-# Case 25: missing list fails update and restores the previous binary.
+# Case 25: missing list is rejected before stopping the old service.
 setup_world update_missing_list_restores existing
 app_miss=$(cat "$out/update_missing_list_restores/binds/app_root")
 pkg_miss=$(cat "$out/update_missing_list_restores/binds/pkg")
@@ -730,15 +768,89 @@ rm -f "$pkg_miss/UPDATE_LIST.txt"
 run_update update_missing_list_restores
 rc=$(cat "$out/update_missing_list_restores/installer.rc")
 [[ "$rc" -ne 0 ]] || fail "update_missing_list_restores unexpectedly succeeded"
-grep -qx old-binary "$app_miss/bioBox" || fail "missing list must restore previous binary"
+cmp "$out/update_missing_list_restores/state/old-binary" "$app_miss/bioBox" || fail "missing list must restore previous binary"
 grep -qx keep-config-sentinel "$app_miss/conf/config.yaml" || fail "missing list path must not touch config"
-grep -q 'missing or empty update list' "$out/update_missing_list_restores/installer.log" || fail "missing list should be reported"
+grep -q 'UPDATE_LIST.txt' "$out/update_missing_list_restores/installer.log" || fail "missing list should be reported"
+assert_no_side_effects update_missing_list_restores
+bb_test_install_cleanup update_missing_list_restores failed
+
+# A declined confirmation or a read-only query must leave the complete package intact.
+for world in install_no update_no uninstall_no update_empty install_eof status_stopped status_sudo; do
+  setup_world "$world" existing
+  role=user
+  case "$world" in
+    install_no) input='1\nno\n' ;;
+    update_no) input='2\nno\n' ;;
+    uninstall_no) input='3\nno\n' ;;
+    update_empty) input='2\n\n' ;;
+    install_eof) input='1\n' ;;
+    status_stopped) input='5\n' ;;
+    status_sudo) input='5\n'; role=sudo ;;
+  esac
+  run_installer "$world" "$input" "" "$role"
+  if [[ $world != status_* ]]; then
+    grep -q '已取消' "$out/$world/installer.log" || fail "$world did not confirm cancellation"
+  fi
+  cmp "$out/$world/state/old-binary" "$out/$world/home/.bioBox/bioBox" || fail "$world changed binary"
+  assert_no_side_effects "$world"
+  bb_test_install_cleanup "$world" retained
+done
+grep -q '已安装' "$out/status_stopped/installer.log" || fail "stopped service was not recognized"
+grep -q 'systemctl --user status bioBox' "$out/status_stopped/installer.log" || fail "user status command missing"
+grep -q 'systemctl --machine=fixture@.host --user status bioBox' "$out/status_sudo/installer.log" || fail "cross-user status missing"
+
+for world in update_absent missing_binary missing_unit wrong_prefix; do
+  input='2\nyes\n'
+  if [[ "$world" == update_absent ]]; then
+    setup_world "$world" empty
+  else
+    setup_world "$world" existing
+    case "$world" in
+      missing_binary) rm "$out/$world/home/.bioBox/bioBox" ;;
+      missing_unit) rm "$out/$world/home/.config/systemd/user/bioBox.service"; input='1\nyes\n' ;;
+      wrong_prefix) echo 'ExecStart=/elsewhere/bioBox' > "$out/$world/home/.config/systemd/user/bioBox.service" ;;
+    esac
+  fi
+  run_installer "$world" "$input"
+  [[ $(cat "$out/$world/installer.rc") != 0 ]] || fail "$world was accepted"
+  assert_no_side_effects "$world"
+  bb_test_install_cleanup "$world" retained
+done
+
+for world in fail-restart fail-reload-once fail-copy; do
+  setup_world "$world" existing
+  root="$out/$world"
+  if [[ $world == fail-copy ]]; then
+    rm "$root/pkg/bioBox/example_datas/README.md"
+  else
+    touch "$root/state/$world"
+  fi
+  run_installer "$world" '1\nyes\n'
+  [[ $(cat "$root/installer.rc") == 1 ]] || fail "$world not reported"
+  cmp "$root/state/old-binary" "$root/home/.bioBox/bioBox" || fail "old binary not restored"
+  cmp "$root/state/old-unit" "$root/home/.config/systemd/user/bioBox.service" || fail "old unit not restored"
+  for suite in protenix pxdesign; do
+    [[ $(current_of "$root/home/.bioBox/runtime/$suite/current") == old ]] || fail "$world left $suite updated"
+  done
+  grep -qx -- '--user start bioBox.service' "$root/state/systemctl.log" || fail "$world did not restart previous service"
+  bb_test_install_cleanup "$world" failed
+done
+
+setup_world resource_pending empty
+app="$out/resource_pending/home/.bioBox"
+mkdir -p "$app/runtime/protenix" "$app/conf"
+touch "$app/runtime/protenix/not-ready"
+echo preset > "$app/conf/config.yaml"
+run_install resource_pending
+[[ $(cat "$out/resource_pending/installer.rc") == 10 ]] || fail "pending resources not reported"
+grep -qx preset "$app/conf/config.yaml" || fail "preconfigured file changed"
+bb_test_install_cleanup resource_pending retained
 
 {
   echo "fixture_only=true"
   echo "host_root_install=false"
-  echo "cases_passed=25"
+  echo "cases_passed=40"
 } > "$out/result.txt"
 
-echo "instance install/update legacy-preflight, config, linger, and restore fixtures PASS (25 cases)"
+echo "instance install/update legacy-preflight, config, linger, and restore fixtures PASS (40 cases)"
 cat "$out/result.txt"

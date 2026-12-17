@@ -55,7 +55,7 @@ unzip pxdesign_linux_arm64_release_v*.zip && cd pxdesign
 
 在 [GitHub Release](https://github.com/0xdevelop/bioBox/releases) 中按架构选择 `bioBox_linux_<arch>_release_v*.zip`。当前源码的整合包包含服务二进制（前端已嵌入）、用户级 systemd 单元模板、`install_bioBox.sh`、`check_host_env.sh`、`prepare_runtime_tools.sh`、`example_datas/` 和 `runtime/protenix`、`runtime/pxdesign`。安装与更新均由 `install_bioBox.sh` 调用内部的用户工具准备脚本。
 
-包内不含 `conf/config.yaml`。首次启动时若安装目录还没有该文件，由程序按缺省生成（端口从 17168 起，只绑 `127.0.0.1`，运行时路径相对安装前缀）。仓库里的 `example_files/config_example.yaml` 仅供参考。已有配置在安装、重装和升级时一律保留。
+包内不含 `conf/config.yaml`。首次启动时若安装目录还没有该文件，由程序按缺省生成（端口从 17168 起，只绑 `127.0.0.1`，运行时路径相对安装前缀）。仓库里的 `example_files/config_example.yaml` 仅供参考。整合包安装和更新均保留已有配置。
 
 新包的示例索引是 `example_datas/INDEX.md`，上游文件在 `example_datas/files/`。服务启动后，可在安装目录执行 `./example_datas/bbcall.sh --check`。该检查需要 `curl` 和 `jq`，只检查本机公开 JSON-RPC 方法 `test`，不提交计算任务。仓库中的 [开发命令](debug.md#本机匿名检查) 仍用 `example_test/`。
 
@@ -64,7 +64,7 @@ unzip pxdesign_linux_arm64_release_v*.zip && cd pxdesign
 - 用即将运行服务的普通用户执行安装脚本。不要用纯 root 登录安装。不自动创建专用用户。
 - NVIDIA 驱动与 CUDA 13 工具链（`nvidia-smi`、`nvcc`，默认 `CUDA_HOME=/usr/local/cuda-13.0`）由宿主提供。缺少系统项时检查失败，脚本不会自动执行 `apt`。
 - uv 与 Python 3.14 可由交付安装流程按需补齐。可用 `UV=/path/to/uv` 指定已有二进制。只读检查不会写入用户前缀。
-- 公网访问用于 uv/pip 创建 Python 环境。权重默认使用明确本地内容 pin，且默认关闭下载。安装脚本以 `--root "$BIOBOX_PREFIX"` 和已替换的 `PROTENIX_ENV_FILE` / `PXDESIGN_ENV_FILE` 组合调用同一套 `resource status` / `resource prepare`；状态与 `conf/config.yaml` 落在安装前缀。缺权重且默认关下载时状态是 `download_disabled`（配置错误是 `misconfigured`，已开下载待确认是 `awaiting_confirmation`），会列出应放置的路径；该步可原样重跑。整合安装遇到这些状态时退出码为 10：日常 API 服务（二进制、配置、用户单元）仍会装完，但不得把这次安装理解成已经可推理。不要把默认 `DownloadEnabled` 改成 true 来假装下载即用。详见 [计算套件](suites.md#资源准备入口)。
+- 公网访问用于 uv/pip 创建 Python 环境。权重默认使用明确本地内容 pin，且默认关闭下载。安装脚本以 `--root "$BIOBOX_PREFIX"` 和已替换的 `PROTENIX_ENV_FILE` / `PXDESIGN_ENV_FILE` 组合调用同一套 `resource status` / `resource prepare`。状态与 `conf/config.yaml` 落在安装前缀。缺权重且默认关下载时状态是 `download_disabled`（配置错误是 `misconfigured`，已开下载待确认是 `awaiting_confirmation`），会列出应放置的路径。可按提示放置文件或重新准备资源，详见 [计算套件](suites.md#资源准备入口)。
 
 ### 安装
 
@@ -81,15 +81,25 @@ unzip pxdesign_linux_arm64_release_v*.zip && cd pxdesign
 sudo loginctl enable-linger "$USER"
 ```
 
-授权一次即可。也可以在安装时用该普通用户执行 `sudo ./install_bioBox.sh`：脚本取 `SUDO_USER` 作为属主，家目录、安装前缀、用户单元都落在该用户下，Python/uv 仍以该用户运行，并在这次授权下 `enable-linger`。sudo 只用于这次授权，不把文件写到 `/root`，也不改装系统级服务、不向 `/etc/systemd/system` 写单元。纯 root 且没有有效 `SUDO_USER` 会被拒绝。不要用 `User=root`。
+授权一次即可。也可以在首次安装时用该普通用户执行 `sudo ./install_bioBox.sh`。脚本取 `SUDO_USER` 作为属主，家目录、安装前缀、用户单元都落在该用户下，Python/uv 仍以该用户运行，并在这次授权下 `enable-linger`。sudo 只用于这次授权，不把文件写到 `/root`，也不改装系统级服务、不向 `/etc/systemd/system` 写单元。纯 root 且没有有效 `SUDO_USER` 会被拒绝。不要用 `User=root`。
+
+菜单 1、2、5 共用 `status` 的安装检查。安装前缀下有主程序 `bioBox`，且用户单元 `bioBox.service` 指向同一前缀，即为已安装。停服或推理资源未就绪不影响判断。目录中仅有预置配置时，仍可首次安装。安装残缺或存在冲突（如单元指向其他前缀）时，脚本提示原因并停止。
 
 | 菜单 | 作用 |
 |------|------|
-| 1 install | 安装或重装。先装/升级两个运行时；再更新二进制和用户级单元，`systemctl --user enable` + `start`。运行时只因推理资源未就绪（退出码 10）时，仍写入 API 二进制与用户单元，并打印 `resource status` / `prepare --confirm` 或放置 pin 的接续方法；其他运行时失败则不动二进制与配置，并恢复本次已改动的运行时。不覆盖已有 `conf/config.yaml` 和 `runtime/<app>/conf/<app>.env`；没有配置文件时不拷贝，留给程序启动时生成。若这次有明确授权（sudo + SUDO_USER），才 `enable-linger`。 |
-| 2 update | 换二进制并升级运行时，然后 `systemctl --user` 重启。不需要 root，不为升级去 sudo，也不改 lingering 或 `config.yaml`。运行时只因资源未就绪（退出码 10）时，仍更新二进制与单元并打印接续方法；其他失败则回退本次改动的二进制、单元和运行时。 |
-| 3 uninstall | 卸程序、数据、用户单元，不需要 root。只有要撤掉开机自启时才再要一次明确授权（`sudo loginctl disable-linger <用户>`）。若卸载时未授权撤 linger，不会把「留下 linger、单元已删」说成开机自启已完全清除。 |
-| 4 rollback | 运行时回退到 `previous` |
-| 5 status | 查看安装前缀、用户单元、linger 状态和运行时 |
+| 1 install | 首次安装时部署两套运行时和主程序，启用并启动用户服务。已安装时显示安装路径和当前版本，询问是否改为更新。确认后直接执行菜单 2。 |
+| 2 update | 未安装时提示先选 1 并退出。已安装时用当前解压包执行离线整包更新，涉及主程序、用户单元和两套运行时。更新后重启服务，配置和 linger 保持不变。 |
+| 3 uninstall | 确认后删除用户单元和整个安装目录，含配置、数据、日志、运行时和权重。关闭 linger 需另行授权。 |
+| 4 rollback | 将运行时回退到 `previous`。 |
+| 5 status | 查看安装状态、安装路径、用户单元、服务运行状态、linger 和运行时。 |
+
+从菜单 1 转入更新或直接选 2 都只确认一次。拒绝、留空回车或遇到 EOF 均不执行操作。
+
+仅推理资源未就绪时，安装或更新仍会写入主程序和用户单元，列出资源准备步骤并以 `10` 退出。缺少资源的套件仍无法推理。其他运行时错误会中止操作并尝试恢复运行时。更新文件或重启失败时，脚本尝试恢复原主程序、用户单元和运行时。
+
+**发布包清理**只在安装、更新或卸载成功后删除本次运行的 `install_bioBox.sh`。其余解压文件、解压目录及其父目录、原始 ZIP 均保留。失败、取消或提前退出（包括退出码 `10`）时，脚本也保留。
+
+**使用已发布的 `v0.0.14` 时**，请先单独建一个空目录，在其中解压，再进入 `bioBox/` 运行脚本。旧版清理会从解压目录的上一级递归删除文件名以 `bioBox` 开头的文件。直接解压到家目录可能误删已安装的主程序和用户单元。
 
 查看服务状态：
 
@@ -130,7 +140,7 @@ systemctl --machine=<user>@.host --user status bioBox --no-pager
 
 - 固定只装用户级 systemd 服务，不装系统级服务，用 `systemctl --user`。单元里的 `ExecStart` / `WorkingDirectory` 在安装时写成已解析的绝对路径，不写 `User=`。
 - 未授权 linger 时，用户级单元只在该用户登录后启动，会话结束会停。
-- 开机未登录自启需要一次明确授权：`sudo loginctl enable-linger <普通用户>`。仅当本脚本以 sudo（带 `SUDO_USER`）执行「安装」时才启用 linger；脚本不会在没有授权时偷偷 sudo。
+- 开机未登录自启可用 `sudo loginctl enable-linger <普通用户>` 授权一次。脚本仅在以 sudo（带 `SUDO_USER`）首次安装时启用 linger。
 - 升级不需要 root，只用 `systemctl --user` 重启，也不改 lingering。
 - 卸程序、数据和用户单元不需要 root。只有要撤掉开机自启（`disable-linger`）时才再要一次明确授权。卸载时若未授权撤 linger，不得把「留下 linger、单元已删」说成开机自启已完全清除。
 
@@ -138,5 +148,5 @@ systemctl --machine=<user>@.host --user status bioBox --no-pager
 
 - 不把 `config_example.yaml` 拷进安装目录，也不覆盖已有 `conf/config.yaml` 或 `runtime/<app>/conf/<app>.env`。
 - 首次安装若还没有 `conf/config.yaml`，留给程序启动时生成。
-- `update` 按发布包内 `UPDATE_LIST.txt` 只更新必要文件，不动 `conf/config.yaml`。自动更新项与需手动处理的配置见打包时生成的 `UPDATE_NOTES.txt`。
+- 菜单 2 按发布包内 `UPDATE_LIST.txt` 只更新必要文件，不动 `conf/config.yaml`。自动更新项与需手动处理的配置见打包时生成的 `UPDATE_NOTES.txt`。
 - 手动在线升级用安装前缀里的 `bioBox update` / `bioBox rollback`，读 `conf/config.yaml` 的 `update` 段，不自动升级。取包、校验、备份和回退见 [在线升级](online_update.md)。

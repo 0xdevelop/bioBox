@@ -6,12 +6,9 @@ APP_NAME=bioBox
 configFIleName=config.yaml
 
 SCRIPT_DIR=$( cd -- "$( dirname "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )
-PARENT_DIR=$(dirname "${SCRIPT_DIR}")
 
 RUNTIME_APPS=(protenix pxdesign)
 RESOURCE_NOT_READY_RC=10
-
-echo "parent dir is:${PARENT_DIR}"
 
 function owner_home() {
     local user=$1 home=""
@@ -190,16 +187,6 @@ function print_uninstall_linger_note() {
 
 resolve_install_identity
 
-function clear_install_files() {
-    if [ -d "${PARENT_DIR}" ]; then
-        echo "清理发布包：删除 ${PARENT_DIR} 下名为 ${APP_NAME}* 的文件和空目录，并删除发布包目录 ${SCRIPT_DIR}"
-        find "${PARENT_DIR}" -type f -name "${APP_NAME}*" -print -exec rm -f {} \;
-        find "${PARENT_DIR}" -type d -name "${APP_NAME}*" -empty -print -delete
-        echo "删除发布包目录：${SCRIPT_DIR}"
-        rm -rf "${SCRIPT_DIR}"
-    fi
-}
-
 function runtime_pkg_ok() {
     local app
     for app in "${RUNTIME_APPS[@]}"; do
@@ -285,8 +272,9 @@ function restore_updated_runtimes() {
 }
 
 function restore_previous_update() {
-    local restart_old=$1
-    if [[ -n "${BINARY_BAK:-}" && -f "${BINARY_BAK}" ]]; then
+    local restore_rc=0
+    restore_updated_runtimes || restore_rc=1
+    if [[ -n "${BINARY_BAK:-}" ]]; then
         echo "恢复备份二进制 ${BINARY_BAK} → ${APP_DIR}/${APP_NAME}"
         mv -f "${BINARY_BAK}" "${APP_DIR}/${APP_NAME}"
         if [[ "$(id -u)" -eq 0 ]]; then
@@ -294,7 +282,7 @@ function restore_previous_update() {
         fi
         BINARY_BAK=""
     fi
-    if [[ -n "${UNIT_BAK:-}" && -f "${UNIT_BAK}" ]]; then
+    if [[ -n "${UNIT_BAK:-}" ]]; then
         echo "恢复备份用户单元 ${UNIT_BAK} → ${SYSTEMD_PATH}/${APP_NAME}.service"
         mv -f "${UNIT_BAK}" "${SYSTEMD_PATH}/${APP_NAME}.service"
         if [[ "$(id -u)" -eq 0 ]]; then
@@ -303,27 +291,19 @@ function restore_previous_update() {
         UNIT_BAK=""
         systemctl_user daemon-reload
     fi
-    if [[ "${restart_old}" == "start" ]]; then
-        systemctl_user start "${APP_NAME}.service"
+    if [[ $restore_rc -ne 0 ]]; then
+        echo "runtime restore incomplete; not starting ${APP_NAME} with a mixed runtime or binary" >&2
+        return 1
     fi
-}
-
-function restart_previous_if_restored() {
-    local restore_rc=$1
-    shift
-    if [[ ${restore_rc} -eq 0 ]]; then
-        echo "$*; restarting previous service"
-        systemctl_user start "${APP_NAME}.service"
-    else
-        echo "$*; not starting ${APP_NAME} with a mixed runtime or binary"
-    fi
+    echo "runtimes restored; restarting previous service"
+    systemctl_user start "${APP_NAME}.service"
 }
 
 # 安装或升级运行时。已有 conf/<app>.env 一律保留，不备份后覆盖。
 # 推理资源未就绪（退出码 10）不中止另一套件，也不阻止后续写入 API 二进制与用户单元。
 function install_runtimes() {
     local app rc=0 pending=0
-    owner_mkdir "${RUNTIME_DIR}"
+    owner_mkdir "${RUNTIME_DIR}" || return 1
     for app in "${RUNTIME_APPS[@]}"; do
         rc=0
         if runtime_installed "${app}"; then
@@ -493,6 +473,48 @@ function service_active() {
     systemctl_user is-active --quiet "${APP_NAME}.service" 2>/dev/null
 }
 
+function bb_install_detect() {
+    local binary="${APP_DIR}/${APP_NAME}" unit="${SYSTEMD_PATH}/${APP_NAME}.service" app
+    BB_INSTALL_STATE=incomplete
+    if [[ -e "$binary" || -L "$binary" || -e "$unit" || -L "$unit" ]]; then
+        if [[ ! -f "$binary" || ! -s "$binary" || ! -x "$binary" || -L "$binary" ]]; then
+            echo "安装不完整：主程序缺失或不可用 $binary" >&2
+        elif [[ ! -f "$unit" || -L "$unit" ]]; then
+            echo "安装不完整：用户单元缺失或不可用 $unit" >&2
+        elif ! grep -Fxq "ExecStart=$binary" "$unit" || ! grep -Fxq "WorkingDirectory=$APP_DIR" "$unit"; then
+            echo "安装路径冲突：请核对 $unit 与 BIOBOX_PREFIX=$APP_DIR" >&2
+        else
+            BB_INSTALL_STATE=installed
+            echo "已安装 ${APP_NAME}，目录 $APP_DIR"
+            as_owner "$binary" version </dev/null || echo "无法读取当前主程序版本" >&2
+        fi
+        return
+    fi
+    if service_active; then
+        echo "安装路径冲突：${APP_NAME}.service 正在运行，请核对 $APP_DIR 和 $unit" >&2
+        return
+    fi
+    for app in "${RUNTIME_APPS[@]}"; do
+        if runtime_installed "$app"; then
+            echo "安装不完整：仅发现 $app 运行时，请核对 $APP_DIR" >&2
+            return
+        fi
+    done
+    BB_INSTALL_STATE=absent
+    echo "未安装 ${APP_NAME}，目录 $APP_DIR"
+}
+
+function bb_install_confirm() {
+    local answer
+    printf '%s [y/N] ' "$1"
+    if IFS= read -r answer; then
+        case "$answer" in
+            y|Y|ye|[yY][eE][sS]) return 0 ;;
+        esac
+    fi
+    echo "已取消，安装脚本已保留。"
+    return 1
+}
 
 UPDATE_LIST_NAME=UPDATE_LIST.txt
 UPDATE_NOTES_NAME=UPDATE_NOTES.txt
@@ -535,7 +557,7 @@ function apply_update_list() {
     local backup_unit=${1:-0}
     local list="${SCRIPT_DIR}/${UPDATE_LIST_NAME}"
     local notes="${SCRIPT_DIR}/${UPDATE_NOTES_NAME}"
-    local line rel mode
+    local line rel mode backup
     local saw_binary=0
     [[ -s "${list}" ]] || { echo "missing or empty update list: ${list}"; return 1; }
     [[ -s "${notes}" ]] || { echo "missing or empty update notes: ${notes}"; return 1; }
@@ -551,9 +573,10 @@ function apply_update_list() {
         fi
         if [[ "${rel}" == "${APP_NAME}.service" ]]; then
             if [[ "${backup_unit}" -eq 1 && -f "${SYSTEMD_PATH}/${APP_NAME}.service" && -z "${UNIT_BAK:-}" ]]; then
-                UNIT_BAK="${SYSTEMD_PATH}/${APP_NAME}.service.bak_${TIMESTAMP}"
-                echo "备份用户单元 ${SYSTEMD_PATH}/${APP_NAME}.service → ${UNIT_BAK}"
-                cp -f "${SYSTEMD_PATH}/${APP_NAME}.service" "${UNIT_BAK}" || return 1
+                backup="${SYSTEMD_PATH}/${APP_NAME}.service.bak_${TIMESTAMP}"
+                echo "备份用户单元 ${SYSTEMD_PATH}/${APP_NAME}.service → ${backup}"
+                cp -f "${SYSTEMD_PATH}/${APP_NAME}.service" "$backup" || return 1
+                UNIT_BAK="$backup"
             fi
             write_user_unit || return 1
             continue
@@ -590,54 +613,29 @@ function apply_update_list() {
 }
 
 function install() {
-    if [[ -f ${SCRIPT_DIR}/${APP_NAME} ]] && [[ -f ${SCRIPT_DIR}/${APP_NAME}.service ]] && runtime_pkg_ok; then
-        legacy_identity_preflight || exit 1
-        bb_install_prepare_tools || exit 1
-        echo "开始安装 ${APP_NAME}：安装目录 ${APP_DIR}，用户单元 ${SYSTEMD_PATH}/${APP_NAME}.service，用户 ${INSTALL_USER}"
-        owner_mkdir "${APP_DIR}" "${APP_DIR}/logs" "${APP_DIR}/conf" "${APP_DIR}/data"
+    local runtime_rc=0
+    echo "开始安装 ${APP_NAME}：安装目录 ${APP_DIR}，用户单元 ${SYSTEMD_PATH}/${APP_NAME}.service，用户 ${INSTALL_USER}"
+    owner_mkdir "${APP_DIR}" "${APP_DIR}/logs" "${APP_DIR}/conf" "${APP_DIR}/data"
+    snapshot_runtime_currents
+    install_runtimes || runtime_rc=$?
+    if [[ $runtime_rc -ne 0 && $runtime_rc -ne $RESOURCE_NOT_READY_RC ]]; then
+        echo "runtime installation failed; ${APP_NAME} binary/config unchanged"
+        restore_updated_runtimes || echo "runtime restore incomplete" >&2
+        return 1
+    fi
 
-        TIMESTAMP=$(date +"%Y-%m-%d_%H-%M-%S")
-
-        was_active=0
-        if service_active; then
-            was_active=1
-            systemctl_user stop "${APP_NAME}.service"
-        fi
-        snapshot_runtime_currents
-        runtime_rc=0
-        install_runtimes || runtime_rc=$?
-        if [[ ${runtime_rc} -ne 0 && ${runtime_rc} -ne ${RESOURCE_NOT_READY_RC} ]]; then
-            echo "runtime installation failed; ${APP_NAME} binary/config unchanged"
-            if restore_updated_runtimes && [[ ${was_active} -eq 1 ]]; then
-                echo "runtimes restored to the pre-install current; restarting previous service"
-                systemctl_user start "${APP_NAME}.service"
-            elif [[ ${was_active} -eq 1 ]]; then
-                echo "runtime restore incomplete; not starting ${APP_NAME} with mixed runtimes"
-            fi
-            exit 1
-        fi
-
-        if [[ -f "${APP_DIR}/${APP_NAME}" ]]; then
-            echo "备份旧二进制 ${APP_DIR}/${APP_NAME} → ${APP_DIR}/${APP_NAME}.bak_${TIMESTAMP}"
-            mv "${APP_DIR}/${APP_NAME}" "${APP_DIR}/${APP_NAME}.bak_${TIMESTAMP}"
-        fi
-        # 已有 conf/config.yaml 一律保留；没有则不拷贝，留给程序启动时生成。
-        apply_update_list 0 || exit 1
-        if [[ "${HAVE_BOOT_AUTH}" -eq 1 ]]; then
-            echo "enable-linger ${INSTALL_USER}（授权开机未登录自启）"
-            loginctl enable-linger "${INSTALL_USER}"
-        fi
-        systemctl_user daemon-reload
-        systemctl_user enable "${APP_NAME}.service"
-        systemctl_user start "${APP_NAME}.service"
-        print_boot_autostart_note
-        if [[ ${runtime_rc} -eq ${RESOURCE_NOT_READY_RC} ]]; then
-            print_resources_not_ready
-            return ${RESOURCE_NOT_READY_RC}
-        fi
-    else
-        echo "installation file error"
-        exit 1
+    apply_update_list 0
+    if [[ "${HAVE_BOOT_AUTH}" -eq 1 ]]; then
+        echo "enable-linger ${INSTALL_USER}（授权开机未登录自启）"
+        loginctl enable-linger "${INSTALL_USER}"
+    fi
+    systemctl_user daemon-reload
+    systemctl_user enable "${APP_NAME}.service"
+    systemctl_user start "${APP_NAME}.service"
+    print_boot_autostart_note
+    if [[ $runtime_rc -eq $RESOURCE_NOT_READY_RC ]]; then
+        print_resources_not_ready
+        return "$runtime_rc"
     fi
 }
 
@@ -645,89 +643,56 @@ function updateBinary() {
     if [[ "${HAVE_BOOT_AUTH}" -eq 1 ]]; then
         echo "update 不需要 root，也不会为升级去 sudo 或改动 lingering。继续以 ${INSTALL_USER} 更新用户前缀中的二进制和运行时。"
     fi
-    read -p "sure want to update ${APP_NAME} (binary + runtime) [yes/no]：" flag
-    if [ -z $flag ]; then
-        echo "input error" && exit 1
-    elif [ "$flag" = "yes" -o "$flag" = "ye" -o "$flag" = "y" ]; then
-        echo "开始更新 ${APP_NAME}：安装目录 ${APP_DIR}，用户单元 ${SYSTEMD_PATH}/${APP_NAME}.service，用户 ${INSTALL_USER}"
-        runtime_pkg_ok || exit 1
-        legacy_identity_preflight || exit 1
-        bb_install_prepare_tools || exit 1
-        TIMESTAMP=$(date +"%Y-%m-%d_%H-%M-%S")
-        BINARY_BAK=""
-        UNIT_BAK=""
-        systemctl_user stop "${APP_NAME}.service"
-
-        snapshot_runtime_currents
-        runtime_rc=0
-        install_runtimes || runtime_rc=$?
-        if [[ ${runtime_rc} -ne 0 && ${runtime_rc} -ne ${RESOURCE_NOT_READY_RC} ]]; then
-            if restore_updated_runtimes; then
-                restart_previous_if_restored 0 "runtime update failed; runtimes restored, ${APP_NAME} binary unchanged"
-            else
-                restart_previous_if_restored 1 "runtime update failed; runtime restore incomplete, ${APP_NAME} binary unchanged"
-            fi
-            exit 1
-        fi
-
-        if [[ -f "${APP_DIR}/${APP_NAME}" ]]; then
-            BINARY_BAK="${APP_DIR}/${APP_NAME}.bak_${TIMESTAMP}"
-            echo "备份旧二进制 ${APP_DIR}/${APP_NAME} → ${BINARY_BAK}"
-            mv "${APP_DIR}/${APP_NAME}" "${BINARY_BAK}"
-        fi
-        # update 按清单更新必要文件，不动 conf/config.yaml，也不覆盖 runtime/<app>.env。
-        if ! apply_update_list 1; then
-            echo "update list apply failed; restoring previous ${APP_NAME} binary and unit"
-            restore_previous_update ""
-            if restore_updated_runtimes; then
-                restart_previous_if_restored 0 "update list apply failed; previous binary, unit, and runtimes restored"
-            else
-                restart_previous_if_restored 1 "update list apply failed; binary/unit may be restored but runtime restore incomplete"
-            fi
-            exit 1
-        fi
-        if [[ -f "${SCRIPT_DIR}/${APP_NAME}.service" ]]; then
-            systemctl_user daemon-reload
-            if ! systemctl_user restart "${APP_NAME}.service"; then
-                echo "update start failed; restoring previous ${APP_NAME} binary and unit"
-                restore_previous_update ""
-                if restore_updated_runtimes; then
-                    restart_previous_if_restored 0 "previous binary, unit, and runtimes restored"
-                else
-                    restart_previous_if_restored 1 "binary/unit may be restored but runtime restore incomplete"
-                fi
-                exit 1
-            fi
-        fi
-        if [[ ${runtime_rc} -eq ${RESOURCE_NOT_READY_RC} ]]; then
-            print_resources_not_ready
-            return ${RESOURCE_NOT_READY_RC}
-        fi
+    echo "开始更新 ${APP_NAME}：安装目录 ${APP_DIR}，用户单元 ${SYSTEMD_PATH}/${APP_NAME}.service，用户 ${INSTALL_USER}"
+    local runtime_rc=0
+    TIMESTAMP=$(date +"%Y-%m-%d_%H-%M-%S")
+    BINARY_BAK=""
+    UNIT_BAK=""
+    systemctl_user stop "${APP_NAME}.service"
+    snapshot_runtime_currents
+    install_runtimes || runtime_rc=$?
+    if [[ $runtime_rc -ne 0 && $runtime_rc -ne $RESOURCE_NOT_READY_RC ]]; then
+        echo "运行时更新失败，主程序未替换。" >&2
+        restore_previous_update
+        return 1
     fi
+
+    BINARY_BAK="${APP_DIR}/${APP_NAME}.bak_${TIMESTAMP}"
+    echo "备份旧二进制 ${APP_DIR}/${APP_NAME} → ${BINARY_BAK}"
+    if ! mv "${APP_DIR}/${APP_NAME}" "$BINARY_BAK"; then
+        BINARY_BAK=""
+        echo "主程序备份失败。" >&2
+    elif ! apply_update_list 1; then
+        echo "更新清单执行失败。" >&2
+    elif ! systemctl_user daemon-reload || ! systemctl_user restart "${APP_NAME}.service"; then
+        echo "用户单元重载或重启失败。" >&2
+    else
+        if [[ $runtime_rc -eq $RESOURCE_NOT_READY_RC ]]; then
+            print_resources_not_ready
+        fi
+        return "$runtime_rc"
+    fi
+    restore_previous_update
+    return 1
 }
 
 function uninstall() {
-    read -p "sure want to uninstall ${APP_NAME} (including ${RUNTIME_DIR}: venvs and weights) [yes/no]：" flag
-    if [ -z "$flag" ]; then
-        echo "input error" && exit 1
-    elif [ "$flag" = "yes" ] || [ "$flag" = "ye" ] || [ "$flag" = "y" ]; then
-        echo "开始卸载 ${APP_NAME}：将停止并禁用用户级单元 ${SYSTEMD_PATH}/${APP_NAME}.service，并删除安装目录 ${APP_DIR}"
-        if systemctl_user is-active --quiet "${APP_NAME}.service" 2>/dev/null || systemctl_user is-enabled --quiet "${APP_NAME}.service" 2>/dev/null; then
-            systemctl_user disable --now "${APP_NAME}.service" || true
-        fi
-        echo "删除用户单元文件：${SYSTEMD_PATH}/${APP_NAME}.service"
-        rm -f "${SYSTEMD_PATH}/${APP_NAME}.service"
-        systemctl_user daemon-reload || true
-        echo "删除安装目录：${APP_DIR}（程序、数据、日志、runtime 和权重）"
-        rm -rf "${APP_DIR}"
-        echo "uninstall ${APP_NAME} success (program, data, and user unit removed from ${APP_DIR})"
-        if [[ "${HAVE_BOOT_AUTH}" -eq 1 ]]; then
-            echo "disable-linger ${INSTALL_USER}（撤掉开机未登录自启）"
-            loginctl disable-linger "${INSTALL_USER}"
-            echo "已用这次明确授权关闭 lingering（disable-linger ${INSTALL_USER}）。"
-        else
-            print_uninstall_linger_note
-        fi
+    echo "开始卸载 ${APP_NAME}：将停止并禁用用户级单元 ${SYSTEMD_PATH}/${APP_NAME}.service，并删除安装目录 ${APP_DIR}"
+    if systemctl_user is-active --quiet "${APP_NAME}.service" 2>/dev/null || systemctl_user is-enabled --quiet "${APP_NAME}.service" 2>/dev/null; then
+        systemctl_user disable --now "${APP_NAME}.service"
+    fi
+    echo "删除用户单元文件：${SYSTEMD_PATH}/${APP_NAME}.service"
+    rm -f "${SYSTEMD_PATH}/${APP_NAME}.service"
+    systemctl_user daemon-reload
+    echo "删除安装目录：${APP_DIR}（程序、数据、日志、runtime 和权重）"
+    rm -rf "${APP_DIR}"
+    echo "uninstall ${APP_NAME} success (program, data, and user unit removed from ${APP_DIR})"
+    if [[ "${HAVE_BOOT_AUTH}" -eq 1 ]]; then
+        echo "disable-linger ${INSTALL_USER}（撤掉开机未登录自启）"
+        loginctl disable-linger "${INSTALL_USER}"
+        echo "已用这次明确授权关闭 lingering（disable-linger ${INSTALL_USER}）。"
+    else
+        print_uninstall_linger_note
     fi
 }
 
@@ -756,6 +721,7 @@ function rollbackRuntime() {
 }
 
 function status() {
+    bb_install_detect
     echo "install user: ${INSTALL_USER}"
     echo "install dir: ${APP_DIR}"
     echo "user unit: ${SYSTEMD_PATH}/${APP_NAME}.service"
@@ -787,36 +753,57 @@ echo "  3、uninstall ${APP_NAME}"
 echo "  4、rollback ${APP_NAME} runtime"
 echo "  5、status ${APP_NAME}"
 echo "======================================================================"
-read -p "$(echo -e "place choose [1-5]：")" choose
-case $choose in
-1)
-    rc=0
-    install || rc=$?
-    if [[ ${rc} -eq 0 || ${rc} -eq ${RESOURCE_NOT_READY_RC} ]]; then
-        wait
-        clear_install_files
+read -r -p "请选择 [1-5] " choose
+case "$choose" in
+1|2)
+    legacy_identity_preflight
+    bb_install_detect
+    case "$BB_INSTALL_STATE" in
+        installed)
+            if [[ "$choose" == 1 ]]; then
+                echo "已检测到现有安装，将转入菜单 2 更新。"
+            fi
+            bb_install_confirm "确认使用当前包更新 ${APP_NAME} 主程序和运行时并重启服务？" || exit 0
+            ;;
+        absent)
+            if [[ "$choose" == 2 ]]; then
+                echo "请先选择菜单 1 安装 ${APP_NAME}。" >&2
+                exit 1
+            fi
+            ;;
+        *) exit 1 ;;
+    esac
+    runtime_pkg_ok
+    for file in "$APP_NAME" "$APP_NAME.service" "$UPDATE_LIST_NAME" "$UPDATE_NOTES_NAME"; do
+        if [[ ! -f "$SCRIPT_DIR/$file" || ! -s "$SCRIPT_DIR/$file" ]]; then
+            echo "安装包文件缺失或为空：$SCRIPT_DIR/$file" >&2
+            exit 1
+        fi
+    done
+    bb_install_prepare_tools
+    if [[ "$BB_INSTALL_STATE" == installed ]]; then
+        updateBinary
+    else
+        install
     fi
-    exit ${rc}
-    ;;
-2)
-    rc=0
-    updateBinary || rc=$?
-    if [[ ${rc} -eq 0 || ${rc} -eq ${RESOURCE_NOT_READY_RC} ]]; then
-        wait
-        clear_install_files
-    fi
-    exit ${rc}
     ;;
 3)
-    uninstall && wait && clear_install_files
+    bb_install_confirm "确认卸载 ${APP_NAME} 并删除整个 ${APP_DIR}（含配置、数据和权重）？" || exit 0
+    uninstall
     ;;
 4)
     rollbackRuntime
+    exit $?
     ;;
 5)
     status
+    exit $?
     ;;
 *)
     echo "Input error, please try again!"
+    exit 1
     ;;
 esac
+
+# 只有安装、更新或卸载成功才清理本次执行的脚本。
+rm -f -- "${BASH_SOURCE[0]}"
