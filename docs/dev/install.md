@@ -73,7 +73,7 @@ unzip pxdesign_linux_arm64_release_v*.zip && cd pxdesign
 ./install_bioBox.sh
 ```
 
-默认前缀是 `$INSTALL_HOME/.bioBox`（脚本用 `getent passwd` 解析家目录，不用 `$HOME` 当真源），可用 `BIOBOX_PREFIX` 覆盖。单元写到 `~/.config/systemd/user/bioBox.service`（不随应用目录改到 `.bioBox`），安装时把 `ExecStart` / `WorkingDirectory` 写成已解析的绝对路径，用 `systemctl --user` 管理，不写 `User=`。未授权 linger 时，用户级单元只在该用户登录后启动，会话结束会停止。
+默认前缀是 `$INSTALL_HOME/.bioBox`（脚本用 `getent passwd` 解析家目录，不用 `$HOME` 当真源），可用 `BIOBOX_PREFIX` 覆盖。bioBox 固定装用户级 systemd 服务，不装系统级服务。单元写到 `~/.config/systemd/user/bioBox.service`（不随应用目录改到 `.bioBox`，不写 `/etc/systemd/system`），安装时把 `ExecStart` / `WorkingDirectory` 写成已解析的绝对路径，用 `systemctl --user` 管理，不写 `User=`，`WantedBy=default.target`。未授权 linger 时，用户级单元只在该用户登录后启动，会话结束会停止。
 
 开机未登录自启需要一次明确授权（脚本不会在没有授权时偷偷 sudo）：
 
@@ -81,7 +81,7 @@ unzip pxdesign_linux_arm64_release_v*.zip && cd pxdesign
 sudo loginctl enable-linger "$USER"
 ```
 
-授权一次即可。也可以在安装时用该普通用户执行 `sudo ./install_bioBox.sh`：脚本取 `SUDO_USER` 作为属主，家目录、安装前缀、用户单元都落在该用户下，Python/uv 仍以该用户运行，并在这次授权下 `enable-linger`。sudo 只用于这次授权，不把文件写到 `/root`，也不把默认改成向 `/etc/systemd/system` 写系统单元。纯 root 且没有有效 `SUDO_USER` 会被拒绝。不要用 `User=root`。
+授权一次即可。也可以在安装时用该普通用户执行 `sudo ./install_bioBox.sh`：脚本取 `SUDO_USER` 作为属主，家目录、安装前缀、用户单元都落在该用户下，Python/uv 仍以该用户运行，并在这次授权下 `enable-linger`。sudo 只用于这次授权，不把文件写到 `/root`，也不改装系统级服务、不向 `/etc/systemd/system` 写单元。纯 root 且没有有效 `SUDO_USER` 会被拒绝。不要用 `User=root`。
 
 | 菜单 | 作用 |
 |------|------|
@@ -90,6 +90,16 @@ sudo loginctl enable-linger "$USER"
 | 3 uninstall | 卸程序、数据、用户单元，不需要 root。只有要撤掉开机自启时才再要一次明确授权（`sudo loginctl disable-linger <用户>`）。若卸载时未授权撤 linger，不会把「留下 linger、单元已删」说成开机自启已完全清除。 |
 | 4 rollback | 运行时回退到 `previous` |
 | 5 status | 查看安装前缀、用户单元、linger 状态和运行时 |
+
+查看服务状态：
+
+```bash
+# 普通用户
+systemctl --user status bioBox --no-pager
+
+# root 跨用户查看
+systemctl --machine=<user>@.host --user status bioBox --no-pager
+```
 
 以下路径均相对于安装前缀（默认 `$INSTALL_HOME/.bioBox`），用户单元除外：
 
@@ -118,7 +128,7 @@ sudo loginctl enable-linger "$USER"
 
 ## 用户单元与开机自启
 
-- 默认只写用户级 systemd 单元，用 `systemctl --user`。单元里的 `ExecStart` / `WorkingDirectory` 在安装时写成已解析的绝对路径，不写 `User=`。
+- 固定只装用户级 systemd 服务，不装系统级服务，用 `systemctl --user`。单元里的 `ExecStart` / `WorkingDirectory` 在安装时写成已解析的绝对路径，不写 `User=`。
 - 未授权 linger 时，用户级单元只在该用户登录后启动，会话结束会停。
 - 开机未登录自启需要一次明确授权：`sudo loginctl enable-linger <普通用户>`。仅当本脚本以 sudo（带 `SUDO_USER`）执行「安装」时才启用 linger；脚本不会在没有授权时偷偷 sudo。
 - 升级不需要 root，只用 `systemctl --user` 重启，也不改 lingering。

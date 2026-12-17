@@ -168,7 +168,7 @@ function print_boot_autostart_note() {
     echo "单元里的 ExecStart / WorkingDirectory 已写成该普通用户下的绝对路径：${APP_DIR}"
     if [[ "${linger}" == "yes" ]]; then
         echo "当前已对该用户开启 lingering。这次授权只需一次：之后机器断电再开机，用户级单元也会在未登录时拉起服务，不必再授权。"
-        echo "默认仍然只使用用户级单元，不会改成写 /etc/systemd/system。"
+        echo "bioBox 固定使用用户级单元，不装系统级服务，不会改成写 /etc/systemd/system。"
     else
         echo "用户级单元默认只在 ${INSTALL_USER} 登录后启动，会话结束会停止。开机未登录自启不是用户级单元的默认能力，当前也尚未安排。"
         echo "若要开机（包括断电再开机）未登录即可用，需要一次明确授权（本脚本不会在没有授权时自行 sudo）："
@@ -760,6 +760,11 @@ function status() {
     echo "install dir: ${APP_DIR}"
     echo "user unit: ${SYSTEMD_PATH}/${APP_NAME}.service"
     systemctl_user is-active "${APP_NAME}.service" || true
+    if [[ "$(id -u)" -eq 0 ]]; then
+        echo "service status: systemctl --machine=${INSTALL_USER}@.host --user status ${APP_NAME} --no-pager"
+    else
+        echo "service status: systemctl --user status ${APP_NAME} --no-pager"
+    fi
     local linger
     linger=$(linger_state)
     if [[ "${linger}" == "yes" ]]; then
