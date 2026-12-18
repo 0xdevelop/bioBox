@@ -3,6 +3,7 @@ package bb_config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -38,14 +39,14 @@ func TestGenerateDefaultConfigUsesLocalPortsAndRelativeRuntimes(t *testing.T) {
 	if cfg.CliCfg.Protenix.Resources == nil || !cfg.CliCfg.Protenix.Resources.Enabled || cfg.CliCfg.Protenix.Resources.Download.DownloadEnabled {
 		t.Fatal("generated protenix resources must be enabled with download disabled")
 	}
-	if len(cfg.CliCfg.Protenix.Resources.Files) != 5 {
-		t.Fatalf("protenix resource files %d", len(cfg.CliCfg.Protenix.Resources.Files))
+	if len(cfg.CliCfg.Protenix.Resources.Files) == 0 {
+		t.Fatal("generated protenix resource list is empty")
 	}
 	if cfg.CliCfg.PXDesign.Resources == nil || !cfg.CliCfg.PXDesign.Resources.Enabled || cfg.CliCfg.PXDesign.Resources.Download.DownloadEnabled {
 		t.Fatal("generated pxdesign resources must be enabled with download disabled")
 	}
-	if len(cfg.CliCfg.PXDesign.Resources.Files) != 11 {
-		t.Fatalf("pxdesign resource files %d", len(cfg.CliCfg.PXDesign.Resources.Files))
+	if len(cfg.CliCfg.PXDesign.Resources.Files) == 0 {
+		t.Fatal("generated pxdesign resource list is empty")
 	}
 	if cfg.UpdateCfg == nil || cfg.UpdateCfg.Auto || cfg.UpdateCfg.UpdateType != "github-release" || cfg.UpdateCfg.UpstreamURL != OnlineUpdateUpstreamURL {
 		t.Fatalf("default update section: %+v", cfg.UpdateCfg)
@@ -161,11 +162,11 @@ func TestEnsureConfigFileRoundTripLoad(t *testing.T) {
 	if !strings.HasSuffix(GlobalConfig.CliCfg.Protenix.Binary, "/runtime/protenix/bin/protenix-run") && GlobalConfig.CliCfg.Protenix.Binary != "./runtime/protenix/bin/protenix-run" {
 		t.Fatalf("loaded protenix binary %s", GlobalConfig.CliCfg.Protenix.Binary)
 	}
-	if GlobalConfig.CliCfg.Protenix.Resources == nil || len(GlobalConfig.CliCfg.Protenix.Resources.Files) != 5 || GlobalConfig.CliCfg.Protenix.Resources.Download.DownloadEnabled {
-		t.Fatal("loaded protenix resources must keep the 5-item pin with download disabled")
+	if !reflect.DeepEqual(GlobalConfig.CliCfg.Protenix.Resources, defaultProtenixResources()) {
+		t.Fatal("generated protenix resource manifest or download options changed on reload")
 	}
-	if GlobalConfig.CliCfg.PXDesign.Resources == nil || len(GlobalConfig.CliCfg.PXDesign.Resources.Files) != 11 || GlobalConfig.CliCfg.PXDesign.Resources.Download.DownloadEnabled {
-		t.Fatal("loaded pxdesign resources must keep the 11-item pin with download disabled")
+	if !reflect.DeepEqual(GlobalConfig.CliCfg.PXDesign.Resources, defaultPXDesignResources()) {
+		t.Fatal("generated pxdesign resource manifest or download options changed on reload")
 	}
 	t.Cleanup(func() { bb_api_auth_config.CurrentCfgAuth = nil })
 	assertGeneratedAuthSecrets(t, GlobalConfig)

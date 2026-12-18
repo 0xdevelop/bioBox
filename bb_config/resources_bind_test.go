@@ -111,8 +111,8 @@ func TestBindResourceSetsUsesExplicitEnvAndDoesNotReportUnsupported(t *testing.T
 		if strings.Contains(errBuf.String(), "inspect configured manifest/integrity") {
 			t.Fatalf("%s still used the vague unsupported message: %s", id, errBuf.String())
 		}
-		if len(snap.Missing) == 0 {
-			t.Fatalf("%s missing paths not reported", id)
+		if len(snap.Missing) == 0 || len(snap.Missing) != len(sets[id].Files) {
+			t.Fatalf("%s empty directory: missing %d of %d configured files", id, len(snap.Missing), len(sets[id].Files))
 		}
 	}
 

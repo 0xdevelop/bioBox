@@ -20,9 +20,11 @@ Protenix 与 PXDesign 的依赖、包装入口和安装脚本在 `bb_suites/`。
 
 ## 资源准备入口
 
-资源准备是同一套 `bb_resource` / `bb_runtime_resource` 环节，既可独立调用，也可被安装脚本或运行中的服务组合调用。不要靠“当前正好是解压包里的 bioBox 二进制目录”去猜根。
+安装脚本调用包内的 `bioBox resource` 子命令。`status`、`prepare` 通过 `bb_resource.RunCLI` 使用 Go 控制器，`verify` 还会核对运行时版本和绑定。管理 API 的 `resource.status` 和异步 `resource.prepare` 直接调用同一个控制器。实际传输由 bioBox 的 Go 代码处理，没有执行 `bytedance/Protenix` 或 `bytedance/PXDesign` 仓库的下载脚本。
 
-独立或组合调用同一入口：
+首次生成配置时，`bb_config/default_resources.go` 提供资源 ID、大小、摘要及可用地址。`bb_runtime_resource/contract.go` 规定当前受支持版本的必需项和路径。`scripts/update_upstreams.sh` 同步子模块和构建配置，尚未联动资源清单。已有安装保留 `conf/config.yaml`。升级时要分别核对新版本要求和存量配置。
+
+以 Protenix 为例，PXDesign 对应的集合 ID 为 `pxdesign.preview`。第二条命令需要配置允许下载，并且操作人已确认当前清单。
 
 ```bash
 bioBox resource --root <产品前缀> --env-file <已替换 @PREFIX@ 的 runtime env> status protenix.v1
@@ -31,5 +33,6 @@ bioBox resource --root <产品前缀> --env-file <env> prepare protenix.v1 --con
 
 - `--root`（或 `BIOBOX_PREFIX`）：产品/安装前缀。`conf/config.yaml` 和 `data/resource_state/` 写在这里，不写到解压包目录。缺省仍是可执行文件目录（已安装的 `~/.bioBox/bioBox` 正好就是前缀）。
 - `--env-file`（或 `PROTENIX_ENV_FILE` / `PXDESIGN_ENV_FILE`）：已经替换过 `@PREFIX@` 的 runtime env。不传时，只要 `<root>/runtime/<app>/conf/<app>.env` 存在就读它（由 `--root` 决定，不跟协调器二进制目录走）。若读到仍含 `@PREFIX@` 的模板，状态是 `misconfigured`，不会再收成 `unsupported`。
-- `status` 是只读 check；`prepare` 在文件已就绪时直接成功，失败后可原样重跑。默认关闭自动下载：缺文件时状态是 `download_disabled`，会列出应放置的 pin 路径，以及如何打开下载并 `--confirm`。PXDesign 对称，集合 ID 为 `pxdesign.preview`。
-- 安装脚本组合调用上述入口。资源未就绪（`download_disabled` / `misconfigured` / `awaiting_confirmation`）时，`prepare_runtime_<suite>.sh` 与独立 `install_<app>.sh` 以退出码 10 结束该版本的运行环境准备（不切换 `current`，已写配置保留），不把这一步当成可推理。整合包 `install_bioBox.sh` 收到退出码 10 后继续写入日常 API 服务（二进制与用户单元），并打印同一套接续命令；不要为此把默认下载打开。
+- `status` 按当前绑定清单查本机文件。`missing` 列出当前缺失路径，历史传输进度只反映最后一次记录。文件存在但完整性校验失败会报错。直接运行 CLI 时，标准输出保留 JSON，标准错误显示给操作人的提示。
+- `prepare` 先查状态，文件已就绪就返回成功。缺项且下载关闭时返回 `download_disabled`，不会询问或读取输入。已允许下载时，只有交互终端会询问，未确认时不下载。确认只对当前清单生效。
+- 安装脚本对每个需要准备的套件调用一次 `prepare`，只显示提示和错误。下载关闭、配置不完整（`misconfigured`）或等待确认（`awaiting_confirmation`）时，套件安装返回 `10`，保留配置和原有 `current`。整合包继续安装用户服务，最后列出这些套件的查询命令。

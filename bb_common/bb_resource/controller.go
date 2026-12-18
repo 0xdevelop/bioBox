@@ -117,15 +117,16 @@ func (c Controller) Status(ctx context.Context, id string) (Snapshot, error) {
 		}
 		switch snapshot.State {
 		case "preparing", "downloading", "verifying", "archive_downloading", "archive_verifying", "archive_ready", "extracting":
-			missing := false
+			// 进度取最后一次记录，缺项只按本次检查的文件系统状态返回。
+			snapshot.Missing = nil
 			for _, f := range cfg.Files {
 				if _, err := os.Stat(f.Path); os.IsNotExist(err) {
-					missing = true
+					snapshot.Missing = append(snapshot.Missing, f.Path)
 				} else if err != nil {
 					return s, err
 				}
 			}
-			if missing {
+			if len(snapshot.Missing) > 0 && cfg.Download.DownloadEnabled {
 				snapshot.Set = id
 				return snapshot, nil
 			}
@@ -171,6 +172,7 @@ func (c Controller) Status(ctx context.Context, id string) (Snapshot, error) {
 		if saved.State == "ready" {
 			return s, nil
 		}
+		saved.Missing = s.Missing
 		return saved, nil
 	} else if !os.IsNotExist(e) {
 		return s, e

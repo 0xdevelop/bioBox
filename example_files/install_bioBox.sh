@@ -302,7 +302,8 @@ function restore_previous_update() {
 # 安装或升级运行时。已有 conf/<app>.env 一律保留，不备份后覆盖。
 # 推理资源未就绪（退出码 10）不中止另一套件，也不阻止后续写入 API 二进制与用户单元。
 function install_runtimes() {
-    local app rc=0 pending=0
+    local app rc=0
+    BB_INSTALL_PENDING_APPS=()
     owner_mkdir "${RUNTIME_DIR}" || return 1
     for app in "${RUNTIME_APPS[@]}"; do
         rc=0
@@ -312,39 +313,37 @@ function install_runtimes() {
             runtime_cmd "${app}" install || rc=$?
         fi
         if [[ ${rc} -eq ${RESOURCE_NOT_READY_RC} ]]; then
-            echo "${app}: 推理资源未就绪（rc=${RESOURCE_NOT_READY_RC}），继续安装其余运行时与 API 服务"
-            pending=1
+            BB_INSTALL_PENDING_APPS+=("$app")
         elif [[ ${rc} -ne 0 ]]; then
             return ${rc}
         fi
     done
-    if [[ ${pending} -eq 1 ]]; then
+    if (( ${#BB_INSTALL_PENDING_APPS[@]} )); then
         return ${RESOURCE_NOT_READY_RC}
     fi
     return 0
 }
 
 function print_resources_not_ready() {
-    local native="${APP_DIR}/${APP_NAME}"
-    [[ -x "${native}" ]] || native="${SCRIPT_DIR}/${APP_NAME}"
     echo
-    echo "日常 API 服务已写入：二进制 ${APP_DIR}/${APP_NAME}，用户单元 ${SYSTEMD_PATH}/${APP_NAME}.service"
-    echo "推理资源未就绪，不能当作下载即用或可推理。默认仍关闭自动下载。"
-    echo "资源准备仍是同一入口，失败后可原样重跑；或将已 pin 的文件放到 status 列出的路径："
+    if service_active; then
+        echo "用户级服务 ${APP_NAME}.service 正在运行。"
+    else
+        echo "未确认 ${APP_NAME}.service 正在运行，请用菜单 5 查看状态。"
+    fi
+    echo "以下套件的本次运行时安装未完成（退出码 ${RESOURCE_NOT_READY_RC}）。"
+    echo "可用以下命令查看缺失文件或配置问题。"
     local app envf set_id
-    for app in "${RUNTIME_APPS[@]}"; do
+    for app in "${BB_INSTALL_PENDING_APPS[@]}"; do
         envf="${RUNTIME_DIR}/${app}/conf/${app}.env"
         if [[ "${app}" == "protenix" ]]; then
             set_id="protenix.v1"
         else
             set_id="pxdesign.preview"
         fi
-        echo "  ${native} resource --root ${APP_DIR} --env-file ${envf} status ${set_id}"
-        echo "  ${native} resource --root ${APP_DIR} --env-file ${envf} prepare ${set_id} --confirm <status 返回的 token>"
-        if [[ -x "${native}" && -f "${envf}" ]]; then
-            as_owner "${native}" resource --root "${APP_DIR}" --env-file "${envf}" status "${set_id}" || true
-        fi
+        printf '  %q resource --root %q --env-file %q status %q\n' "${APP_DIR}/${APP_NAME}" "${APP_DIR}" "$envf" "$set_id"
     done
+    echo "请保留解压目录。处理完上述问题后，重新运行安装脚本，选择 2 更新。"
 }
 
 function check_legacy_path() {

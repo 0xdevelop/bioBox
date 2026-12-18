@@ -39,7 +39,6 @@ export CUDA_HOME="${CUDA_HOME:-/usr/local/cuda-13.0}"
 VENV="${PREFIX}/venv"
 LOG_DIR="${PREFIX}/logs"
 TAG="[prepare_runtime_pxdesign]"
-RESOURCE_NOT_READY_RC=10
 
 die() { echo "${TAG} FAIL: $*" >&2; exit 1; }
 
@@ -131,95 +130,8 @@ case "${SRC_MODE}" in copy|git) ;; *) die "invalid PXDESIGN_SRC_MODE: ${SRC_MODE
 DATA="${PXDESIGN_DATA:-${PREFIX}}"
 if [[ -n "${WEIGHTS_REUSE_FROM:-}" ]]; then die "WEIGHTS_REUSE_FROM is retired for managed preparation; configure existing paths or a directory symlink (no copy)"; fi
 
-resource_state_from_json() {
-  local f="$1"
-  [[ -s "${f}" ]] || return 0
-  sed -n 's/.*"state":"\([^"]*\)".*/\1/p' "${f}" | head -n1
-}
-
-resources_not_ready_exit() {
-  local set_id="$1" state="$2" native="$3"
-  local root="${BIOBOX_PREFIX:-<product-prefix>}"
-  local env_file="${ENV_FILE:-}"
-  if [[ -z "${env_file}" ]]; then
-    case "${set_id}" in
-      protenix.*) env_file="${PROTENIX_ENV_FILE:-}" ;;
-      pxdesign.*) env_file="${PXDESIGN_ENV_FILE:-}" ;;
-    esac
-  fi
-  echo "${TAG} resources not ready: ${set_id} state=${state}"
-  echo "${TAG} 推理资源未就绪，不能当作可推理；此步可原样重跑，不启动 Python CLI。"
-  echo "${TAG} 接续："
-  echo "${TAG}   ${native} resource --root ${root} --env-file ${env_file:-<substituted-env>} status ${set_id}"
-  echo "${TAG}   ${native} resource --root ${root} --env-file ${env_file:-<substituted-env>} prepare ${set_id} --confirm <status token>"
-  echo "${TAG} 或将已 pin 的文件放到 status 列出的路径。默认关闭自动下载，不要把 DownloadEnabled 打开当成本步成功。"
-  exit "${RESOURCE_NOT_READY_RC}"
-}
-
-prepare_managed_resources() {
-  local set_id="$1"
-  local native="${ROOT}/../../bioBox"
-  [[ -x "${native}" ]] || die "integrated native resource coordinator missing; no weight download attempted"
-  local args=(resource)
-  if [[ -n "${BIOBOX_PREFIX:-}" ]]; then
-    args+=(--root "${BIOBOX_PREFIX}")
-  fi
-  local env_file="${ENV_FILE:-}"
-  if [[ -z "${env_file}" ]]; then
-    case "${set_id}" in
-      protenix.*) env_file="${PROTENIX_ENV_FILE:-}" ;;
-      pxdesign.*) env_file="${PXDESIGN_ENV_FILE:-}" ;;
-    esac
-  fi
-  if [[ -n "${env_file}" && -f "${env_file}" ]]; then
-    args+=(--env-file "${env_file}")
-  fi
-  mkdir -p "${LOG_DIR}"
-  local status_rc=0
-  "${native}" "${args[@]}" status "${set_id}" > "${LOG_DIR}/resource_status.json" 2> "${LOG_DIR}/resource_status.err" || status_rc=$?
-  if [[ -s "${LOG_DIR}/resource_status.err" ]]; then
-    cat "${LOG_DIR}/resource_status.err" >&2
-  fi
-  if [[ -s "${LOG_DIR}/resource_status.json" ]]; then
-    cat "${LOG_DIR}/resource_status.json"
-  fi
-  if [[ ${status_rc} -eq 0 ]] && grep -q '"state":"ready"' "${LOG_DIR}/resource_status.json" 2>/dev/null; then
-    echo "${TAG} resources already ready: ${set_id}"
-    return 0
-  fi
-  local state
-  state="$(resource_state_from_json "${LOG_DIR}/resource_status.json")"
-  if [[ ${status_rc} -ne 0 ]]; then
-    case "${state}" in
-      download_disabled|misconfigured|awaiting_confirmation)
-        resources_not_ready_exit "${set_id}" "${state}" "${native}"
-        ;;
-    esac
-    die "resource check failed for ${set_id} (rc=${status_rc} state=${state:-unknown}); pin the printed files or pass a substituted --env-file / PROTENIX_ENV_FILE / PXDESIGN_ENV_FILE. no Python CLI started"
-  fi
-  local prepare_rc=0
-  "${native}" "${args[@]}" prepare "${set_id}" > "${LOG_DIR}/resource_prepare.json" 2> "${LOG_DIR}/resource_prepare.err" || prepare_rc=$?
-  if [[ -s "${LOG_DIR}/resource_prepare.err" ]]; then
-    cat "${LOG_DIR}/resource_prepare.err" >&2
-  fi
-  if [[ -s "${LOG_DIR}/resource_prepare.json" ]]; then
-    cat "${LOG_DIR}/resource_prepare.json"
-  fi
-  if [[ ${prepare_rc} -eq 0 ]]; then
-    return 0
-  fi
-  state="$(resource_state_from_json "${LOG_DIR}/resource_prepare.json")"
-  [[ -n "${state}" ]] || state="$(resource_state_from_json "${LOG_DIR}/resource_status.json")"
-  case "${state}" in
-    download_disabled|misconfigured|awaiting_confirmation)
-      resources_not_ready_exit "${set_id}" "${state}" "${native}"
-      ;;
-  esac
-  die "resources not ready for ${set_id} (rc=${prepare_rc} state=${state:-unknown}); place already-pinned files at the printed paths, or enable download in conf/config.yaml and rerun with --confirm. this step is rerunnable. no Python CLI started"
-}
-
 if [[ "${SKIP_WEIGHTS:-0}" != 1 ]]; then
-  prepare_managed_resources pxdesign.preview
+  bb_runtime_prepare_resources "${ROOT}/../../bioBox" pxdesign.preview "${BIOBOX_PREFIX:-}" "${PXDESIGN_ENV_FILE:-}"
 fi
 ENV_FILE="${PXDESIGN_ENV_FILE:-${PREFIX}/conf/pxdesign.env}"
 if [[ -f "${ENV_FILE}" ]]; then

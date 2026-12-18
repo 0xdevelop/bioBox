@@ -67,7 +67,7 @@ bb_prepare_runtime_release() {
   if [[ ${rc} -ne 0 ]]; then
     rm -rf "${rel}"
     if [[ ${rc} -eq ${RESOURCE_NOT_READY_RC} ]]; then
-      say "资源未就绪（rc=${RESOURCE_NOT_READY_RC}），已删除半成品版本目录；当前版本未改动，配置保留。可重跑 install，或单独 resource status/prepare/--confirm 接续。"
+      say "资源未就绪，已清理本次临时版本。原有版本和配置保留。"
       exit "${RESOURCE_NOT_READY_RC}"
     fi
     die "版本 ${id} 运行环境准备失败（rc=${rc}），已删除半成品；当前版本未改动"

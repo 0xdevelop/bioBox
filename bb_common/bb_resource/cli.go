@@ -52,8 +52,8 @@ func RunCLI(ctx context.Context, c Controller, args []string, in io.Reader, out,
 		}
 		return 0
 	}
-	if token == "" && interactive {
-		fmt.Fprintf(stderr, "Resource set %s is missing. Download this exact configured set? [yes/no] ", id)
+	if token == "" && interactive && status.State != "download_disabled" {
+		fmt.Fprintf(stderr, "资源集 %s 未就绪，是否下载当前配置指定的资源？[yes/no] ", id)
 		line, e := readConsent(ctx, in)
 		if e != nil && e != io.EOF {
 			if ctx.Err() != nil {
@@ -66,8 +66,17 @@ func RunCLI(ctx context.Context, c Controller, args []string, in io.Reader, out,
 		}
 	}
 	if token == "" {
-		json.NewEncoder(out).Encode(status)
-		fmt.Fprintln(stderr, FormatNotReady(status))
+		if err := json.NewEncoder(out).Encode(status); err != nil {
+			return 1
+		}
+		switch status.State {
+		case "download_disabled":
+			fmt.Fprintf(stderr, "资源集 %s 缺少 %d 项，下载已关闭。\n", id, len(status.Missing))
+		case "awaiting_confirmation":
+			fmt.Fprintf(stderr, "资源集 %s 未获下载确认，未开始下载。\n", id)
+		default:
+			fmt.Fprintln(stderr, FormatNotReady(status))
+		}
 		return 3
 	}
 	// Observable bytes are streamed on stderr, never inference task progress.

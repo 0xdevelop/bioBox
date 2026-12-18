@@ -23,9 +23,8 @@ func FormatNotReady(s Snapshot) string {
 		return "resource set is misconfigured; inspect the runtime env and manifest"
 	case "download_disabled":
 		var b strings.Builder
-		b.WriteString("download is disabled (the product default). Place already-pinned files at the paths below, or set cli_cfg.<app>.resources.download.download_enabled in conf/config.yaml and run: resource prepare ")
 		b.WriteString(s.Set)
-		b.WriteString(" --confirm <confirmation_token>")
+		b.WriteString(": download is disabled. 请核对下列本地文件。")
 		if len(s.Missing) > 0 {
 			b.WriteString("\nmissing:")
 			for _, p := range s.Missing {

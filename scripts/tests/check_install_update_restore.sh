@@ -843,6 +843,11 @@ touch "$app/runtime/protenix/not-ready"
 echo preset > "$app/conf/config.yaml"
 run_install resource_pending
 [[ $(cat "$out/resource_pending/installer.rc") == 10 ]] || fail "pending resources not reported"
+log="$out/resource_pending/installer.log"
+[[ $(grep -c ' status protenix\.v1$' "$log") == 1 ]] || fail "expected one status command for the pending suite"
+if grep -Eq ' status pxdesign\.preview|--confirm|confirmation_token' "$log"; then
+  fail "pending summary included another suite or download confirmation"
+fi
 grep -qx preset "$app/conf/config.yaml" || fail "preconfigured file changed"
 bb_test_install_cleanup resource_pending retained
 
