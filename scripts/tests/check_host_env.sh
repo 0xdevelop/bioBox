@@ -28,14 +28,13 @@ if [[ -f /etc/nsswitch.conf ]]; then
 else
   printf 'passwd: files\ngroup: files\n' > "${out}/etc/nsswitch.conf"
 fi
-if [[ -f /etc/os-release ]]; then
-  cp /etc/os-release "${out}/etc/os-release"
-fi
+printf 'ID=ubuntu\nVERSION_ID="24.04"\n' > "$out/etc/os-release"
 cat > "${out}/bin/uv" <<'UVSTUB'
 #!/bin/bash
 if [[ "${1:-}" == "--version" ]]; then echo "uv 0.0.0-fixture"; exit 0; fi
 if [[ "${1:-}" == "python" && "${2:-}" == "find" && "${3:-}" == "3.14" ]]; then
   [[ "${UV_OFFLINE:-}" == 1 && "${UV_PYTHON_DOWNLOADS:-}" == never ]] || exit 1
+  [[ ! -f "$HOME/no-python" ]] || exit 1
   echo "${UV_PYTHON_INSTALL_DIR:-/tmp}/python-3.14"
   exit 0
 fi
@@ -43,12 +42,17 @@ exit 0
 UVSTUB
 cat > "${out}/bin/nvidia-smi" <<'SMISTUB'
 #!/bin/bash
-[[ "${1:-}" == "-L" ]] && echo "GPU 0: NVIDIA Testdevice (UUID: GPU-fixture)"
-exit 0
+[[ "${1:-}" == "-L" ]] || exit 2
+case "${BB_TEST_SMI:-ok}" in
+  ok) echo "GPU 0: NVIDIA Testdevice (UUID: GPU-fixture)" ;;
+  empty) echo "No devices were found" ;;
+  mismatch) echo "Failed to initialize NVML: Driver/library version mismatch (GPU-fixture)" >&2; exit 255 ;;
+  *) echo "GPU 0: GPU-fixture private-prefix" >&2; exit "$BB_TEST_SMI" ;;
+esac
 SMISTUB
 cat > "${out}/cuda/bin/nvcc" <<'NVCCSTUB'
 #!/bin/bash
-echo "Cuda compilation tools, release 13.0, V13.0.0"
+echo "Cuda compilation tools, release ${BB_TEST_CUDA:-13.0}, V13.0.0"
 exit 0
 NVCCSTUB
 chmod a+x "${out}/bin/uv" "${out}/bin/nvidia-smi" "${out}/cuda/bin/nvcc"
@@ -56,7 +60,11 @@ chmod a+x "${out}/bin/uv" "${out}/bin/nvidia-smi" "${out}/cuda/bin/nvcc"
 mkdir -p "$out/portable"
 cat > "$out/portable/uname" <<'STUB'
 #!/bin/bash
-case "$1" in -s) echo Linux ;; -m) echo x86_64 ;; *) exit 1 ;; esac
+case "$1" in -s) echo Linux ;; -m) echo "${BB_TEST_MACHINE:-x86_64}" ;; -r) echo fixture-kernel ;; *) exit 1 ;; esac
+STUB
+cat > "$out/portable/modinfo" <<'STUB'
+#!/bin/bash
+[[ "$*" == "-k fixture-kernel nvidia" && -f "$HOME/module" ]]
 STUB
 cat > "$out/portable/curl" <<'STUB'
 #!/bin/bash
@@ -79,11 +87,80 @@ if bb_test_host_fixture "$SRC" install >"$out/obsolete" 2>&1; then
 else
   [[ $? == 2 ]] || fail 'old install mode must return 2'
 fi
-printf '#!/bin/bash\nexit 1\n' >"$out/portable/nvidia-smi"
+touch "$out/home/no-python"
+if bb_test_host_fixture "$SRC" check >"$out/python" 2>&1; then
+  fail 'missing Python should fail the standalone check'
+fi
+grep -q 'Python 3.14 unavailable' "$out/python" || fail 'missed missing Python'
+grep -q '已找到 uv' "$out/python" || fail 'did not explain uv reuse'
+grep -q '可继续运行安装脚本' "$out/python" || fail 'did not distinguish user tools from system requirements'
+if grep -Eq 'docs.astral.sh|DGX Dashboard|ubuntu-drivers' "$out/python"; then
+  fail 'missing Python should not suggest reinstalling uv or drivers'
+fi
+
+bb_test_host_failure() {
+  local machine=$1 platform=$2 smi=$3 cuda=$4 expected=$5 rc=0
+  bb_test_host_fixture -c '
+    source "$1"
+    export BB_TEST_MACHINE="$3" BB_TEST_SMI="$5" BB_TEST_CUDA="$6"
+    map_product_arch
+    bb_host_detect_system "$2"
+    [[ "$BB_HOST_PLATFORM" == "$4" ]] || exit 90
+    bb_host_check_system
+  ' _ "$SRC" "$out" "$machine" "$platform" "$smi" "$cuda" >"$out/failure" 2>&1 || rc=$?
+  [[ "$rc" == 1 ]] || fail "$machine $platform smi=$smi cuda=$cuda returned $rc"
+  grep -Fq "$expected" "$out/failure" || fail "missing $expected in $platform guidance"
+  if grep -Eq 'sudo |apt(-get)? install|ubuntu-drivers install|nvidia-driver-|cuda-keyring|cuda-toolkit-|GPU-fixture|private-prefix' "$out/failure"; then
+    fail "$platform suggested installation or printed private data"
+  fi
+}
+
+mkdir -p "$out/sys/class/dmi/id" "$out/proc/device-tree"
+echo NVIDIA_DGX_Spark > "$out/sys/class/dmi/id/product_name"
+touch "$out/etc/dgx-release"
+bb_test_host_failure aarch64 dgx-spark 4 13.0 '当前用户无权访问'
+if grep -Eq 'DGX Dashboard|ubuntu-drivers' "$out/failure"; then fail 'suggested an update for a permission issue'; fi
+bb_test_host_failure aarch64 dgx-spark 9 13.0 'modinfo 未查到'
+grep -q 'DGX Dashboard' "$out/failure" || fail 'missing Spark update guide'
+if grep -Eq 'ubuntu-drivers|SBSA|CUDA_HOME|x86_64' "$out/failure"; then
+  fail 'Spark driver failure included unrelated advice'
+fi
+touch "$out/home/module"
+bb_test_host_failure aarch64 dgx-spark 9 12.0 '当前内核有 nvidia 模块'
+[[ "$(grep -c 'DGX Dashboard' "$out/failure")" == 1 ]] || fail 'expected one Spark update guide'
+grep -q 'CUDA_HOME' "$out/failure" || fail 'missing CUDA diagnostic'
+if grep -Eq 'ubuntu-drivers|SBSA|x86_64' "$out/failure"; then fail 'mixed platform guidance'; fi
+echo 'Generic ARM64' > "$out/sys/class/dmi/id/product_name"
+printf 'NVIDIA DGX Spark\0' > "$out/proc/device-tree/model"
+bb_test_host_failure arm64 dgx-spark ok 12.0 'DGX Dashboard'
+printf 'Generic ARM64\0' > "$out/proc/device-tree/model"
+bb_test_host_failure aarch64 dgx-os mismatch 13.0 'NVML 用户态库与已加载的驱动版本不一致'
+if grep -Eq 'DGX Spark|ubuntu-drivers' "$out/failure"; then fail 'assumed Spark from DGX OS'; fi
+mv "$out/etc/dgx-release" "$out/empty/"
+bb_test_host_failure aarch64 ubuntu 12 12.0 '无法找到或加载 NVML'
+grep -q 'SBSA' "$out/failure" || fail 'missing ARM64 CUDA guidance'
+if grep -Eq 'DGX|x86_64' "$out/failure"; then fail 'assumed Spark or x86 on ARM64'; fi
+bb_test_host_failure x86_64 ubuntu empty 12.0 '未列出 GPU'
+grep -q 'ubuntu-drivers list' "$out/failure" || fail 'missing Ubuntu driver lookup'
+grep -q 'x86_64' "$out/failure" || fail 'missing x86_64 CUDA guidance'
+if grep -Eq 'DGX|SBSA' "$out/failure"; then fail 'ARM64 guidance on x86'; fi
+bb_test_host_failure x86_64 ubuntu ok 12.0 'CUDA_HOME'
+if grep -q 'ubuntu-drivers' "$out/failure"; then fail 'CUDA failure suggested driver change'; fi
+mv "$out/etc/os-release" "$out/empty/"
+bb_test_host_failure aarch64 linux 255 13.0 'nvidia-smi -L 返回 255'
+grep -q 'docs.nvidia.com/datacenter' "$out/failure" || fail 'missing distribution-neutral driver guide'
+if grep -Eq 'ubuntu-drivers|DGX' "$out/failure"; then fail 'invented Linux distribution'; fi
+mv "$out/empty/os-release" "$out/etc/"
+
+printf '#!/bin/bash\nexit 9\n' >"$out/portable/nvidia-smi"
+chmod +x "$out/portable/nvidia-smi"
+if bb_test_host_fixture "$SRC" check >"$out/both" 2>&1; then fail 'ignored driver and Python failures'; fi
+grep -q '请先解决系统项' "$out/both" || fail 'missing system blocker'
+if grep -q '可继续运行安装脚本' "$out/both"; then fail 'encouraged install with missing driver'; fi
+mv "$out/home/no-python" "$out/empty/"
 mv "$out/bin/uv" "$out/portable/original-uv"
 printf '#!/bin/bash\ntouch "$HOME/uv-attempt"\nexit 1\n' >"$out/bin/uv"
 chmod +x "$out/bin/uv"
-chmod +x "$out/portable/"*
 # 缺系统条件时不可进入用户工具检查或安装。
 if bb_test_host_fixture "$ROOT/scripts/prepare_runtime_tools.sh" prepare >"$out/blocked" 2>&1; then
   fail 'preparation ignored unavailable device'
@@ -91,6 +168,8 @@ fi
 grep -q 'NVIDIA driver or device: unavailable' "$out/blocked" || fail 'missed driver failure'
 [[ ! -e "$out/private-prefix" && ! -e "$out/home/network-attempt" && ! -e "$out/home/uv-attempt" ]] || fail 'unexpected setup side effect'
 mv "$out/portable/original-uv" "$out/bin/uv"
+mv "$out/portable/nvidia-smi" "$out/empty/"
+bb_test_host_fixture "$SRC" check >"$out/restored" 2>&1 || fail 'fixture state leaked across host checks'
 echo 'portable host tests PASS (fixtures only)'
 [[ "${1:-}" == --portable ]] && exit 0
 command -v bwrap >/dev/null 2>&1 || { echo 'bwrap is required for the Linux isolation tests' >&2; exit 1; }
@@ -142,7 +221,9 @@ fi
 rc="$(run_check /usr/bin:/bin /tmp/out/cuda-missing "" "${out}/miss.log")"
 [[ "${rc}" -ne 0 ]] || fail "missing deps should be non-zero: $(cat "${out}/miss.log")"
 grep -q 'ubuntu-drivers' "${out}/miss.log" || fail "missing official ubuntu-drivers instruction: $(cat "${out}/miss.log")"
-grep -q 'cuda-keyring_1.1-1_all.deb' "${out}/miss.log" || fail "missing official cuda-keyring instruction"
+if grep -Eq 'DGX|sudo |cuda-keyring|nvidia-driver-|ubuntu-drivers install' "$out/miss.log"; then
+  fail "generic Ubuntu must not assume Spark or prescribe package installation"
+fi
 grep -q 'docs.nvidia.com/cuda/cuda-installation-guide-linux' "${out}/miss.log" || fail "missing official CUDA guide URL"
 grep -q 'docs.astral.sh/uv/getting-started/installation/' "${out}/miss.log" || fail "missing uv documentation"
 if grep -Eqi 'apt install[[:space:]]+uv|apt-get install[[:space:]]+uv' "${out}/miss.log"; then
@@ -152,15 +233,11 @@ arch="$(uname -m)"
 case "${arch}" in
   x86_64|amd64)
     grep -q 'product_arch=linux_amd64' "${out}/miss.log" || fail "expected linux_amd64"
-    grep -q '/x86_64/cuda-keyring' "${out}/miss.log" || fail "linux_amd64 must use x86_64 CUDA repo"
+    grep -q 'x86_64' "${out}/miss.log" || fail "missing x86_64 CUDA guidance"
     ;;
   aarch64|arm64)
     grep -q 'product_arch=linux_arm64' "${out}/miss.log" || fail "expected linux_arm64"
-    grep -q '/sbsa/cuda-keyring' "${out}/miss.log" || fail "linux_arm64 must use sbsa CUDA repo"
-    grep -q 'nvidia-driver-580-open' "${out}/miss.log" || fail "linux_arm64 must print official Spark/DGX 580-open instruction"
-    if grep -q '/arm64/cuda-keyring' "${out}/miss.log"; then
-      fail "linux_arm64 must not print ubuntu*/arm64 CUDA repo as the GB10/SBSA path"
-    fi
+    grep -q 'SBSA' "${out}/miss.log" || fail "missing ARM64 CUDA guidance"
     ;;
 esac
 

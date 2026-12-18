@@ -22,8 +22,16 @@
 
 `check_host_env.sh` 无参数或传 `check` 时只读，输出脱敏的检查结果。检测到缺项时返回非零状态，旧参数 `install` 会被拒绝。`prepare_runtime_tools.sh` 是开发准备和交付安装共用的内部脚本，在整合包中与 `install_bioBox.sh` 同级，在各套件包中位于 `scripts/` 下。
 
-- 缺少系统级依赖时，所有安装都停止，包括用户工具的安装。系统依赖由宿主管理员处理。
-- 仅缺少用户工具时，显式的开发环境准备或交付包的安装、更新流程可按需为普通用户补齐 uv 和 Python 3.14。
+- **驱动或 CUDA 检查失败时，先处理宿主环境。** 安装流程在准备用户工具前停止。即使 `nvcc --version` 显示 CUDA 13.x，也要单独确认 `nvidia-smi -L` 能列出 GPU。若该命令[返回 9](https://docs.nvidia.com/deploy/nvidia-smi/index.html)，驱动未加载。可用 `modinfo -k "$(uname -r)" nvidia` 核对当前内核的模块。查到模块只能说明模块存在。
+- **只缺 uv 或 Python 3.14 时，可继续运行安装脚本。** 单独检查仍返回非零。安装、更新或显式准备开发环境时会按需为普通用户补齐工具。已有可用的 uv 时直接复用。
+
+### 宿主更新渠道
+
+脚本按机型和系统给出建议，不指定驱动版本、不添加软件源。已发布的 `v0.0.15` 在 ARM64 主机的驱动检查失败时，会直接列出 Spark 驱动安装命令，请勿仅凭架构照抄。
+
+- **DGX Spark** 使用基于 Ubuntu 的 DGX OS。脚本通过 ARM64 机器的 DMI 产品名或设备树型号识别 Spark。Founders Edition 按 [NVIDIA 官方指南](https://docs.nvidia.com/dgx/dgx-spark/os-and-component-update.html) 优先在 DGX Dashboard 检查系统和驱动更新。其他厂商的设备按整机厂商说明处理。只识别出 DGX OS 时，按对应机型和系统版本查阅指南。
+- **普通 Ubuntu** 可用 [Ubuntu 官方工具](https://ubuntu.com/server/docs/how-to/graphics/install-nvidia-drivers/) `ubuntu-drivers list` 查看适用驱动。其他 Linux 发行版按各自的驱动指南处理。
+- **CUDA 工具链** 先检查 `CUDA_HOME` 和 `PATH` 指向的 `nvcc`。如需安装，请核对发行版和平台。[NVIDIA 的 Linux 指南](https://docs.nvidia.com/cuda/cuda-installation-guide-linux/) 分别列出 x86_64、ARM64 SBSA 与 Jetson 的要求。
 
 ## 独立单产品包
 

@@ -33,82 +33,71 @@ map_product_arch() {
   esac
 }
 
-map_ubuntu_cuda_distro() {
+bb_host_detect_system() {
+  local root="${1%/}" ID="" VERSION_ID=""
+  BB_HOST_PLATFORM=linux
   UBUNTU_VERSION=""
-  CUDA_DISTRO=""
-  if [[ -f /etc/os-release ]]; then
-    # shellcheck disable=SC1091
-    . /etc/os-release
-    if [[ "${ID:-}" == "ubuntu" ]]; then
-      UBUNTU_VERSION="${VERSION_ID:-}"
-      case "${VERSION_ID:-}" in
-        24.04) CUDA_DISTRO="ubuntu2404" ;;
-        22.04) CUDA_DISTRO="ubuntu2204" ;;
-        *) CUDA_DISTRO="" ;;
-      esac
+  if [[ -r "$root/etc/os-release" ]]; then
+    # shellcheck source=/etc/os-release
+    . "$root/etc/os-release"
+    if [[ "$ID" == ubuntu ]]; then
+      BB_HOST_PLATFORM=ubuntu
+      UBUNTU_VERSION="$VERSION_ID"
     fi
   fi
-}
-
-# Official CUDA network-repo arch for this product arch.
-# Docs: https://docs.nvidia.com/cuda/cuda-installation-guide-linux/
-#   placeholders are <distro>/<arch> from the support table and the CUDA
-#   downloads selector (Linux -> x86_64 or arm64-sbsa -> Ubuntu -> deb network).
-# linux_amd64 uses x86_64. linux_arm64 GB10 / DGX Spark / SBSA servers use sbsa;
-# do not use the ubuntu*/arm64 repo for GB10 (a different NVIDIA layout).
-cuda_repo_arch() {
-  case "${PRODUCT_ARCH}" in
-    linux_amd64) printf '%s\n' "x86_64" ;;
-    linux_arm64) printf '%s\n' "sbsa" ;;
-    *) return 1 ;;
-  esac
-}
-
-print_driver_instructions() {
-  log "NVIDIA driver is a system-level requirement and is not bundled. This script will not apt-install it."
-  log "Official Ubuntu LTS instructions (ubuntu-drivers, do not invent a third-party PPA):"
-  log "  https://ubuntu.com/desktop/docs/en/latest/how-to/graphics/install-nvidia-drivers/"
-  log "  sudo apt update"
-  log "  sudo ubuntu-drivers list"
-  log "  sudo ubuntu-drivers install"
-  log "  # then reboot; confirm with: cat /proc/driver/nvidia/version   and   nvidia-smi"
-  log "Official NVIDIA driver installation guide:"
-  log "  https://docs.nvidia.com/datacenter/tesla/driver-installation-guide/"
-  if [[ "${PRODUCT_ARCH}" == "linux_arm64" ]]; then
-    log "On NVIDIA DGX Spark / GB10 (ARM64), official DGX OS 7 / Ubuntu 24.04 guidance requires the Release 580 open kernel-module family, not a generic x86_64 command:"
-    log "  https://docs.nvidia.com/dgx/dgx-os-7-user-guide/additional_software.html"
-    log "  # Official sequence from that guide (install the pinning package first):"
-    log "  sudo apt install nvidia-driver-pinning-580"
-    log "  sudo apt install nvidia-driver-580-open nvidia-modprobe nvidia-system-station"
-    log "  # The same guide is the source for those package names; this script will not run them."
+  # DGX OS 也会报告 Ubuntu；只有机型标识能确认 Spark。
+  if [[ "$PRODUCT_ARCH" == linux_arm64 ]] &&
+     grep -aiEq '^(NVIDIA[ _-]+)?DGX[ _-]+Spark([^[:alnum:]]|$)' \
+       "$root/sys/class/dmi/id/product_name" "$root/proc/device-tree/model" 2>/dev/null; then
+    BB_HOST_PLATFORM=dgx-spark
+  elif [[ -f "$root/etc/dgx-release" ]]; then
+    BB_HOST_PLATFORM=dgx-os
   fi
 }
 
-print_cuda_instructions() {
-  local repo_arch
-  repo_arch="$(cuda_repo_arch)"
-  log "CUDA 13 toolkit / nvcc is a system-level requirement (this product uses CUDA_HOME and torch cu130). It is not bundled. This script will not apt-install it."
-  log "Official CUDA Installation Guide for Linux:"
-  log "  https://docs.nvidia.com/cuda/cuda-installation-guide-linux/"
-  if [[ -n "${CUDA_DISTRO}" ]]; then
-    log "For this host (${PRODUCT_ARCH}, Ubuntu ${UBUNTU_VERSION}, official network repo ${CUDA_DISTRO}/${repo_arch}):"
-    log "  wget https://developer.download.nvidia.com/compute/cuda/repos/${CUDA_DISTRO}/${repo_arch}/cuda-keyring_1.1-1_all.deb"
-    log "  sudo dpkg -i cuda-keyring_1.1-1_all.deb"
-    log "  sudo apt update"
-    log "  sudo apt install cuda-toolkit-13-0"
-    log "  # cuda-toolkit-13-0 is the official versioned metapackage for CUDA 13.0 in that NVIDIA repo."
-    log "  # The same guide's unpinned command is: sudo apt install cuda-toolkit"
-    log "  # This product checks nvcc under the configured CUDA_HOME and requires release 13.x."
-  else
-    log "This host is not a mapped Ubuntu 22.04/24.04 release (detected ID/VERSION from /etc/os-release is not used to invent a repo path)."
-    log "Use the official guide above and the CUDA downloads selector for your distribution."
-    log "linux_amd64 uses the x86_64 NVIDIA repo; linux_arm64 GB10/DGX Spark/SBSA uses the sbsa repo, not ubuntu*/arm64."
+bb_host_system_guidance() {
+  local driver_rc=$1 cuda_rc=$2
+  log "系统检查未通过。bioBox 不会安装驱动、修改软件源或更新系统。"
+  # nvidia-smi 返回 4 只表明权限不足，不能据此建议更换驱动。
+  if (( driver_rc == 4 && cuda_rc == 0 )); then
+    return 0
+  fi
+  if (( cuda_rc != 0 )); then
+    log "请检查 CUDA_HOME 和 PATH，确认 nvcc --version 显示 CUDA 13.x。"
+  fi
+  case "$BB_HOST_PLATFORM" in
+    dgx-spark)
+      log "DGX Spark Founders Edition 请优先通过 DGX Dashboard 检查 DGX OS 更新。其他机型请按厂商说明处理。"
+      log "https://docs.nvidia.com/dgx/dgx-spark/os-and-component-update.html"
+      return ;;
+    dgx-os)
+      log "请按本机 DGX OS 版本和机型的系统更新指南处理。https://docs.nvidia.com/dgx/"
+      return ;;
+  esac
+  if (( driver_rc != 0 && driver_rc != 4 )); then
+    if [[ "$BB_HOST_PLATFORM" == ubuntu ]]; then
+      log "Ubuntu 可用 ubuntu-drivers list 查看适用驱动。请确认当前内核有匹配的驱动模块。"
+      log "https://ubuntu.com/server/docs/how-to/graphics/install-nvidia-drivers/"
+    else
+      log "请按宿主系统的驱动指南检查。https://docs.nvidia.com/datacenter/tesla/driver-installation-guide/"
+    fi
+  fi
+  if (( cuda_rc != 0 )); then
+    case "$PRODUCT_ARCH" in
+      linux_amd64) log "请按发行版选择 x86_64 的 CUDA 13 工具链。" ;;
+      linux_arm64) log "请核对 ARM64 平台类型，按厂商指南选择匹配的 CUDA 13 工具链。SBSA 和 Jetson 的软件源有所不同。" ;;
+    esac
+    log "https://docs.nvidia.com/cuda/cuda-installation-guide-linux/"
   fi
 }
 
 print_uv_instructions() {
-  log "uv is not in Ubuntu LTS apt; use the official standalone installer (https://docs.astral.sh/uv/getting-started/installation/)."
-  log "Run the package installer or explicit runtime preparation to set up user tools."
+  if [[ -z "$UV_BIN" ]]; then
+    log "uv 官方安装说明 https://docs.astral.sh/uv/getting-started/installation/"
+    log "安装器会为当前用户安装 uv 和 Python 3.14。"
+  else
+    log "已找到 uv。安装器会复用它为当前用户安装 Python 3.14。"
+  fi
 }
 
 owner_home() {
@@ -216,17 +205,44 @@ pick_uv() {
 }
 
 check_driver() {
-  if command -v nvidia-smi >/dev/null 2>&1; then
-    if nvidia-smi -L 2>/dev/null | grep -E '^GPU [0-9]+:' >/dev/null; then
-      log "NVIDIA driver and device: ok"
+  local report rc=0
+  if ! command -v nvidia-smi >/dev/null 2>&1; then
+    if [[ -r /proc/driver/nvidia/version ]] && compgen -G '/proc/driver/nvidia/gpus/*' >/dev/null; then
+      log "NVIDIA driver and device: detected via procfs"
       return 0
     fi
-  elif [[ -r /proc/driver/nvidia/version ]] && compgen -G '/proc/driver/nvidia/gpus/*' >/dev/null; then
-    log "NVIDIA driver and device: detected via procfs"
+    log "NVIDIA driver or device: unavailable"
+    log "未找到 nvidia-smi，无法通过 /proc 确认驱动和设备。"
+    return 1
+  fi
+  # 原始输出可能带 GPU UUID、主机路径等信息，只报告检测结果。
+  report=$(LC_ALL=C nvidia-smi -L 2>&1) || rc=$?
+  if (( rc == 0 )) && [[ "$report" =~ (^|$'\n')GPU\ [0-9]+: ]]; then
+    log "NVIDIA driver and device: ok"
     return 0
   fi
   log "NVIDIA driver or device: unavailable"
-  print_driver_instructions
+  if [[ "$report" == *"Driver/library version mismatch"* ]]; then
+    log "nvidia-smi -L 返回 $rc，NVML 用户态库与已加载的驱动版本不一致。"
+  else
+    case "$rc" in
+      0) log "nvidia-smi -L 未列出 GPU，请检查设备是否对当前用户可见。" ;;
+      4)
+        log "nvidia-smi -L 返回 4，当前用户无权访问设备或执行此操作。请先核对 GPU 访问权限。"
+        return 4 ;;
+      9)
+        log "nvidia-smi -L 返回 9，NVIDIA 驱动未加载。"
+        if command -v modinfo >/dev/null 2>&1; then
+          if modinfo -k "$(uname -r)" nvidia >/dev/null 2>&1; then
+            log "当前内核有 nvidia 模块，请检查模块加载日志。"
+          else
+            log 'modinfo 未查到当前内核对应的 nvidia 模块。可复核 modinfo -k "$(uname -r)" nvidia'
+          fi
+        fi ;;
+      12) log "nvidia-smi -L 返回 12，无法找到或加载 NVML 用户态库。" ;;
+      *) log "nvidia-smi -L 返回 $rc，请在本机运行该命令查看具体错误。" ;;
+    esac
+  fi
   return 1
 }
 
@@ -247,7 +263,6 @@ check_cuda() {
   else
     log "CUDA 13 toolkit (nvcc): missing"
   fi
-  print_cuda_instructions
   return 1
 }
 
@@ -267,19 +282,22 @@ check_uv() {
 bb_host_init() {
   CUDA_HOME="${CUDA_HOME:-/usr/local/cuda-13.0}"
   map_product_arch || return 1
-  map_ubuntu_cuda_distro
+  bb_host_detect_system /
   resolve_prefix || return 1
   UV_INSTALL_DIR="${UV_INSTALL_DIR:-$PREFIX/runtime/uv}"
   UV_PYTHON_INSTALL_DIR="${UV_PYTHON_INSTALL_DIR:-$PREFIX/runtime/uv/python}"
   UV_CACHE_DIR="${UV_CACHE_DIR:-$PREFIX/runtime/uv/cache}"
-  log "product_arch=$PRODUCT_ARCH ubuntu=${UBUNTU_VERSION:-unknown}"
+  log "product_arch=$PRODUCT_ARCH platform=$BB_HOST_PLATFORM${UBUNTU_VERSION:+ ubuntu=$UBUNTU_VERSION}"
 }
 
 bb_host_check_system() {
-  local rc=0
-  check_driver || rc=1
-  check_cuda || rc=1
-  return "$rc"
+  local driver_rc=0 cuda_rc=0
+  check_driver || driver_rc=$?
+  check_cuda || cuda_rc=$?
+  if (( driver_rc != 0 || cuda_rc != 0 )); then
+    bb_host_system_guidance "$driver_rc" "$cuda_rc"
+    return 1
+  fi
 }
 
 bb_host_check() {
@@ -293,15 +311,16 @@ bb_host_check() {
   bb_host_init || return 1
   bb_host_check_system || rc=1
   if ! check_uv; then
+    if (( rc == 0 )); then
+      log "系统项已通过，仅缺少用户工具。可继续运行安装脚本。"
+    else
+      log "请先解决系统项，再运行安装脚本。"
+    fi
     print_uv_instructions
-    rc=1
+    return 1
   fi
-  if [[ "$rc" == 0 ]]; then
-    log "all required host checks passed"
-  else
-    log "host environment is not ready"
-  fi
-  return "$rc"
+  (( rc == 0 )) || return 1
+  log "all required host checks passed"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
