@@ -10,7 +10,6 @@ TAG="[install_${APP}]"
 
 die() { echo "${TAG} 失败：$*" >&2; exit 1; }
 say() { echo "${TAG} $*"; }
-RESOURCE_NOT_READY_RC=10
 
 info_get() { sed -n "s/^$2=//p" "$1" 2>/dev/null | head -n1; }
 
@@ -46,6 +45,8 @@ write_conf_if_missing() {
 # 在 releases/<id> 里准备 venv；失败时删掉这个半成品目录，不碰 current
 bb_prepare_runtime_release() {
   local id="$1" rel="${PREFIX}/releases/$1"
+  # 和开发环境入口共用环境自检。安装时不启动传输，执行前仍须通过完整资源校验。
+  local -x SKIP_WEIGHTS=1
   if [[ -d "${rel}" ]]; then
     [[ "$(link_target_name "${PREFIX}/current")" != "${id}" ]] || die "内部错误：不应重建当前版本 ${id}"
     say "清理旧的同名版本目录 ${rel}"
@@ -66,10 +67,6 @@ bb_prepare_runtime_release() {
   esac
   if [[ ${rc} -ne 0 ]]; then
     rm -rf "${rel}"
-    if [[ ${rc} -eq ${RESOURCE_NOT_READY_RC} ]]; then
-      say "资源未就绪，已清理本次临时版本。原有版本和配置保留。"
-      exit "${RESOURCE_NOT_READY_RC}"
-    fi
     die "版本 ${id} 运行环境准备失败（rc=${rc}），已删除半成品；当前版本未改动"
   fi
   cp -f "${PKG}/BUILD_INFO.txt" "${rel}/BUILD_INFO.txt"
@@ -130,7 +127,7 @@ cmd_install() {
   bb_prepare_runtime_release "${id}"
   install_entry
   switch_link current "releases/${id}"
-  say "安装完成：${APP} ${id}"
+  say "运行环境安装完成：${APP} ${id}，资源状态单独检查。"
   say "命令入口：${PREFIX}/bin/${APP}-run"
 }
 
@@ -143,7 +140,7 @@ cmd_update() {
   if [[ "${id}" == "${cur}" ]] && verify_release "${PREFIX}/current"; then
     write_conf_if_missing
     install_entry
-    say "已是该版本 ${id}，无需升级"
+    say "运行环境已是该版本 ${id}，资源状态单独检查。"
     return 0
   fi
   if [[ "${id}" == "${cur}" ]]; then
@@ -208,7 +205,7 @@ cmd_status() {
     say "模型：$(info_get "${PREFIX}/conf/${APP}.env" PROTENIX_MODEL)"
   fi
   if verify_release "${PREFIX}/current"; then
-    say "状态：可运行"
+    say "运行环境自检通过，资源状态单独检查。"
   else
     say "状态：已安装但不可运行（重新执行 update 或 install）"
     return 2
@@ -224,7 +221,7 @@ usage() {
   uninstall          卸载程序，保留配置和权重
   uninstall --purge  连同配置和权重一起删除
   status             查看安装状态
-退出码 10 表示推理资源未就绪（download_disabled / misconfigured / awaiting_confirmation）：未切换 current，配置保留，可重跑或单独准备资源。
+安装、更新只准备并自检运行环境。资源由 bioBox 单独检查，缺少资源时对应功能暂不可用。
 USAGE
 }
 

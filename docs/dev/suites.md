@@ -33,6 +33,6 @@ bioBox resource --root <产品前缀> --env-file <env> prepare protenix.v1 --con
 
 - `--root`（或 `BIOBOX_PREFIX`）：产品/安装前缀。`conf/config.yaml` 和 `data/resource_state/` 写在这里，不写到解压包目录。缺省仍是可执行文件目录（已安装的 `~/.bioBox/bioBox` 正好就是前缀）。
 - `--env-file`（或 `PROTENIX_ENV_FILE` / `PXDESIGN_ENV_FILE`）：已经替换过 `@PREFIX@` 的 runtime env。不传时，只要 `<root>/runtime/<app>/conf/<app>.env` 存在就读它（由 `--root` 决定，不跟协调器二进制目录走）。若读到仍含 `@PREFIX@` 的模板，状态是 `misconfigured`，不会再收成 `unsupported`。
-- `status` 按当前绑定清单查本机文件。`missing` 列出当前缺失路径，历史传输进度只反映最后一次记录。文件存在但完整性校验失败会报错。直接运行 CLI 时，标准输出保留 JSON，标准错误显示给操作人的提示。
+- `status` 对照当前配置检查本机文件。直接在终端查看时，只展示一次检查结果和缺失路径。重定向或通过管道读取时输出单份 JSON，`missing` 记录实际缺项，`file` 是从零开始的文件位置。不要对外分享原始 JSON，其中可能包含本机路径和确认指纹。
 - `prepare` 先查状态，文件已就绪就返回成功。缺项且下载关闭时返回 `download_disabled`，不会询问或读取输入。已允许下载时，只有交互终端会询问，未确认时不下载。确认只对当前清单生效。
-- 安装脚本对每个需要准备的套件调用一次 `prepare`，只显示提示和错误。下载关闭、配置不完整（`misconfigured`）或等待确认（`awaiting_confirmation`）时，套件安装返回 `10`，保留配置和原有 `current`。整合包继续安装用户服务，最后列出这些套件的查询命令。
+- 安装和更新先完成运行环境自检，成功后切换 `current`。资源缺失不会删除已经自检通过的环境。用户服务启动后，安装脚本使用 `status <集合 ID> --summary` 输出脱敏摘要。摘要退出码 `0` 表示资源校验通过，`3` 表示资源未就绪，`1` 表示配置或检查出错。普通 `status` 成功查询仍返回 `0`。环境自检失败会中止安装或触发更新恢复。

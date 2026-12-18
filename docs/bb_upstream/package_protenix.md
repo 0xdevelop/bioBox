@@ -26,7 +26,7 @@ cd protenix
 
 安装完成后命令入口是 `~/.local/share/protenix/bin/protenix-run`。
 
-> **独立模式尚未验收。** 单产品包未附带资源协调器。安装脚本在检查资源时查找相对于解压目录的 `../../bioBox`，缺失时以状态码 `1` 退出。`protenix-run` 对不支持的子命令或选项返回 `4`。公开交付使用整合包 `bioBox_linux_<arch>_release_v*.zip`。
+> **独立模式尚未验收。** 单产品包未附带资源协调器。安装只准备运行环境，执行时仍要通过资源协调器的检查。`protenix-run` 对不支持的子命令或选项返回 `4`。公开交付使用整合包 `bioBox_linux_<arch>_release_v*.zip`。
 
 ## 跑一次预测
 

@@ -53,9 +53,9 @@ unzip pxdesign_linux_arm64_release_v*.zip && cd pxdesign
 | `update` | 用当前包升级。新版本运行环境准备失败不影响原版本，配置和权重保留 |
 | `rollback` | 回到上一版本 |
 | `uninstall` / `uninstall --purge` | 卸载程序保留配置和权重 / 连同配置和权重一起删除 |
-| `status` | 版本、提交、是否可运行 |
+| `status` | 版本、提交和本地运行环境自检结果 |
 
-换安装目录：`PROTENIX_PREFIX=/dir`（或 `PXDESIGN_PREFIX=/dir`）。安装后目录含 `bin/<app>-run`、`conf/<app>.env`、`data/`（权重）、`releases/<版本>/`（每版一套 venv，`current` / `previous` 符号链接指向）。独立包未附带协调器。安装脚本在资源检查时若找不到相对于解压目录的 `../../bioBox`，会以状态码 `1` 退出。独立安装尚未验收。
+换安装目录：`PROTENIX_PREFIX=/dir`（或 `PXDESIGN_PREFIX=/dir`）。安装后目录含 `bin/<app>-run`、`conf/<app>.env`、`data/`（权重）、`releases/<版本>/`（每版一套 venv，`current` / `previous` 符号链接指向）。独立包只准备运行环境。执行时仍受资源协调器和完整性检查约束，独立模式未做实机验收。
 
 成功条件：退出码 0、输出目录有 `.cif`、无 `ERR/`、GPU 有占用。详细步骤见各包内 `README.md` 与 [计算套件](suites.md)。
 
@@ -72,7 +72,7 @@ unzip pxdesign_linux_arm64_release_v*.zip && cd pxdesign
 - 用即将运行服务的普通用户执行安装脚本。不要用纯 root 登录安装。不自动创建专用用户。
 - NVIDIA 驱动与 CUDA 13 工具链（`nvidia-smi`、`nvcc`，默认 `CUDA_HOME=/usr/local/cuda-13.0`）由宿主提供。缺少系统项时检查失败，脚本不会自动执行 `apt`。
 - uv 与 Python 3.14 可由交付安装流程按需补齐。可用 `UV=/path/to/uv` 指定已有二进制。只读检查不会写入用户前缀。
-- 创建 Python 环境时，uv/pip 可能需要联网。资源下载默认关闭。安装脚本将安装前缀和套件的实际环境文件交给 `bioBox resource prepare`，由它先检查当前清单。下载关闭时只报告缺项数，不等待输入。文件清单和确认规则见[计算套件](suites.md#资源准备入口)。
+- 创建 Python 环境时，uv/pip 可能需要联网。安装和更新不会下载模型资源，也不会修改资源下载开关。环境自检和资源检查分开进行，详见[计算套件](suites.md#资源准备入口)。
 
 ### 安装
 
@@ -103,7 +103,9 @@ sudo loginctl enable-linger "$USER"
 
 从菜单 1 转入更新或直接选 2 都只确认一次。拒绝、留空回车或遇到 EOF 均不执行操作。
 
-**退出码 `10`** 表示本次有套件未完成运行时安装。主程序和用户单元仍会安装或更新。脚本单独报告用户服务状态，只列出受影响套件的 `resource status` 查询命令。按需执行命令查看缺失路径或配置问题。请保留解压目录，处理后重跑安装脚本并选择菜单 2。服务处于 `active` 只说明 systemd 已启动服务，不能证明套件已就绪。
+主程序、用户单元和运行环境安装成功后，脚本分别报告用户服务、套件环境和资源状态。仅缺资源时安装仍成功，缺件只影响依赖它的功能。可在菜单 5 查看摘要，也可直接运行提示中的 `resource status` 查看缺项。资源状态变化无需重装主程序。`active` 只说明用户单元处于运行状态。
+
+旧版套件可能在安装环境前以 `10` 退出，此时脚本保留并明确报告环境未装完。已有 `v0.0.17` 安装缺少 `current` 时，需要用新版安装包完成一次环境更新。原有配置、数据和已验证的文件保留。
 
 其他运行时错误会中止操作并尝试恢复运行时。更新文件或重启失败时，脚本尝试恢复原主程序、用户单元和运行时。
 

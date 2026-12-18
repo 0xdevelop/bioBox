@@ -71,6 +71,23 @@ func TestResourceStatusTracksManifest(t *testing.T) {
 	}
 }
 
+func TestResourceStatusOutput(t *testing.T) {
+	cfg := &Config{Enabled: true, Files: []File{spec("private-file", "", []byte("fixture"))}}
+	c := Controller{Root: t.TempDir(), Sets: map[string]*Config{"fixture": cfg}}
+	var out, stderr bytes.Buffer
+	rc := RunCLI(context.Background(), c, []string{"status", "fixture"}, nil, &out, &stderr, true)
+	var snapshot Snapshot
+	if rc != 0 || json.Unmarshal(out.Bytes(), &snapshot) != nil || len(snapshot.Missing) != 1 || snapshot.Token == "" || stderr.Len() != 0 {
+		t.Fatal("redirected status must produce one JSON response without duplicate diagnostics")
+	}
+	out.Reset()
+	rc = RunCLI(context.Background(), c, []string{"status", "fixture", "--summary"}, nil, &out, &stderr, false)
+	if rc != 3 || !strings.Contains(out.String(), "缺少 1 项") || strings.Contains(out.String(), snapshot.Token) ||
+		strings.Contains(out.String(), "private-file") || stderr.Len() != 0 {
+		t.Fatal("expected a redacted, non-ready installation summary")
+	}
+}
+
 func TestResourcePrepareConsent(t *testing.T) {
 	for _, tc := range []struct {
 		name, input, state string

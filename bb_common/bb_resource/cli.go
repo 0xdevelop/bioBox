@@ -13,7 +13,7 @@ import (
 // --confirm TOKEN is explicit scoped consent; redirected stdin never prompts.
 func RunCLI(ctx context.Context, c Controller, args []string, in io.Reader, out, stderr io.Writer, interactive bool) int {
 	if len(args) < 2 {
-		fmt.Fprintln(stderr, "usage: resource status|verify|prepare SET [--confirm TOKEN] [--root DIR] [--env-file FILE] [--config FILE]")
+		fmt.Fprintln(stderr, "usage: resource [--root DIR] [--env-file FILE] [--config FILE] status SET [--summary] | verify SET | prepare SET [--confirm TOKEN]")
 		return 2
 	}
 	action, id := args[0], args[1]
@@ -22,13 +22,23 @@ func RunCLI(ctx context.Context, c Controller, args []string, in io.Reader, out,
 		fmt.Fprintln(stderr, "unknown resource action")
 		return 2
 	}
-	if len(args) > 2 {
+	summary := action == "status" && len(args) == 3 && args[2] == "--summary"
+	if len(args) > 2 && !summary {
 		if len(args) != 4 || args[2] != "--confirm" {
 			return 2
 		}
 		token = args[3]
 	}
 	status, err := c.Status(ctx, id)
+	if action == "status" {
+		if writeErr := WriteResourceCLIStatus(out, status, summary); writeErr != nil || err != nil {
+			return 1
+		}
+		if summary && status.State != "ready" {
+			return 3
+		}
+		return 0
+	}
 	if err != nil {
 		json.NewEncoder(out).Encode(status)
 		fmt.Fprintln(stderr, FormatNotReady(status))
@@ -43,12 +53,9 @@ func RunCLI(ctx context.Context, c Controller, args []string, in io.Reader, out,
 		}
 		return 0
 	}
-	if action == "status" || status.State == "ready" {
+	if status.State == "ready" {
 		if err = json.NewEncoder(out).Encode(status); err != nil {
 			return 1
-		}
-		if action == "status" && status.State != "ready" {
-			fmt.Fprintln(stderr, FormatNotReady(status))
 		}
 		return 0
 	}

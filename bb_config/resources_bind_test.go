@@ -105,11 +105,8 @@ func TestBindResourceSetsUsesExplicitEnvAndDoesNotReportUnsupported(t *testing.T
 		if snap.State != "download_disabled" {
 			t.Fatalf("%s state=%s want download_disabled (not unsupported)", id, snap.State)
 		}
-		if !strings.Contains(errBuf.String(), "download is disabled") || !strings.Contains(errBuf.String(), "missing:") {
-			t.Fatalf("%s stderr not actionable: %s", id, errBuf.String())
-		}
-		if strings.Contains(errBuf.String(), "inspect configured manifest/integrity") {
-			t.Fatalf("%s still used the vague unsupported message: %s", id, errBuf.String())
+		if errBuf.Len() != 0 || !strings.Contains(snap.Detail, "download is disabled") {
+			t.Fatalf("%s expected one JSON status and no duplicate stderr", id)
 		}
 		if len(snap.Missing) == 0 || len(snap.Missing) != len(sets[id].Files) {
 			t.Fatalf("%s empty directory: missing %d of %d configured files", id, len(snap.Missing), len(sets[id].Files))

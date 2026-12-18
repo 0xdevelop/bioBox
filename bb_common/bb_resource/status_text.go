@@ -1,6 +1,61 @@
 package bb_resource
 
-import "strings"
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+
+	"golang.org/x/term"
+)
+
+// ResourceStatusSummary 只报告配置清单的检查结果，不把资源齐全等同于功能可用。
+func ResourceStatusSummary(s Snapshot) string {
+	var state string
+	switch s.State {
+	case "ready":
+		return s.Set + "  资源校验通过"
+	case "download_disabled":
+		state = "下载已关闭"
+	case "awaiting_confirmation":
+		state = "等待下载确认"
+	case "misconfigured", "unsupported":
+		state = "资源配置不可用"
+	case "invalid":
+		state = "文件校验失败"
+	case "failed":
+		state = "上次资源准备失败"
+	case "cancelled":
+		state = "上次资源准备已取消"
+	default:
+		state = "资源未就绪"
+	}
+	if len(s.Missing) != 0 {
+		state = fmt.Sprintf("缺少 %d 项资源，%s", len(s.Missing), state)
+	}
+	return fmt.Sprintf("%s  暂不可用，%s", s.Set, state)
+}
+
+// WriteResourceCLIStatus 将终端文字与重定向的 JSON 分开。安装摘要不输出路径和确认指纹。
+func WriteResourceCLIStatus(out io.Writer, s Snapshot, summary bool) error {
+	if !summary {
+		if file, ok := out.(*os.File); !ok || !term.IsTerminal(int(file.Fd())) {
+			return json.NewEncoder(out).Encode(s)
+		}
+	}
+	message := ResourceStatusSummary(s)
+	if !summary {
+		for _, path := range s.Missing {
+			message += "\n  " + path
+		}
+		if (s.State == "invalid" || s.State == "misconfigured") && s.Detail != "" {
+			message += "\n  " + s.Detail
+		}
+	}
+	_, err := fmt.Fprintln(out, message)
+	return err
+}
 
 // MisconfiguredSnapshot is used when a set cannot be compiled (wrong env,
 // unresolved @PREFIX@, incomplete manifest). This is not "unsupported".

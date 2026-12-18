@@ -77,6 +77,10 @@ func resourceCommand(args []string) int {
 	if setID != "" {
 		if bindErr := errs[setID]; bindErr != nil {
 			status := bb_resource.MisconfiguredSnapshot(setID, bindErr)
+			if rest[0] == "status" {
+				_ = bb_resource.WriteResourceCLIStatus(os.Stdout, status, len(rest) == 3 && rest[2] == "--summary")
+				return 1
+			}
 			if e := json.NewEncoder(os.Stdout).Encode(status); e != nil {
 				return 1
 			}

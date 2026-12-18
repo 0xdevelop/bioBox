@@ -300,7 +300,7 @@ function restore_previous_update() {
 }
 
 # 安装或升级运行时。已有 conf/<app>.env 一律保留，不备份后覆盖。
-# 推理资源未就绪（退出码 10）不中止另一套件，也不阻止后续写入 API 二进制与用户单元。
+# 兼容仍会在环境安装前返回 10 的旧套件，不能把这种情况报告为已安装。
 function install_runtimes() {
     local app rc=0
     BB_INSTALL_PENDING_APPS=()
@@ -324,26 +324,43 @@ function install_runtimes() {
     return 0
 }
 
-function print_resources_not_ready() {
+function bb_install_report() {
+    local app set_id attempt
     echo
     if service_active; then
         echo "用户级服务 ${APP_NAME}.service 正在运行。"
+        # 首次启动由服务生成配置。状态查询不与服务抢写默认配置。
+        for attempt in {1..20}; do
+            [[ -s "$APP_DIR/conf/config.yaml" ]] && break
+            sleep 0.1
+        done
     else
         echo "未确认 ${APP_NAME}.service 正在运行，请用菜单 5 查看状态。"
     fi
-    echo "以下套件的本次运行时安装未完成（退出码 ${RESOURCE_NOT_READY_RC}）。"
-    echo "可用以下命令查看缺失文件或配置问题。"
-    local app envf set_id
-    for app in "${BB_INSTALL_PENDING_APPS[@]}"; do
-        envf="${RUNTIME_DIR}/${app}/conf/${app}.env"
-        if [[ "${app}" == "protenix" ]]; then
-            set_id="protenix.v1"
-        else
-            set_id="pxdesign.preview"
+    for app in "${RUNTIME_APPS[@]}"; do
+        case "$app" in
+            protenix) set_id=protenix.v1 ;;
+            pxdesign) set_id=pxdesign.preview ;;
+        esac
+        if [[ " ${BB_INSTALL_PENDING_APPS[*]} " == *" $app "* ]]; then
+            echo "$app 运行环境未安装完成（旧套件退出码 ${RESOURCE_NOT_READY_RC}）。"
+            printf '  %q resource --root %q status %q\n' "${APP_DIR}/${APP_NAME}" "${APP_DIR}" "$set_id"
+            continue
         fi
-        printf '  %q resource --root %q --env-file %q status %q\n' "${APP_DIR}/${APP_NAME}" "${APP_DIR}" "$envf" "$set_id"
+        if runtime_installed "$app" && [[ -x "$RUNTIME_DIR/$app/current/venv/bin/$app" && -x "$RUNTIME_DIR/$app/bin/$app-run" ]]; then
+            echo "$app 运行环境已安装，当前版本 $(runtime_current "$app")。"
+        else
+            echo "$app 运行环境未就绪，对应功能暂不可用。"
+        fi
+        if [[ -x "$APP_DIR/$APP_NAME" && -s "$APP_DIR/conf/config.yaml" ]]; then
+            if ! as_owner "$APP_DIR/$APP_NAME" resource --root "$APP_DIR" status "$set_id" --summary </dev/null; then
+                printf '  查看详情  %q resource --root %q status %q\n' "$APP_DIR/$APP_NAME" "$APP_DIR" "$set_id"
+            fi
+        else
+            echo "$app 资源状态尚未确认。"
+        fi
     done
-    echo "请保留解压目录。处理完上述问题后，重新运行安装脚本，选择 2 更新。"
+    echo "资源状态与运行环境分开检查。仅缺资源时无需重装主程序。"
 }
 
 function check_legacy_path() {
@@ -632,10 +649,8 @@ function install() {
     systemctl_user enable "${APP_NAME}.service"
     systemctl_user start "${APP_NAME}.service"
     print_boot_autostart_note
-    if [[ $runtime_rc -eq $RESOURCE_NOT_READY_RC ]]; then
-        print_resources_not_ready
-        return "$runtime_rc"
-    fi
+    bb_install_report
+    return "$runtime_rc"
 }
 
 function updateBinary() {
@@ -666,9 +681,7 @@ function updateBinary() {
     elif ! systemctl_user daemon-reload || ! systemctl_user restart "${APP_NAME}.service"; then
         echo "用户单元重载或重启失败。" >&2
     else
-        if [[ $runtime_rc -eq $RESOURCE_NOT_READY_RC ]]; then
-            print_resources_not_ready
-        fi
+        bb_install_report
         return "$runtime_rc"
     fi
     restore_previous_update
@@ -739,10 +752,10 @@ function status() {
     else
         echo "linger: unknown (could not query loginctl; not assuming boot autostart is enabled)"
     fi
-    runtime_pkg_ok || return 1
-    for app in "${RUNTIME_APPS[@]}"; do
-        runtime_cmd "${app}" status || true
-    done
+    if [[ "$BB_INSTALL_STATE" == installed ]]; then
+        BB_INSTALL_PENDING_APPS=()
+        bb_install_report
+    fi
 }
 
 echo "============================ ${APP_NAME} ============================"

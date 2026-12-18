@@ -225,7 +225,21 @@ setup_world() {
       ln -sfn releases/old "$app_root/runtime/$app/current"
     done
   fi
-  printf 'new-binary\n' > "$pkg/bioBox"
+  cat > "$pkg/bioBox" <<'BINARY'
+#!/bin/bash
+if [[ "$1" == resource ]]; then
+  [[ "$4" == status && "$6" == --summary ]] || exit 1
+  if [[ -f "$3/$5.missing" ]]; then
+    echo "$5 暂不可用，缺少资源"
+    exit 3
+  fi
+  echo "$5 资源校验通过"
+  exit 0
+fi
+cat <<'VERSION'
+new-binary
+VERSION
+BINARY
   printf 'keep\n' > "$root/pkg/bioBox_other.zip"
   mkdir -p "$root/pkg/other/.bioBox"
   printf 'keep\n' > "$root/pkg/other/.bioBox/bioBox"
@@ -414,6 +428,38 @@ assert_user_unit() {
   fi
   grep -q 'WantedBy=default.target' "$unit" || fail "user unit should WantedBy=default.target"
 }
+
+# 只验证安装与环境自检边界，不执行系统服务、GPU 或下载命令。
+bb_test_runtime_environment() (
+  local suite=$1
+  APP=$suite CLI=$suite PKG="$out/environment-$suite/pkg"
+  export PROTENIX_PREFIX="$out/environment-$suite/user" PXDESIGN_PREFIX="$out/environment-$suite/user"
+  source "$repo/scripts/install_common.sh"
+  mkdir -p "$PKG/scripts" "$PREFIX/releases/old"
+  ln -s releases/old "$PREFIX/current"
+  echo "version=fixture" > "$PKG/BUILD_INFO.txt"
+  cat > "$PKG/scripts/prepare_runtime_$suite.sh" <<'ENVSTUB'
+#!/bin/bash
+[[ "${SKIP_WEIGHTS:-}" == 1 ]] || exit 10
+suite=$(basename "$0" .sh)
+suite=${suite#prepare_runtime_}
+var="$(echo "$suite" | tr 'a-z' 'A-Z')_PREFIX"
+mkdir -p "${!var}/venv/bin"
+printf '#!/bin/bash\nexit %s\n' "${FIXTURE_VERIFY_RC:-0}" > "${!var}/venv/bin/$suite"
+chmod +x "${!var}/venv/bin/$suite"
+ENVSTUB
+  bb_prepare_runtime_release new
+  [[ -f "$PREFIX/releases/new/BUILD_INFO.txt" ]] || fail "$suite lost the environment"
+  if ( export FIXTURE_VERIFY_RC=1; bb_prepare_runtime_release broken ); then
+    fail "$suite ignored a real environment error"
+  fi
+  [[ ! -d "$PREFIX/releases/broken" && "$(current_of "$PREFIX/current")" == old ]] || fail "$suite changed current on failure"
+)
+for suite in protenix pxdesign; do bb_test_runtime_environment "$suite"; done
+if [[ ${1:-} == --environment-only ]]; then
+  echo "runtime separation tests PASS (fixtures only)"
+  exit 0
+fi
 
 # Case 1: first runtime updates, second fails; both currents must go back, old service starts.
 setup_world complete_restore existing
@@ -850,6 +896,17 @@ if grep -Eq ' status pxdesign\.preview|--confirm|confirmation_token' "$log"; the
 fi
 grep -qx preset "$app/conf/config.yaml" || fail "preconfigured file changed"
 bb_test_install_cleanup resource_pending retained
+
+setup_world resource_missing existing
+app="$out/resource_missing/home/.bioBox"
+touch "$app/protenix.v1.missing"
+run_update resource_missing
+log="$out/resource_missing/installer.log"
+[[ $(cat "$out/resource_missing/installer.rc") == 0 ]] || fail "resource absence broke the update"
+grep -q 'protenix.v1 暂不可用' "$log" || fail "missing resource impact absent"
+grep -q 'pxdesign.preview 资源校验通过' "$log" || fail "unaffected suite not checked"
+[[ "$(current_of "$app/runtime/protenix/current")" == new ]] || fail "environment discarded"
+bb_test_install_cleanup resource_missing success
 
 {
   echo "fixture_only=true"
