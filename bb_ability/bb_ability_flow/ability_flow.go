@@ -25,14 +25,14 @@ const (
 func LoadAPIMethods() {
 	bb_api_supported_methods.AddMethod(&bb_api_supported_methods.SupportedMethod{
 		Name:        MethodFlowProtenixPredict,
-		Description: "提交 Protenix 预测：先同步校验（与 protenix.input.validate 同一函数），通过后按 protenix 原样入队，返回 {task_id, run_status, summary, steps}。入参与 protenix 相同。",
+		Description: "提交 Protenix 预测：先同步校验（与 protenix.input.validate 同一函数），校验通过且环境和资源就绪后按 protenix 原样入队，返回 {task_id, run_status, summary, steps}。入参与 protenix 相同。",
 		Composite:   []string{bb_ability_protenix.MethodProtenixInputValidate, bb_ability_protenix.MethodProtenix},
 		InputSchema: bb_ability_protenix.InputSchema(),
 		Execute:     ProtenixPredict,
 	})
 	bb_api_supported_methods.AddMethod(&bb_api_supported_methods.SupportedMethod{
 		Name:        MethodFlowPXDesignDesign,
-		Description: "提交 PXDesign 设计：先 file.get 核对 input_data.target.file 引用的文件，再同步校验（与 pxdesign.input.validate 同一函数），通过后按 pxdesign 原样入队，返回 {task_id, run_status, target, summary, steps}。入参与 pxdesign 相同。",
+		Description: "提交 PXDesign 设计：先 file.get 核对 input_data.target.file 引用的文件，再同步校验（与 pxdesign.input.validate 同一函数），校验通过且环境和资源就绪后按 pxdesign 原样入队，返回 {task_id, run_status, target, summary, steps}。入参与 pxdesign 相同。",
 		Composite:   []string{bb_ability_file.MethodFileGet, bb_ability_pxdesign.MethodPXDesignInputValidate, bb_ability_pxdesign.MethodPXDesign},
 		InputSchema: bb_ability_pxdesign.InputSchema(),
 		Execute:     PXDesignDesign,

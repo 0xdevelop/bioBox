@@ -4,12 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/0xdevelop/bioBox/bb_ability/bb_ability_adapter_pxdesign"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/0xdevelop/bioBox/bb_ability/bb_ability_adapter_pxdesign"
+	"github.com/0xdevelop/bioBox/bb_ability/bb_ability_resource"
 	"github.com/0xdevelop/bioBox/bb_ability/bb_ability_task"
 	"github.com/0xdevelop/bioBox/bb_api/bb_api_auth/bb_api_auth_common"
 	"github.com/0xdevelop/bioBox/bb_api/bb_api_error_code"
@@ -22,6 +23,9 @@ import (
 const MethodPXDesign = "pxdesign"
 
 func LoadAPIMethods() {
+	bb_ability_task.RegisterTaskResourceCheck(MethodPXDesign, func(ctx context.Context, _ interface{}) error {
+		return bb_ability_resource.RequireResourceAvailability(ctx, "pxdesign.preview")
+	})
 	bb_ability_task.RegisterBusinessSteps(MethodPXDesign,
 		bb_ability_task.BusinessStepSpec{Step: StepInputPreparation, BusinessStatuses: []string{StatusArgumentsValidated, StatusInputStaged, StatusPreparationFailed}},
 		bb_ability_task.BusinessStepSpec{Step: StepCLIExecution, BusinessStatuses: []string{StatusProcessExited, StatusProcessFailed, StatusProcessCancelled, StatusLaunchFailed}},
@@ -29,7 +33,7 @@ func LoadAPIMethods() {
 	)
 	bb_api_supported_methods.AddMethod(&bb_api_supported_methods.SupportedMethod{
 		Name:        MethodPXDesign,
-		Description: "官方受管 runtime 当前仅核准 preview + 显式 use_msa=false，须可信完整资源集合已 ready；extended/custom 自动下载分支拒绝启动。提交 PXDesign 设计流水线任务（对应 CLI：pxdesign-run pipeline）。preset 走 arguments。异步队列使用配置的主关系库（支持 SQLite）。未配置 cli_cfg.pxdesign.binary 时 Execute 拒绝启动进程。",
+		Description: "官方受管 runtime 当前仅核准 preview + 显式 use_msa=false，须可信完整资源集合已 ready；extended/custom 自动下载分支拒绝启动。提交 PXDesign 设计流水线任务（对应 CLI：pxdesign-run pipeline）。preset 走 arguments。异步队列使用配置的主关系库（支持 SQLite）。入队前复查环境与资源，未就绪返回 10002，不创建任务。",
 		Async:       true,
 		InputSchema: InputSchema(),
 		Execute:     Execute,

@@ -454,6 +454,21 @@ ENVSTUB
     fail "$suite ignored a real environment error"
   fi
   [[ ! -d "$PREFIX/releases/broken" && "$(current_of "$PREFIX/current")" == old ]] || fail "$suite changed current on failure"
+  printf '%s\n' "$suite" > "$MARKER"
+  ln -s releases/new "$PREFIX/previous"
+  if [[ "$OSTYPE" == darwin* ]]; then
+    # 测试目录内用 BSD mv -h 替代 GNU mv -T，均替换链接本身。
+    mkdir -p "$PKG/test-bin"
+    printf '%s\n' '#!/bin/bash' '[[ $1 == -T ]] || exit 2' 'exec /bin/mv -h "$2" "$3"' > "$PKG/test-bin/mv"
+    chmod +x "$PKG/test-bin/mv"
+    PATH="$PKG/test-bin:$PATH"
+  fi
+  cmd_rollback
+  [[ "$(current_of "$PREFIX/current")" == new && "$(current_of "$PREFIX/previous")" == old ]] || fail "$suite failed to restore a verified environment"
+  if ( cmd_rollback ); then
+    fail "$suite restored a broken environment"
+  fi
+  [[ "$(current_of "$PREFIX/current")" == new ]] || fail "$suite changed current on failed rollback"
 )
 for suite in protenix pxdesign; do bb_test_runtime_environment "$suite"; done
 if [[ ${1:-} == --environment-only ]]; then

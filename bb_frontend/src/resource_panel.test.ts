@@ -1,7 +1,18 @@
 import { describe, expect, test } from "bun:test";
-import { formatBytesPair, formatShanghaiTime, setsFromPayload, snapshotFromPayload } from "./resource_panel.ts";
+import { formatBytesPair, formatShanghaiTime, resourceAvailabilityFor, setsFromPayload, snapshotFromPayload } from "./resource_panel.ts";
 
 describe("resource panel mapping", () => {
+  test("only a single consistent ready entry enables its own submission", () => {
+    const ready = { set: "protenix.v1", available: true, runtime_state: "ready", resource_state: "ready", message: "检查通过" };
+    const blocked = { set: "pxdesign.preview", available: false, message: "缺少资源", confirmation_token: "private", detail: "/private/path" };
+    const payload = { sets: [ready, blocked] };
+    expect(resourceAvailabilityFor(payload, ready.set).available).toBe(true);
+    expect(resourceAvailabilityFor(payload, blocked.set)).toEqual({ available: false, message: "缺少资源" });
+    for (const sets of [null, [], [blocked], [ready, ready], [{ ...ready, available: "true" }], [{ ...ready, runtime_state: "unknown" }], [{ ...ready, resource_state: "invalid" }]]) {
+      expect(resourceAvailabilityFor({ sets }, ready.set).available).toBe(false);
+    }
+  });
+
   test("setsFromPayload only keeps enabled id strings", () => {
     expect(setsFromPayload({ sets: ["protenix", "pxdesign", 1, ""] })).toEqual(["protenix", "pxdesign"]);
     expect(setsFromPayload({})).toEqual([]);

@@ -3,12 +3,13 @@ package bb_ability_protenix
 import (
 	"context"
 	"errors"
-	"github.com/0xdevelop/bioBox/bb_ability/bb_ability_adapter_protenix"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/0xdevelop/bioBox/bb_ability/bb_ability_adapter_protenix"
+	"github.com/0xdevelop/bioBox/bb_ability/bb_ability_resource"
 	"github.com/0xdevelop/bioBox/bb_ability/bb_ability_task"
 	"github.com/0xdevelop/bioBox/bb_api/bb_api_auth/bb_api_auth_common"
 	"github.com/0xdevelop/bioBox/bb_api/bb_api_error_code"
@@ -21,6 +22,17 @@ import (
 const MethodProtenix = "protenix"
 
 func LoadAPIMethods() {
+	bb_ability_task.RegisterTaskResourceCheck(MethodProtenix, func(ctx context.Context, input interface{}) error {
+		params, ok := bb_api_auth_common.InputObject(input)
+		if !ok {
+			return bb_api_error_code.ErrInvalidArguments
+		}
+		version, err := requestedVersion(params)
+		if err != nil {
+			return err
+		}
+		return bb_ability_resource.RequireResourceAvailability(ctx, "protenix."+version)
+	})
 	bb_ability_task.RegisterBusinessSteps(MethodProtenix,
 		bb_ability_task.BusinessStepSpec{Step: StepInputPreparation, BusinessStatuses: []string{StatusArgumentsValidated, StatusInputStaged, StatusPreparationFailed}},
 		bb_ability_task.BusinessStepSpec{Step: StepCLIExecution, BusinessStatuses: []string{StatusProcessExited, StatusProcessFailed, StatusProcessCancelled, StatusLaunchFailed}},
@@ -28,7 +40,7 @@ func LoadAPIMethods() {
 	)
 	bb_api_supported_methods.AddMethod(&bb_api_supported_methods.SupportedMethod{
 		Name:        MethodProtenix,
-		Description: "提交 Protenix 结构预测任务（对应 CLI：protenix-run pred）。官方受管 runtime 目前仅核准 v1 默认模型、显式 use_msa=false，且须可信完整资源清单已 ready；其余自动下载分支拒绝启动，不静默回退。版本/模型走 arguments。异步队列使用配置的主关系库（支持 SQLite）。version 缺省 v1，用于选择独立 runtime：v1 未单独配置时使用 cli_cfg.protenix.binary，v2 必须配置 cli_cfg.protenix.version_runtimes.v2.binary，不会回退到 v1。对应版本未配置时 Execute 拒绝启动进程。",
+		Description: "提交 Protenix 结构预测任务（对应 CLI：protenix-run pred）。官方受管 runtime 目前仅核准 v1 默认模型、显式 use_msa=false，且须可信完整资源清单已 ready；其余自动下载分支拒绝启动，不静默回退。版本/模型走 arguments。异步队列使用配置的主关系库（支持 SQLite）。version 缺省 v1，用于选择独立 runtime：v1 未单独配置时使用 cli_cfg.protenix.binary，v2 必须配置 cli_cfg.protenix.version_runtimes.v2.binary，不会回退到 v1。入队前复查所选版本的环境与资源，未就绪返回 10002，不创建任务。",
 		Async:       true,
 		InputSchema: InputSchema(),
 		Execute:     Execute,

@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 )
 
@@ -40,6 +41,11 @@ func ValidateInstalled(kind, binary, root string) error {
 		release = prefix
 	} else if err != nil {
 		return err
+	}
+	for _, entry := range []string{"python", kind} {
+		if _, err := exec.LookPath(filepath.Join(release, "venv/bin", entry)); err != nil {
+			return fmt.Errorf("%w: missing or non-executable runtime entry: %s", ErrUnsupported, entry)
+		}
 	}
 	site := filepath.Join(release, "venv/lib/python3.14/site-packages")
 	source := filepath.Join(release, "src/pxdesign-f788441313c8")

@@ -4,7 +4,7 @@
 
 对应命令行：`pxdesign-run pipeline`。输入只有 `input_data`（见下节），不接受服务器路径与内联附件。其余 arguments 与 CLI 长选项对齐：`dump_dir`（CLI `-o/--dump_dir`）、`preset`（`preview`/`extended`/`custom`）、`N_sample`、`N_step`、`N_max_runs`、`dtype`、`eta_max`、`eta_min`、`eta_type`。筛选器/preset 放在 arguments，不进入路径。
 
-注册为 `Async: true`。受理走 `AcceptAsyncTask` → `bb_storage.GormDB` 主库（本实例 SQLite）→ Policy → 同一 Execute，不安装 MySQL/Redis。
+注册为 `Async: true`。`AcceptAsyncTask` 在写入主库前复查 `pxdesign.preview` 的[套件可用性](ability_resource.md)。未就绪返回 `10002`，输入校验仍可用。通过后写入 SQLite，Policy 再调度同一个 `Execute`。
 
 `Execute` 先由 `bb_ability_adapter_pxdesign.Resolve` 取出现阶段这一套 `pxdesign.preview` 阈值，再由 `Check` 调用同一个 `ConfirmCommandReady`。不符合则要求先做 `resource.prepare`，不启动这一条。通过后按 `cli_cfg.pxdesign.binary` 组装命令：target 拷到 `work_root/<task_id>/input/files/`，写 `input/input.yaml`。输出写到同任务 `output/`，在新进程组中启动官方包装命令。`task.artifacts` 只列出 `output/` 与顶层 `run.log`，不会把 `input/` 当作产物。`binary` 为空时返回 `pxdesign CLI binary is not configured`，不会猜路径，也不会启动进程。结果摘要包含退出码、是否取消、CIF 数量和是否存在 ERR 目录。
 

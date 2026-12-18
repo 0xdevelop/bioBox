@@ -35,7 +35,7 @@ import { asRecord, isTaskDone, taskFromPayload } from "./task_view.ts";
 import {
   emptyView,
   errorView,
-  forbiddenView,
+  resourceAvailabilityFor,
   loadingView,
   readyView,
   renderResourcePanel,
@@ -46,6 +46,7 @@ import {
 
 type JobName = "protenix" | "pxdesign";
 type JobView = {
+  resource: string;
   method: string;
   lines: string[];
   taskId: string;
@@ -54,8 +55,8 @@ type JobView = {
 };
 
 const jobs: Record<JobName, JobView> = {
-  protenix: { method: "flow.protenix.predict", lines: ["idle"], taskId: "", abort: null, ticket: 0 },
-  pxdesign: { method: "flow.pxdesign.design", lines: ["idle"], taskId: "", abort: null, ticket: 0 },
+  protenix: { resource: "protenix.v1", method: "flow.protenix.predict", lines: ["idle"], taskId: "", abort: null, ticket: 0 },
+  pxdesign: { resource: "pxdesign.preview", method: "flow.pxdesign.design", lines: ["idle"], taskId: "", abort: null, ticket: 0 },
 };
 
 function bbFrontendRequireElement<T extends HTMLElement>(selector: string, elementType: new () => T): T {
@@ -105,6 +106,9 @@ const sceneReset = bbFrontendRequireElement("#scene-reset", HTMLButtonElement);
 const structureSelect = bbFrontendRequireElement("#structure-select", HTMLSelectElement);
 const instrumentLog = bbFrontendRequireElement("#instrument-log", HTMLElement);
 const instrumentResource = bbFrontendRequireElement("#instrument-resource", HTMLElement);
+const resourceAvailability = bbFrontendRequireElement("#resource-availability", HTMLElement);
+let resourceRequest = 0;
+let availabilityRequest = 0;
 const refreshBusinessResource = bbFrontendRequireElement("#refresh-business-resource", HTMLButtonElement);
 const dockTabs = bbFrontendRequireElement("#dock-tabs", HTMLElement);
 const instrumentDock = bbFrontendRequireElement("#instrument-dock", HTMLElement);
@@ -508,6 +512,10 @@ function goTo(page: AppPage): void {
 }
 
 function applyRoute(): void {
+  ++resourceRequest;
+  ++availabilityRequest;
+  instrumentResource.replaceChildren();
+  instrumentResource.hidden = true;
   const page = currentPage();
   if (!hasSession()) {
     bbFrontendTargetInput.value = "";
@@ -562,7 +570,6 @@ async function hydrateSession(): Promise<void> {
 
 
 let dockTab = "forms";
-let resourceRequest = 0;
 
 function syncDockLayout(): void {
   const narrow = window.innerWidth <= 1280;
@@ -587,14 +594,64 @@ function selectDockTab(name: string): void {
   syncDockLayout();
 }
 
+function renderBusinessAvailability(payload: unknown, checking = false): void {
+  const summary: HTMLElement[] = [];
+  for (const [name, job] of Object.entries(jobs)) {
+    const state = checking
+      ? { available: false, message: "正在检查可用性…" }
+      : resourceAvailabilityFor(payload, job.resource);
+    const button = bbFrontendRequireElement(`#submit-${name}`, HTMLButtonElement);
+    const note = bbFrontendRequireElement(`#availability-${name}`, HTMLElement);
+    button.disabled = !state.available;
+    note.dataset.ready = String(state.available);
+    note.textContent = state.available ? "环境与资源检查通过，可以提交" : state.message;
+    const row = document.createElement("p");
+    row.className = "availability-note";
+    row.dataset.ready = String(state.available);
+    row.textContent = state.message.startsWith(job.resource) ? state.message : `${job.resource}  ${state.message}`;
+    summary.push(row);
+  }
+  resourceAvailability.replaceChildren(...summary);
+  if (!checking && !canManage() && summary.some((row) => row.dataset.ready === "false")) {
+    const hint = document.createElement("p");
+    hint.className = "resource-msg";
+    hint.textContent = "请联系管理员核对环境和资源，处理后点“刷新”。仍可校验输入和查看历史任务。";
+    resourceAvailability.append(hint);
+  }
+  stageBinding.resourceNote = summary.map((row) => row.textContent).join(" · ");
+}
+
+async function syncBusinessAvailability(): Promise<unknown> {
+  const ticket = ++availabilityRequest;
+  renderBusinessAvailability(null, true);
+  try {
+    const outcome = await callTool("resource.availability", {});
+    if (ticket !== availabilityRequest) {
+      return;
+    }
+    if (outcome.isError && String(asRecord(outcome.value)?.error_code) === "10004") {
+      handleAuthFailure(new Error("未登录"));
+      return;
+    }
+    const payload = outcome.isError ? null : outcome.value;
+    renderBusinessAvailability(payload);
+    return payload;
+  } catch (error: unknown) {
+    if (ticket !== availabilityRequest || handleAuthFailure(error)) {
+      return;
+    }
+    renderBusinessAvailability(null);
+    return null;
+  }
+}
+
 async function syncBusinessResource(): Promise<void> {
-  if (!canManage()) {
-    refreshBusinessResource.hidden = true;
-    renderResourcePanel(instrumentResource, forbiddenView());
+  const ticket = ++resourceRequest;
+  await syncBusinessAvailability();
+  if (ticket !== resourceRequest || !hasSession() || !canManage()) {
     return;
   }
-  refreshBusinessResource.hidden = false;
-  const ticket = ++resourceRequest;
+  instrumentResource.hidden = false;
   renderResourcePanel(instrumentResource, loadingView());
   try {
     const setsOutcome = await callTool("resource.sets", {});
@@ -631,7 +688,7 @@ async function syncBusinessResource(): Promise<void> {
     }
     renderResourcePanel(instrumentResource, readyView(rows));
   } catch (error: unknown) {
-    if (handleAuthFailure(error) || ticket !== resourceRequest) {
+    if (ticket !== resourceRequest || handleAuthFailure(error)) {
       return;
     }
     renderResourcePanel(instrumentResource, errorView(error instanceof Error ? error.message : "无法查询资源状态"));
@@ -1013,6 +1070,15 @@ async function watchTask(job: JobView, output: HTMLElement, taskId: string, tick
 }
 
 async function submitJob(job: JobView, output: HTMLElement, read: () => BuildResult | Promise<BuildResult>): Promise<void> {
+  const payload = await syncBusinessAvailability();
+  if (payload === undefined || !hasSession()) {
+    return;
+  }
+  const state = resourceAvailabilityFor(payload, job.resource);
+  if (!state.available) {
+    output.textContent = state.message;
+    return;
+  }
   job.abort?.abort();
   const ticket = job.ticket + 1;
   job.ticket = ticket;
@@ -1037,6 +1103,12 @@ async function submitJob(job: JobView, output: HTMLElement, read: () => BuildRes
       return;
     }
     if (outcome.isError) {
+      if (String(asRecord(outcome.value)?.error_code) === "10002") {
+        output.textContent = errorText(outcome.value, "当前套件暂不可用");
+        job.lines = [output.textContent];
+        void syncBusinessResource();
+        return;
+      }
       const text = typeof outcome.value === "string" ? outcome.value : JSON.stringify(redact(outcome.value), null, 2);
       output.textContent = text;
       job.lines = text.split("\n").slice(0, 8);

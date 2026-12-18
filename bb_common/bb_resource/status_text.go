@@ -20,6 +20,8 @@ func ResourceStatusSummary(s Snapshot) string {
 		state = "下载已关闭"
 	case "awaiting_confirmation":
 		state = "等待下载确认"
+	case "preparing", "downloading", "verifying", "archive_downloading", "archive_verifying", "archive_ready", "extracting":
+		state = "资源准备中"
 	case "misconfigured", "unsupported":
 		state = "资源配置不可用"
 	case "invalid":

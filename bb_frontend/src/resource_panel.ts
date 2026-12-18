@@ -1,6 +1,22 @@
 import { asRecord } from "./task_view.ts";
 
-export type ResourcePanelKind = "forbidden" | "loading" | "empty" | "error" | "ready";
+export type ResourcePanelKind = "loading" | "empty" | "error" | "ready";
+
+export type ResourceAvailability = { available: boolean; message: string };
+export const RESOURCE_CHECK_FAILED = "无法确认可用性，暂不可提交。请在资源面板刷新。";
+
+export function resourceAvailabilityFor(payload: unknown, id: string): ResourceAvailability {
+  const sets = asRecord(payload)?.sets;
+  const matches = Array.isArray(sets) ? sets.map(asRecord).filter((row) => row?.set === id) : [];
+  const row = matches.length === 1 ? matches[0] : null;
+  if (!row || typeof row.message !== "string" || !row.message.trim() || typeof row.available !== "boolean") {
+    return { available: false, message: RESOURCE_CHECK_FAILED };
+  }
+  if (row.available && (row.runtime_state !== "ready" || row.resource_state !== "ready")) {
+    return { available: false, message: RESOURCE_CHECK_FAILED };
+  }
+  return { available: row.available, message: row.message };
+}
 
 export type ResourceSnapshotView = {
   set: string;
@@ -17,7 +33,6 @@ export type ResourcePanelView = {
   rows: ResourceSnapshotView[];
 };
 
-export const RESOURCE_FORBIDDEN = "资源查询仅管理员可调用";
 export const RESOURCE_LOADING = "正在查询…";
 export const RESOURCE_EMPTY = "当前没有已启用的资源集合";
 
@@ -106,10 +121,6 @@ function numberish(value: unknown): number | null {
     return Number(value);
   }
   return null;
-}
-
-export function forbiddenView(): ResourcePanelView {
-  return { kind: "forbidden", message: RESOURCE_FORBIDDEN, rows: [] };
 }
 
 export function loadingView(): ResourcePanelView {

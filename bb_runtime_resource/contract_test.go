@@ -56,6 +56,22 @@ func TestOfficialManifestCompletenessAndRelativeSymlinkRoots(t *testing.T) {
 	}
 }
 
+func TestResourceInstalledRejectsMissingCommand(t *testing.T) {
+	root := t.TempDir()
+	prefix := filepath.Join(root, "runtime", "protenix")
+	bin := filepath.Join(prefix, "current", "venv", "bin")
+	if err := os.MkdirAll(bin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "python"), []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	err := ValidateInstalled("protenix", filepath.Join(prefix, "bin", "protenix-run"), root)
+	if !errors.Is(err, ErrUnsupported) || !strings.Contains(err.Error(), "runtime entry: protenix") {
+		t.Fatalf("missing command was not identified: %v", err)
+	}
+}
+
 func TestRoleManifestFollowsSingleConfiguredRootValue(t *testing.T) {
 	app, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {

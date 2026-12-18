@@ -728,6 +728,8 @@ function rollbackRuntime() {
             fi
         done
         [[ ${was_active} -eq 1 ]] && systemctl_user start "${APP_NAME}.service"
+        BB_INSTALL_PENDING_APPS=()
+        bb_install_report
         return ${rc}
     fi
 }

@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/0xdevelop/bioBox/bb_ability/bb_ability_resource"
 	"github.com/0xdevelop/bioBox/bb_ability/bb_ability_task"
 	"github.com/0xdevelop/bioBox/bb_api/bb_api_auth/bb_api_auth_verify_code"
 	"github.com/0xdevelop/bioBox/bb_policy/bb_policy_config"
@@ -23,6 +24,7 @@ var (
 func PolicyServicesStart() func() {
 	ctx, cancel := context.WithCancel(context.Background())
 	var pending sync.WaitGroup
+	pending.Go(func() { bb_ability_resource.CheckResourceAvailability(ctx) })
 	pending.Add(1)
 	go func() {
 		defer pending.Done()

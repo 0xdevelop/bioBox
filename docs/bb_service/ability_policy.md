@@ -18,6 +18,8 @@
 
 # 2. 业务流转
 
+调度服务启动时异步执行一次[套件可用性检查](ability_resource.md)。它随服务取消并等待退出，不占任务执行名额，也不在调度循环里定时扫描。
+
 `main.go` 在数据库迁移完成后调用 `PolicyServicesStart()`；该方法拉起内部 goroutine 后立即返回，由内部唯一大循环驱动：
 
 ```mermaid

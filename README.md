@@ -67,5 +67,6 @@ debug / test / release 读哪份配置、默认端口、test_ui，以及 GoLand 
 
 - 系统设计、API 与各域能力：[docs/bb_service](docs/bb_service/)
 - 任务查询与只读步进：[任务操作说明](docs/bb_service/task_operations.md)
+- [套件可用性与资源权限](docs/bb_service/ability_resource.md)
 - 验证码日志与可选邮件：[操作说明](docs/bb_service/verification_delivery.md)
 - 上游资源准备：[资源准备契约](docs/bb_upstream/resource_preparation_contract.md)

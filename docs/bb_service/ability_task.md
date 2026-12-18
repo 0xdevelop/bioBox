@@ -34,7 +34,9 @@ flowchart LR
         Adapter --> Gate["APIExecuter 门禁"]
         Gate --> AsyncCheck{"Async 方法？"}
         AsyncCheck -- 否 --> Exec["Execute 同步执行"]
-        AsyncCheck -- 是 --> Accept["AcceptAsyncTask：写入持久化排队区"]
+        AsyncCheck -- 是 --> Ready{"已登记的资源检查通过？"}
+        Ready -- 否 --> Reject["返回业务错误，不创建任务"]
+        Ready -- 通过或无需检查 --> Accept["AcceptAsyncTask 写入持久化排队区"]
         Accept --> TaskID["返回 { task_id }"]
     end
     subgraph 执行["执行（后台 Worker，policy 拉起）"]
@@ -140,7 +142,7 @@ stateDiagram-v2
 
 - **认领**：SQLite 单条条件 `UPDATE … WHERE id=(SELECT … queued … LIMIT 1) AND run_status=queued RETURNING *`，置 `running` 并 `execution_count + 1`，返回行才执行；其他行锁引擎保留事务 SKIP LOCKED（本轮未验）。8 Worker/24 任务实测每条 Execute 一次。
 - **Worker 并发**：由 Policy 按 `runtime.NumCPU() × policy_cfg.workers_scaller` 计算全局上限，可用 `max_workers` 正数加绝对上限（取较小值）；每个 Worker 只认领并执行一条任务，完成后 goroutine 自然释放。
-- **排队区**：受理层不设人为的每用户在途数量上限；主关系库 任务记录承载排队，资源故障按正常数据库错误返回。
+- **排队区**由主关系库任务记录承载。套件在装配时登记只读检查，`AcceptAsyncTask` 在开启写事务前复查所选套件的[可用性](ability_resource.md)。环境或资源未就绪时返回业务错误 `10002`，不写任务或 `accepted` 步骤。数据库错误仍按数据库错误处理。其他方法沿用原受理规则。
 - **选库与退出**：Task 使用 `bb_storage.GormDB(ctx)` 主库；停机停止派发并取消在途 Execute，等进程组清理后关闭库。SQLite 单连接池，短生命周期锁串行认领/恢复/取消/终态转换，调度仍只有 Policy。
 - 普通状态查询读已提交快照不加锁；并发状态变更一律条件原子更新或行锁事务。共享瓶颈是全局 DB 连接池（Worker 与请求线程共用），池容量属部署参数。
 - **任务身份快照**：Worker 把 `AsyncTaskInfo{TaskID, UserID}` 注入 context，业务 `Execute` 经 `AsyncTaskInfoFromContext` 读取——与门禁在线身份语义分离，异步执行不要求受理时的 session 仍存活。

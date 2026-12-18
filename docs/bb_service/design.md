@@ -42,7 +42,7 @@
 
 - 独立模式（单产品包 `install_<app>.sh`）：安装目录默认 `~/.local/share/<app>`（`<APP>_PREFIX` 覆盖），不需要 sudo
 - 整合包由运行服务的普通用户通过 `install_bioBox.sh` 安装。安装前缀默认为 `$INSTALL_HOME/.bioBox`，可用 `BIOBOX_PREFIX` 覆盖。安装脚本调用包内 `runtime/<app>/install_<app>.sh` 并显式传入 `<APP>_PREFIX`，运行时位于 `<安装前缀>/runtime/<app>/`，uv 托管的 Python 与缓存位于 `<安装前缀>/runtime/uv/`。用户身份与权限见 [安装规则](../dev/install.md#前缀与身份)。
-- Python 环境和权重不打进 ZIP。安装时用 uv/pip 现场建 venv。调用前由服务层统一前置检查按该组件已配置阈值核对权重和运行环境。缺文件时走 API 方法 `resource.prepare`。`WEIGHTS_REUSE_FROM` 已退役。
+- Python 环境和权重不打进 ZIP。安装时用 uv/pip 现场建 venv，通过环境自检后保留。服务启动时按套件检查资源，缺件只限制相关功能。成员可查询 [resource.availability](ability_resource.md)，入队和执行前分别复查。资源准备权限和下载策略仍由管理员控制。`WEIGHTS_REUSE_FROM` 已退役。
 - `releases/<版本>/` 每版一套 venv，`current` 和 `previous` 是符号链接。`update` 先准备新版本的运行环境，校验通过再原子切换，失败不动旧版本。`rollback` 切回 `previous`。
 - `update` 保留 `conf/`（配置）和 `data/`（权重）。单个运行时的 `install_<app>.sh uninstall` 默认保留两者，加 `--purge` 才删除。`install_bioBox.sh` 菜单 3 整体卸载会删除整个安装前缀（含权重）。
 

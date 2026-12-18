@@ -61,6 +61,7 @@
             <div id="instrument-forms">
               <form class="job" id="protenix-form" novalidate>
                               <h3>Protenix 结构预测</h3>
+                              <p id="availability-protenix" class="availability-note" role="status">正在检查可用性…</p>
                               <label>任务名 <input name="name" value="deca_alanine" /></label>
                               <fieldset class="rows">
                                 <legend>实体（sequences）</legend>
@@ -80,11 +81,12 @@
                                 <summary>请求预览</summary>
                                 <pre id="protenix-preview"></pre>
                               </details>
-                              <button id="submit-protenix" type="submit">提交 flow.protenix.predict</button>
+                              <button id="submit-protenix" type="submit" aria-describedby="availability-protenix" disabled>提交 flow.protenix.predict</button>
                               <pre id="protenix-output"></pre>
                             </form>
                             <form class="job" id="pxdesign-form" novalidate>
                               <h3>PXDesign 结合体设计</h3>
+                              <p id="availability-pxdesign" class="availability-note" role="status">正在检查可用性…</p>
                               <label>目标结构（PDB/CIF，选择后经 file.upload 上传） <input name="target" type="file" accept=".pdb,.cif" /></label>
                               <p class="file-name" id="pxdesign-file-name"></p>
                               <div class="field-grid">
@@ -106,7 +108,7 @@
                                 <summary>请求预览</summary>
                                 <pre id="pxdesign-preview"></pre>
                               </details>
-                              <button id="submit-pxdesign" type="submit">提交 flow.pxdesign.design</button>
+                              <button id="submit-pxdesign" type="submit" aria-describedby="availability-pxdesign" disabled>提交 flow.pxdesign.design</button>
                               <pre id="pxdesign-output"></pre>
                             </form>
             </div>
@@ -126,9 +128,10 @@
           <section class="inst inst-resource" data-dock-panel="resource">
             <div class="history-head">
               <h2>资源</h2>
-              <button id="refresh-business-resource" type="button" hidden>刷新</button>
+              <button id="refresh-business-resource" type="button">刷新</button>
             </div>
-            <div id="instrument-resource" class="resource-panel">资源查询仅管理员可调用</div>
+            <div id="resource-availability" class="resource-panel" role="status"></div>
+            <div id="instrument-resource" class="resource-panel" hidden></div>
           </section>
         </div>
         <select id="structure-select" hidden></select>

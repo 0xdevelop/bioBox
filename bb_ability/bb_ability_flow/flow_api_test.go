@@ -2,8 +2,11 @@ package bb_ability_flow_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -19,6 +22,7 @@ import (
 	"github.com/0xdevelop/bioBox/bb_api/bb_api_auth/bb_api_auth_session"
 	"github.com/0xdevelop/bioBox/bb_api/bb_api_executer"
 	"github.com/0xdevelop/bioBox/bb_api/bb_api_supported_methods"
+	"github.com/0xdevelop/bioBox/bb_common/bb_resource"
 	"github.com/0xdevelop/bioBox/bb_config"
 	"github.com/0xdevelop/bioBox/bb_storage"
 	"github.com/0xdevelop/bioBox/bb_storage/bb_storage_config"
@@ -30,11 +34,32 @@ const tinyPDB = "HEADER    TEST\nATOM      1  N   ALA A   1      11.104   6.134 
 var sendInterval = 60
 
 // 上传文件落在测试二进制所在目录 data/files（go test 的临时构建目录）。
+func flowResourceFixture(t *testing.T) *bb_config.CLIBinaryConfig {
+	t.Helper()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "private-fixture.dat")
+	binary := filepath.Join(dir, "fixture-command")
+	body := []byte("test fixture")
+	if err := os.WriteFile(path, body, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(body)
+	return &bb_config.CLIBinaryConfig{Binary: binary, Resources: &bb_resource.Config{
+		Enabled: true, Files: []bb_resource.File{{Path: path, SHA256: hex.EncodeToString(sum[:]), Size: int64(len(body))}},
+	}}
+}
+
 func setup(t *testing.T) *gorm.DB {
 	t.Helper()
 	previousConfig, previousAuth := bb_config.GlobalConfig, bb_api_auth_config.CurrentCfgAuth
 	enabled := true
-	bb_config.GlobalConfig = &bb_config.FileConfig{StorageCfg: bb_storage_config.Default(filepath.Join(t.TempDir(), "flow.db"))}
+	bb_config.GlobalConfig = &bb_config.FileConfig{
+		StorageCfg: bb_storage_config.Default(filepath.Join(t.TempDir(), "flow.db")),
+		CliCfg:     &bb_config.CLIConfig{Protenix: flowResourceFixture(t), PXDesign: flowResourceFixture(t)},
+	}
 	bb_api_auth_config.CurrentCfgAuth = &bb_api_auth_config.AuthConfig{
 		Enabled: &enabled,
 		Verification: &bb_api_auth_config.VerificationConfig{
@@ -140,6 +165,81 @@ func design(ref string) map[string]interface{} {
 }
 
 // 组合 ≡ 手动逐个调基础方法：同输入两条路径落库的任务 method 与 input_payload 一致。
+func TestFlowResourceAvailabilityBeforeAcceptance(t *testing.T) {
+	db := setup(t)
+	login(t, db, "first", "first@example.com", "111111")
+	member := login(t, db, "member", "member@example.com", "222222")
+	if fail, got := call(t, "", "resource.availability", map[string]interface{}{}); !fail || got["error_code"] != float64(10004) {
+		t.Fatalf("anonymous availability: %v", got)
+	}
+	if fail, got := call(t, member, "resource.status", map[string]interface{}{"set": "protenix.v1"}); !fail || got["error_code"] != float64(10004) {
+		t.Fatalf("member read admin details: %v", got)
+	}
+	cfg := bb_config.GlobalConfig.CliCfg
+	file := cfg.Protenix.Resources.Files[0]
+	check := func(ready bool, want string) {
+		t.Helper()
+		fail, got := call(t, member, "resource.availability", map[string]interface{}{})
+		raw, _ := json.Marshal(got)
+		for _, secret := range []string{filepath.Dir(file.Path), filepath.Base(file.Path), file.SHA256, "confirmation_token", "detail", "updated_at"} {
+			if strings.Contains(string(raw), secret) {
+				t.Fatal("member response exposed private status")
+			}
+		}
+		if fail {
+			t.Fatalf("availability: %v", got)
+		}
+		sets := got["sets"].([]interface{})
+		first := sets[0].(map[string]interface{})
+		if first["available"] != ready || first["resource_state"] != want || sets[1].(map[string]interface{})["available"] != true {
+			t.Fatalf("unexpected independent availability: %v", sets)
+		}
+		if want == "download_disabled" && first["missing_count"] != "1" {
+			t.Fatalf("missing count: %v", first)
+		}
+	}
+	check(true, "ready")
+	if err := os.Rename(file.Path, file.Path+".part"); err != nil {
+		t.Fatal(err)
+	}
+	check(false, "download_disabled")
+	if fail, _ := call(t, member, "protenix.input.validate", deca()); fail {
+		t.Fatal("input validation depends on resources")
+	}
+	_, up := call(t, member, "file.upload", map[string]interface{}{"name": "t.pdb", "content": base64.StdEncoding.EncodeToString([]byte(tinyPDB))})
+	px := design(up["ref"].(string))
+	cfg.PXDesign.Binary += ".missing"
+	for name, args := range map[string]map[string]interface{}{
+		"protenix": deca(), "flow.protenix.predict": deca(), "pxdesign": px, "flow.pxdesign.design": px,
+	} {
+		fail, got := call(t, member, name, args)
+		if !fail || got["error_code"] != float64(10002) || !strings.Contains(got["error_msg"].(string), "暂不可") || strings.Contains(got["error_msg"].(string), "/") {
+			t.Fatalf("%s: %v", name, got)
+		}
+	}
+	cfg.PXDesign.Binary = strings.TrimSuffix(cfg.PXDesign.Binary, ".missing")
+	if err := os.WriteFile(file.Path, []byte("corrupt"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check(false, "invalid")
+	if err := os.Rename(file.Path+".part", file.Path); err != nil {
+		t.Fatal(err)
+	}
+	check(true, "ready")
+	v2 := deca()
+	v2["version"] = "v2"
+	if fail, got := call(t, member, "protenix", v2); !fail || got["error_code"] != float64(10002) {
+		t.Fatalf("unconfigured version fell back: %v", got)
+	}
+	var count int64
+	if err := db.Model(&bb_ability_task_model.AsyncTask{}).Count(&count).Error; err != nil || count != 0 {
+		t.Fatalf("refused requests created tasks: %d, %v", count, err)
+	}
+	if fail, got := call(t, member, "flow.protenix.predict", deca()); fail || got["run_status"] != "queued" {
+		t.Fatalf("availability did not recover: %v", got)
+	}
+}
+
 func TestCompositeMatchesManualSteps(t *testing.T) {
 	db := setup(t)
 	alice := login(t, db, "alice", "alice@example.com", "111111")

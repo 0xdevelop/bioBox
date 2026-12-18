@@ -1,4 +1,4 @@
-> 本文件由 `gen_api_docs.sh` 从方法注册表生成（v0.0.17，共 44 个方法），禁止手改；新增方法后重新执行生成。
+> 本文件由 `gen_api_docs.sh` 从方法注册表生成（v0.0.17，共 45 个方法），禁止手改；新增方法后重新执行生成。
 
 # 1. 统一调用方式
 
@@ -1205,7 +1205,36 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 
 # 8. Resource
 
-## 8.1. resource.sets
+## 8.1. resource.availability
+
+只读查询各套件运行环境、资源状态、缺项数及能否提交。沿用统一准入，不返回文件路径、凭据或确认指纹，不下载资源。
+
+`arguments` 传参举例（仅含必填字段）：
+
+```json
+{}
+```
+
+可选字段：`jwt_token`。
+
+`arguments` JSON Schema（约束说明，非请求体；`required` 数组 = 必填字段清单）：
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "jwt_token": {
+      "description": "一次只带一种凭证：自签 JWT，或 ptxk_ 前缀 API key（校验不同）。已带 Authorization: Bearer 时省略；显式传入优先于头。",
+      "maxLength": 8192,
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "type": "object"
+}
+```
+
+## 8.2. resource.sets
 
 列出当前实例已启用的资源配置集合 ID。仅 admin。
 
@@ -1234,7 +1263,7 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 }
 ```
 
-## 8.2. resource.status
+## 8.3. resource.status
 
 查询配置资源集合及最后下载字节快照（不是推理进度）；不下载。任务生命周期仍以 task.get 为准。仅 admin。
 
@@ -1273,7 +1302,7 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 }
 ```
 
-## 8.3. resource.prepare
+## 8.4. resource.prepare
 
 明确确认 status 返回的指纹，仅准备所指配置集合；沿用持久异步任务，不启动推理。仅 admin。
 
@@ -1480,7 +1509,7 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 
 # 10. protenix
 
-提交 Protenix 结构预测任务（对应 CLI：protenix-run pred）。官方受管 runtime 目前仅核准 v1 默认模型、显式 use_msa=false，且须可信完整资源清单已 ready；其余自动下载分支拒绝启动，不静默回退。版本/模型走 arguments。异步队列使用配置的主关系库（支持 SQLite）。version 缺省 v1，用于选择独立 runtime：v1 未单独配置时使用 cli_cfg.protenix.binary，v2 必须配置 cli_cfg.protenix.version_runtimes.v2.binary，不会回退到 v1。对应版本未配置时 Execute 拒绝启动进程。
+提交 Protenix 结构预测任务（对应 CLI：protenix-run pred）。官方受管 runtime 目前仅核准 v1 默认模型、显式 use_msa=false，且须可信完整资源清单已 ready；其余自动下载分支拒绝启动，不静默回退。版本/模型走 arguments。异步队列使用配置的主关系库（支持 SQLite）。version 缺省 v1，用于选择独立 runtime：v1 未单独配置时使用 cli_cfg.protenix.binary，v2 必须配置 cli_cfg.protenix.version_runtimes.v2.binary，不会回退到 v1。入队前复查所选版本的环境与资源，未就绪返回 10002，不创建任务。
 
 异步方法：受理后返回 `task_id`，进度与结果经任务查询方法读取。
 
@@ -1664,7 +1693,7 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 
 # 12. pxdesign
 
-官方受管 runtime 当前仅核准 preview + 显式 use_msa=false，须可信完整资源集合已 ready；extended/custom 自动下载分支拒绝启动。提交 PXDesign 设计流水线任务（对应 CLI：pxdesign-run pipeline）。preset 走 arguments。异步队列使用配置的主关系库（支持 SQLite）。未配置 cli_cfg.pxdesign.binary 时 Execute 拒绝启动进程。
+官方受管 runtime 当前仅核准 preview + 显式 use_msa=false，须可信完整资源集合已 ready；extended/custom 自动下载分支拒绝启动。提交 PXDesign 设计流水线任务（对应 CLI：pxdesign-run pipeline）。preset 走 arguments。异步队列使用配置的主关系库（支持 SQLite）。入队前复查环境与资源，未就绪返回 10002，不创建任务。
 
 异步方法：受理后返回 `task_id`，进度与结果经任务查询方法读取。
 
@@ -1842,7 +1871,7 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 
 ## 14.1. flow.protenix.predict
 
-【组合接口】内部步骤：protenix.input.validate → protenix。提交 Protenix 预测：先同步校验（与 protenix.input.validate 同一函数），通过后按 protenix 原样入队，返回 {task_id, run_status, summary, steps}。入参与 protenix 相同。
+【组合接口】内部步骤：protenix.input.validate → protenix。提交 Protenix 预测：先同步校验（与 protenix.input.validate 同一函数），校验通过且环境和资源就绪后按 protenix 原样入队，返回 {task_id, run_status, summary, steps}。入参与 protenix 相同。
 
 `arguments` 传参举例（仅含必填字段）：
 
@@ -1932,7 +1961,7 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 
 ## 14.2. flow.pxdesign.design
 
-【组合接口】内部步骤：file.get → pxdesign.input.validate → pxdesign。提交 PXDesign 设计：先 file.get 核对 input_data.target.file 引用的文件，再同步校验（与 pxdesign.input.validate 同一函数），通过后按 pxdesign 原样入队，返回 {task_id, run_status, target, summary, steps}。入参与 pxdesign 相同。
+【组合接口】内部步骤：file.get → pxdesign.input.validate → pxdesign。提交 PXDesign 设计：先 file.get 核对 input_data.target.file 引用的文件，再同步校验（与 pxdesign.input.validate 同一函数），校验通过且环境和资源就绪后按 pxdesign 原样入队，返回 {task_id, run_status, target, summary, steps}。入参与 pxdesign 相同。
 
 `arguments` 传参举例（仅含必填字段）：
 

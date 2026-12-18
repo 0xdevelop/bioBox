@@ -139,9 +139,24 @@ func LoadAPIMethods() {
 	})
 }
 
-// AcceptAsyncTask 是 Async 方法的统一受理：写入持久化排队区并返回 task_id。
+var taskResourceChecks sync.Map
+
+// RegisterTaskResourceCheck 供依赖本地资源的异步方法在装配时登记只读检查。
+func RegisterTaskResourceCheck(method string, check func(context.Context, interface{}) error) {
+	if method == "" || check == nil {
+		panic("ability_task: resource check requires method and predicate")
+	}
+	taskResourceChecks.Store(method, check)
+}
+
+// AcceptAsyncTask 是 Async 方法的统一受理：检查依赖后写入持久化排队区并返回 task_id。
 // 由 APIExecuter（AGENTS 预留的一次性接入）与组合方法 flow.*（2026-11-30 用户同意的例外，入队前先跑同一校验）调用；身份取门禁 context 快照，无身份任务属主为 NULL。
 func AcceptAsyncTask(ctx context.Context, methodName string, abilityParams interface{}) (interface{}, error) {
+	if check, ok := taskResourceChecks.Load(methodName); ok {
+		if err := check.(func(context.Context, interface{}) error)(ctx, abilityParams); err != nil {
+			return nil, err
+		}
+	}
 	inputJSON, err := json.Marshal(abilityParams)
 	if err != nil {
 		return nil, bb_api_error_code.ErrInvalidArguments

@@ -24,7 +24,7 @@ Protenix 与 PXDesign 的依赖、包装入口和安装脚本在 `bb_suites/`。
 
 首次生成配置时，`bb_config/default_resources.go` 提供资源 ID、大小、摘要及可用地址。`bb_runtime_resource/contract.go` 规定当前受支持版本的必需项和路径。`scripts/update_upstreams.sh` 同步子模块和构建配置，尚未联动资源清单。已有安装保留 `conf/config.yaml`。升级时要分别核对新版本要求和存量配置。
 
-以 Protenix 为例，PXDesign 对应的集合 ID 为 `pxdesign.preview`。第二条命令需要配置允许下载，并且操作人已确认当前清单。
+业务页使用 [resource.availability](../bb_service/ability_resource.md) 查询脱敏摘要。下面的本机管理命令以 Protenix 为例，PXDesign 对应的集合 ID 为 `pxdesign.preview`。第二条命令需要配置允许下载，并且操作人已确认当前清单。确认指纹只出现在机器读取的状态 JSON 或管理员查询结果中。
 
 ```bash
 bioBox resource --root <产品前缀> --env-file <已替换 @PREFIX@ 的 runtime env> status protenix.v1

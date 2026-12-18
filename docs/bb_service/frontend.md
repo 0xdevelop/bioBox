@@ -9,6 +9,8 @@
 
 # 1. 前端定位与边界
 
+进入业务页、刷新资源面板和提交前，页面通过 [resource.availability](ability_resource.md) 检查表单对应的套件。表单标题下显示原因，只有环境与资源均就绪时才启用相应的提交按钮。查询出错或响应不完整时保持禁用，用户可以手动刷新。输入校验、预览和历史查询独立可用。管理员另有资源明细，普通成员只看摘要。
+
 `bb_frontend` 是带登录的业务界面，embed 在程序里。未登录时只有登录页，登录成功后才进入业务页。业务页为 `/` 或 `/business`，可提交并跟踪本账号的 Protenix / PXDesign 任务、查看历史、取消未完成任务、取回产物；管理页为 `/manage`，仅服务端确认的 admin 可见入口，可管理用户角色、全站任务、会话与资源准备。非 admin 入口隐藏，直接访问会提示权限不足。17170 测试台不是本界面的一部分。登录沿用 `auth.login.email`。内嵌页面用浏览器访问 bioBox 的主机名和本实例启用的 MCP 端口发送 `POST /` 的 `tools/call`。独立构建时可在 `bb_frontend/package.json` 的 `mcp` 明确指定服务地址。业务页输入区是参数表单，不收整份输入 JSON/YAML，也不提交服务器路径：
 
 - Protenix：任务名、实体行（蛋白链 / DNA / RNA / 配体 / 离子，含数量）、seeds、sample、use_msa（默认关），可一键填入十丙氨酸示例；配体行可选上传 PDB/SDF/MOL/MOL2，经 `file.upload` 后填入 `FILE_bbfile:<file_id>`；提交 `flow.protenix.predict`。
@@ -45,6 +47,8 @@ GoLand 共享 Run/Debug 配置（Run kind = Package，编译整个主包）和�
 2026-11-03 用户要求参考 Cursor 会话 `cc85014d-c5c3-4ed9-9859-7e9ed65e99eb` 回灌通用能力：沿用二进制嵌入、配置控制和页面地址日志；测试台监听字段直接归现有 `bb_config.TestUIConfig`。该会话原话为「在之前的 config 基础上增加字段不就行了」。
 
 # 4. 验收边界与实现进度
+
+- [ ] 🟡 DONE — 本机隔离服务和浏览器已验证缺项、文件损坏、恢复、断连、刷新、账号切换和管理员明细。真实宿主验收待补。
 
 - [x] ✅ ACCEPTED — TS/Bun 页面壳子、前端配置域、静态资源嵌入与既有构建入口已完成本机验收。
 - [x] ✅ ACCEPTED — 配置关闭、非法配置、端口冲突、HTTP 资源访问和监听关闭回归通过；ego lite 实测页面渲染、根路径刷新、JS/CSS 加载及源码路径空响应通过。

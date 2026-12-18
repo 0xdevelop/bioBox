@@ -797,7 +797,26 @@ html[data-scene-theme="light"] .instrument-dock h3 {
   flex-direction: column;
   gap: 4px;
   min-width: 0;
-  overflow: hidden;
+}
+
+.availability-note {
+  margin: 3px 0;
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.availability-note[data-ready="false"] {
+  color: #ffd38a;
+}
+
+html[data-scene-theme="light"] .availability-note[data-ready="false"] {
+  color: #894615;
+}
+
+#instrument-forms button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
 }
 
 #page-business.scene-app .job {

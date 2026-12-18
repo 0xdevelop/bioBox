@@ -158,15 +158,19 @@ func TestAsyncAcceptUsesSqliteWithoutMysql(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	_, err := bb_api_executer.APIExecuter(ctx, bb_api_executer.ToolsCallMethod, map[string]interface{}{
+	bb_config.GlobalConfig.CliCfg = &bb_config.CLIConfig{
+		Protenix: &bb_config.CLIBinaryConfig{Binary: dummyRun(t), Resources: fixtureResources(t)},
+		PXDesign: &bb_config.CLIBinaryConfig{Binary: dummyRun(t), Resources: fixtureResources(t)},
+	}
+	result, err := bb_api_executer.APIExecuter(ctx, bb_api_executer.ToolsCallMethod, map[string]interface{}{
 		"name":      MethodProtenix,
 		"arguments": decaArgs("version", "v1", "model_name", "protenix_base_default_v1.0.0", "use_msa", false, "seeds", "101"),
 	}, "")
-	if err != nil {
+	if err != nil || result == nil || result.IsError {
 		t.Fatalf("protenix async accept on SQLite: %v", err)
 	}
 
-	_, err = bb_api_executer.APIExecuter(ctx, bb_api_executer.ToolsCallMethod, map[string]interface{}{
+	result, err = bb_api_executer.APIExecuter(ctx, bb_api_executer.ToolsCallMethod, map[string]interface{}{
 		"name": bb_ability_pxdesign.MethodPXDesign,
 		"arguments": map[string]interface{}{
 			"input_data": map[string]interface{}{"binder_length": 60, "target": map[string]interface{}{"file": "bbfile:00000000-0000-0000-0000-000000000000", "chains": map[string]interface{}{"A": "all"}}},
@@ -174,7 +178,7 @@ func TestAsyncAcceptUsesSqliteWithoutMysql(t *testing.T) {
 			"N_sample":   2,
 		},
 	}, "")
-	if err != nil {
+	if err != nil || result == nil || result.IsError {
 		t.Fatalf("pxdesign async accept on SQLite: %v", err)
 	}
 }

@@ -122,6 +122,12 @@ func Sets(ctx context.Context, input interface{}) (interface{}, error) {
 }
 
 func LoadAPIMethods() {
+	bb_api_supported_methods.AddMethod(&bb_api_supported_methods.SupportedMethod{
+		Name:        "resource.availability",
+		Description: "只读查询各套件运行环境、资源状态、缺项数及能否提交。沿用统一准入，不返回文件路径、凭据或确认指纹，不下载资源。",
+		InputSchema: bb_api_auth_common.InputSchema(map[string]interface{}{}),
+		Execute:     ResourceAvailability,
+	})
 	bb_api_supported_methods.AddMethod(&bb_api_supported_methods.SupportedMethod{Name: "resource.sets", Description: "列出当前实例已启用的资源配置集合 ID。仅 admin。", RequireAdmin: true, InputSchema: bb_api_auth_common.InputSchema(map[string]interface{}{}), Execute: Sets})
 	bb_api_supported_methods.AddMethod(&bb_api_supported_methods.SupportedMethod{Name: "resource.status", Description: "查询配置资源集合及最后下载字节快照（不是推理进度）；不下载。任务生命周期仍以 task.get 为准。仅 admin。", RequireAdmin: true, InputSchema: bb_api_auth_common.InputSchema(map[string]interface{}{"set": bb_api_auth_common.StringSchema("", 1, 128)}, "set"), Execute: Status})
 	bb_api_supported_methods.AddMethod(&bb_api_supported_methods.SupportedMethod{Name: "resource.prepare", Description: "明确确认 status 返回的指纹，仅准备所指配置集合；沿用持久异步任务，不启动推理。仅 admin。", Async: true, RequireAdmin: true, InputSchema: bb_api_auth_common.InputSchema(map[string]interface{}{"set": bb_api_auth_common.StringSchema("", 1, 128), "confirmation_token": bb_api_auth_common.StringSchema("", 64, 64)}, "set", "confirmation_token"), Execute: Prepare})
