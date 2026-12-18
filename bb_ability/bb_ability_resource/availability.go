@@ -119,7 +119,7 @@ func resourceCheckAvailability(ctx context.Context, id string) ResourceAvailabil
 		}
 		s, statusErr := bb_cli_proc.ResourceStatus(ctx, spec)
 		switch s.State {
-		case "ready", "download_disabled", "awaiting_confirmation", "invalid", "failed", "cancelled":
+		case "ready", "download_disabled", "awaiting_confirmation", "source_missing", "interrupted", "invalid", "failed", "cancelled":
 			item.ResourceState = s.State
 		case "preparing", "downloading", "verifying", "archive_downloading", "archive_verifying", "archive_ready", "extracting":
 			item.ResourceState = "preparing"
@@ -134,7 +134,7 @@ func resourceCheckAvailability(ctx context.Context, id string) ResourceAvailabil
 			}
 		}
 		item.Available = item.RuntimeState == "ready" && item.ResourceState == "ready"
-		item.Message = bb_resource.ResourceStatusSummary(bb_resource.Snapshot{Set: id, State: item.ResourceState, Missing: missing})
+		item.Message = bb_resource.ResourceStatusSummary(bb_resource.Snapshot{Set: id, State: item.ResourceState, Missing: missing, MissingSources: s.MissingSources})
 		if item.RuntimeState != "ready" {
 			item.Message += "，运行环境未就绪，暂不可提交"
 		}

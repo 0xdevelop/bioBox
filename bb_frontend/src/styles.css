@@ -394,6 +394,19 @@ button {
   align-content: start;
 }
 
+#manage-resources button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+#resource-detail {
+  min-height: 2em;
+  max-height: 23em;
+  overflow: auto;
+  line-height: 1.6;
+  font-size: 13px;
+}
+
 .history-head {
   display: flex;
   align-items: center;

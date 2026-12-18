@@ -1265,7 +1265,7 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 
 ## 8.3. resource.status
 
-查询配置资源集合及最后下载字节快照（不是推理进度）；不下载。任务生命周期仍以 task.get 为准。仅 admin。
+管理员只读检查配置集合，返回当前状态、缺项、来源缺失项、可否确认及本地分片。最近传输记录不能证明任务仍在运行，任务状态看 task.get。
 
 `arguments` 传参举例（仅含必填字段）：
 
@@ -1304,7 +1304,7 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 
 ## 8.4. resource.prepare
 
-明确确认 status 返回的指纹，仅准备所指配置集合；沿用持久异步任务，不启动推理。仅 admin。
+仅管理员可确认当前清单。resource.status 的 can_prepare 为 true 且确认指纹匹配时才受理。缺项未配置有效来源、下载已关闭或集合正在准备时拒绝入队。
 
 异步方法：受理后返回 `task_id`，进度与结果经任务查询方法读取。
 

@@ -2,6 +2,10 @@ package bb_ability_resource
 
 import (
 	"context"
+	"errors"
+	"os"
+	"sort"
+
 	"github.com/0xdevelop/bioBox/bb_ability/bb_ability_task"
 	"github.com/0xdevelop/bioBox/bb_ability/bb_ability_user"
 	"github.com/0xdevelop/bioBox/bb_api/bb_api_auth/bb_api_auth_common"
@@ -12,8 +16,6 @@ import (
 	"github.com/0xdevelop/bioBox/bb_common/bb_resource"
 	"github.com/0xdevelop/bioBox/bb_config"
 	"github.com/0xdevelop/bioBox/bb_storage"
-	"os"
-	"sort"
 )
 
 func controller() (bb_resource.Controller, map[string]error, error) {
@@ -64,30 +66,70 @@ func Status(ctx context.Context, input interface{}) (interface{}, error) {
 	if !ok {
 		return nil, bb_api_error_code.ErrInvalidArguments
 	}
+	return resourceAdminStatus(ctx, id)
+}
+
+func resourceAdminStatus(ctx context.Context, id string) (bb_resource.Snapshot, error) {
 	c, errs, err := controller()
 	if err != nil {
-		return nil, err
+		return bb_resource.Snapshot{}, err
 	}
-	if bindErr := errs[id]; bindErr != nil {
-		return bb_resource.MisconfiguredSnapshot(id, bindErr), bindErr
+	if errs[id] != nil || c.Sets[id] == nil {
+		return bb_resource.Snapshot{}, &bb_api_error_code.Error{Code: bb_api_error_code.MethodNotSupported, Message: "资源集合不存在或配置不可用"}
 	}
-	return c.Status(ctx, id)
+	s, err := c.Status(ctx, id)
+	if err != nil && !(s.State == "invalid" && errors.Is(err, bb_resource.ErrIntegrity)) {
+		return bb_resource.Snapshot{}, &bb_api_error_code.Error{Code: bb_api_error_code.MethodNotSupported, Message: "无法核实资源状态，请检查清单和本机文件权限"}
+	}
+	return s, nil
 }
+
+func resourcePrepareArguments(input interface{}) (string, string, error) {
+	p, ok := bb_api_auth_common.InputObject(input)
+	if !ok || !bb_api_auth_common.HasNoUnknownKeys(p, "set", "confirmation_token") {
+		return "", "", bb_api_error_code.ErrInvalidArguments
+	}
+	id, ok := bb_api_auth_common.RequiredString(p, "set")
+	if !ok {
+		return "", "", bb_api_error_code.ErrInvalidArguments
+	}
+	token, ok := bb_api_auth_common.RequiredString(p, "confirmation_token")
+	if !ok || len(token) != 64 {
+		return "", "", bb_api_error_code.ErrInvalidArguments
+	}
+	return id, token, nil
+}
+
+var errResourceConfirmationChanged = &bb_api_error_code.Error{
+	Code:    bb_api_error_code.InvalidArguments,
+	Message: "清单或确认指纹不匹配，请刷新后重新确认",
+}
+
+func resourceCheckPrepare(ctx context.Context, input interface{}) error {
+	id, token, err := resourcePrepareArguments(input)
+	if err != nil {
+		return err
+	}
+	s, err := resourceAdminStatus(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !s.CanPrepare {
+		return &bb_api_error_code.Error{Code: bb_api_error_code.MethodNotSupported, Message: bb_resource.ResourceStatusSummary(s)}
+	}
+	if token != s.Token {
+		return errResourceConfirmationChanged
+	}
+	return nil
+}
+
 func Prepare(ctx context.Context, input interface{}) (interface{}, error) {
 	if err := requireAdminForPrepare(ctx); err != nil {
 		return nil, err
 	}
-	p, ok := bb_api_auth_common.InputObject(input)
-	if !ok {
-		return nil, bb_api_error_code.ErrInvalidArguments
-	}
-	id, ok := bb_api_auth_common.RequiredString(p, "set")
-	if !ok {
-		return nil, bb_api_error_code.ErrInvalidArguments
-	}
-	token, ok := bb_api_auth_common.RequiredString(p, "confirmation_token")
-	if !ok || len(token) != 64 {
-		return nil, bb_resource.ErrConfirmationRequired
+	id, token, err := resourcePrepareArguments(input)
+	if err != nil {
+		return nil, err
 	}
 	c, errs, err := controller()
 	if err != nil {
@@ -96,7 +138,14 @@ func Prepare(ctx context.Context, input interface{}) (interface{}, error) {
 	if bindErr := errs[id]; bindErr != nil {
 		return bb_resource.MisconfiguredSnapshot(id, bindErr), bindErr
 	}
-	return c.Prepare(ctx, id, token)
+	s, err := c.Prepare(ctx, id, token)
+	if errors.Is(err, bb_resource.ErrConfirmationRequired) {
+		return nil, errResourceConfirmationChanged
+	}
+	if errors.Is(err, bb_resource.ErrDownloadDisabled) || errors.Is(err, bb_resource.ErrResourceSourceMissing) || errors.Is(err, bb_resource.ErrResourceBusy) {
+		return nil, &bb_api_error_code.Error{Code: bb_api_error_code.MethodNotSupported, Message: bb_resource.ResourceStatusSummary(s)}
+	}
+	return s, err
 }
 func Sets(ctx context.Context, input interface{}) (interface{}, error) {
 	if _, err := bb_api_auth_session.RequireAdmin(ctx); err != nil {
@@ -122,6 +171,7 @@ func Sets(ctx context.Context, input interface{}) (interface{}, error) {
 }
 
 func LoadAPIMethods() {
+	bb_ability_task.RegisterTaskResourceCheck("resource.prepare", resourceCheckPrepare)
 	bb_api_supported_methods.AddMethod(&bb_api_supported_methods.SupportedMethod{
 		Name:        "resource.availability",
 		Description: "只读查询各套件运行环境、资源状态、缺项数及能否提交。沿用统一准入，不返回文件路径、凭据或确认指纹，不下载资源。",
@@ -129,6 +179,6 @@ func LoadAPIMethods() {
 		Execute:     ResourceAvailability,
 	})
 	bb_api_supported_methods.AddMethod(&bb_api_supported_methods.SupportedMethod{Name: "resource.sets", Description: "列出当前实例已启用的资源配置集合 ID。仅 admin。", RequireAdmin: true, InputSchema: bb_api_auth_common.InputSchema(map[string]interface{}{}), Execute: Sets})
-	bb_api_supported_methods.AddMethod(&bb_api_supported_methods.SupportedMethod{Name: "resource.status", Description: "查询配置资源集合及最后下载字节快照（不是推理进度）；不下载。任务生命周期仍以 task.get 为准。仅 admin。", RequireAdmin: true, InputSchema: bb_api_auth_common.InputSchema(map[string]interface{}{"set": bb_api_auth_common.StringSchema("", 1, 128)}, "set"), Execute: Status})
-	bb_api_supported_methods.AddMethod(&bb_api_supported_methods.SupportedMethod{Name: "resource.prepare", Description: "明确确认 status 返回的指纹，仅准备所指配置集合；沿用持久异步任务，不启动推理。仅 admin。", Async: true, RequireAdmin: true, InputSchema: bb_api_auth_common.InputSchema(map[string]interface{}{"set": bb_api_auth_common.StringSchema("", 1, 128), "confirmation_token": bb_api_auth_common.StringSchema("", 64, 64)}, "set", "confirmation_token"), Execute: Prepare})
+	bb_api_supported_methods.AddMethod(&bb_api_supported_methods.SupportedMethod{Name: "resource.status", Description: "管理员只读检查配置集合，返回当前状态、缺项、来源缺失项、可否确认及本地分片。最近传输记录不能证明任务仍在运行，任务状态看 task.get。", RequireAdmin: true, InputSchema: bb_api_auth_common.InputSchema(map[string]interface{}{"set": bb_api_auth_common.StringSchema("", 1, 128)}, "set"), Execute: Status})
+	bb_api_supported_methods.AddMethod(&bb_api_supported_methods.SupportedMethod{Name: "resource.prepare", Description: "仅管理员可确认当前清单。resource.status 的 can_prepare 为 true 且确认指纹匹配时才受理。缺项未配置有效来源、下载已关闭或集合正在准备时拒绝入队。", Async: true, RequireAdmin: true, InputSchema: bb_api_auth_common.InputSchema(map[string]interface{}{"set": bb_api_auth_common.StringSchema("", 1, 128), "confirmation_token": bb_api_auth_common.StringSchema("", 64, 64)}, "set", "confirmation_token"), Execute: Prepare})
 }

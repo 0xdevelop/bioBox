@@ -135,14 +135,21 @@ func canonicalDestination(path string) (string, error) {
 	}
 }
 
+func resourceValidateOptions(f File, o Options) error {
+	if f.Size < 0 || o.RetryCount < 0 || o.Parallelism < 0 || o.Parallelism > 16 || o.ChunkSize < 0 {
+		return errors.New("invalid resource options")
+	}
+	return nil
+}
+
 // Prepare 不读 stdin。守护进程在需要确认时返回 ErrConfirmationRequired；调用方必须先记下明确确认，再带 Confirmed 调用。已就绪文件由本包独占，调用方不得改。
 func (p Preparer) Prepare(ctx context.Context, f File, o Options) error {
 	digest, err := hex.DecodeString(f.SHA256)
 	if err != nil || len(digest) != sha256.Size {
 		return fmt.Errorf("%w: trusted sha256 required", ErrIntegrity)
 	}
-	if f.Size < 0 || o.RetryCount < 0 || o.Parallelism < 0 || o.Parallelism > 16 || o.ChunkSize < 0 {
-		return errors.New("invalid resource options")
+	if err := resourceValidateOptions(f, o); err != nil {
+		return err
 	}
 	path, err := Resolve(p.Root, f.Path)
 	if err != nil {
@@ -224,6 +231,13 @@ type metadata struct {
 	Size, Chunk       int64
 }
 
+func resourceChunkSize(o Options) int64 {
+	if o.ChunkSize == 0 {
+		return 8 << 20
+	}
+	return o.ChunkSize
+}
+
 func download(ctx context.Context, c *http.Client, path string, f File, o Options) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodHead, f.URL, nil)
 	if err != nil {
@@ -252,10 +266,7 @@ func download(ctx context.Context, c *http.Client, path string, f File, o Option
 	}
 	etag := res.Header.Get("ETag")
 	strong := etag != "" && !strings.HasPrefix(etag, "W/")
-	chunk := o.ChunkSize
-	if chunk == 0 {
-		chunk = 8 << 20
-	}
+	chunk := resourceChunkSize(o)
 	parallel := o.Parallelism
 	if parallel == 0 {
 		parallel = 1

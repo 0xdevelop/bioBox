@@ -30,6 +30,9 @@ flowchart TD
     Check -->|提交| Gate{所选套件就绪？}
     Gate -->|否| Stop[返回 10002，不写任务]
     Gate -->|是| Task[写入任务，执行前再次校验]
+    Admin[管理员查看缺项和本地分片] --> Confirm{允许准备且确认当前清单？}
+    Confirm -->|否| Skip[不创建准备任务]
+    Confirm -->|是| Prepare[受理准备任务，执行前复核权限和清单]
 ```
 
 # 3. 方法契约
@@ -62,6 +65,18 @@ flowchart TD
 {"set":"protenix.v1"}
 ```
 
+先看 `message` 和 `can_prepare`。只有存在缺项、策略允许、所有缺项都有格式有效的来源且当前没有进程持有集合锁时，才允许确认。查询不访问远端，无法判断来源是否在线。
+
+| 检查结果 | 管理员看到的内容 |
+| --- | --- |
+| `ready` | 当前清单已通过文件校验。业务能否提交另看 `resource.availability`。 |
+| `download_disabled` 或 `source_missing` | `missing` 列出缺项，`missing_sources` 标出其中缺少有效来源的文件。下载关闭时也报告缺来源。已校验通过的文件无需来源。 |
+| `invalid` | `invalid_file` 标出首个校验失败的文件。检查到此为止，保留原文件。 |
+| 正在准备 | 有进程持有当前集合的锁。最近一次传输记录可能滞后。任务的排队、执行和结束状态以 `task.get` 为准。 |
+| `awaiting_confirmation`、`interrupted`、`failed` 或 `cancelled` | 核对缺项和分片后再确认。若历史记录仍为传输中，但已无持锁进程且缺项仍待准备，显示 `interrupted`。 |
+
+`downloaded_bytes` 和 `total_bytes` 表示最近一次记录的进度。`partials` 按缺失路径报告本地分片，`bytes` 和 `total` 为十进制字符串。`pending_verification` 表示本地分片与清单相符，确认后还要复核远端身份和范围请求支持情况。`restart` 表示现有分片无法复用。查询不删除分片。
+
 ## 3.4. resource.prepare
 
 仅管理员能显式提交资源准备任务。沿用现有下载策略和清单确认，后台执行前复核权限。
@@ -69,6 +84,8 @@ flowchart TD
 ```json
 {"set":"<集合 ID>","confirmation_token":"<当前清单的确认指纹>"}
 ```
+
+`confirmation_token` 只标识清单。受理前重新检查准备条件和指纹。当前集合不可准备时返回 `10002`，允许准备但确认已失效时返回 `10003`，两种情况均不写任务。已入队后若清单发生变化，执行时也会拒绝旧确认。管理员需要刷新、核对变化并重新确认。
 
 # 4. 数据与并发纪律
 
@@ -81,3 +98,4 @@ flowchart TD
 # 6. 实现进度
 
 - [ ] 🟡 DONE — 本机完成脱敏摘要、入队限制和 Web 联动验证。使用临时 SQLite 和测试文件，真实安装及运行验收待补。
+- [ ] 🟡 DONE — 本机验证关闭下载、缺来源、清单变更、校验失败、角色限制和中断恢复。浏览器确认后由后台任务续传本机测试文件，未验证真实上游或生产宿主。

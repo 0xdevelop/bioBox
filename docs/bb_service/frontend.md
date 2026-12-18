@@ -11,6 +11,8 @@
 
 进入业务页、刷新资源面板和提交前，页面通过 [resource.availability](ability_resource.md) 检查表单对应的套件。表单标题下显示原因，只有环境与资源均就绪时才启用相应的提交按钮。查询出错或响应不完整时保持禁用，用户可以手动刷新。输入校验、预览和历史查询独立可用。管理员另有资源明细，普通成员只看摘要。
 
+管理员打开资源管理或切换集合时，页面重新查询 [resource.status](ability_resource.md#33-resourcestatus)。明细区分最近的传输记录和本地分片，标明缺少来源或校验失败的文件。只有当前集合允许准备且指纹有效时才启用操作。取消确认不会提交。确认后若清单已变化，需刷新再核对。任务受理后可在全站任务查看状态。
+
 `bb_frontend` 是带登录的业务界面，embed 在程序里。未登录时只有登录页，登录成功后才进入业务页。业务页为 `/` 或 `/business`，可提交并跟踪本账号的 Protenix / PXDesign 任务、查看历史、取消未完成任务、取回产物；管理页为 `/manage`，仅服务端确认的 admin 可见入口，可管理用户角色、全站任务、会话与资源准备。非 admin 入口隐藏，直接访问会提示权限不足。17170 测试台不是本界面的一部分。登录沿用 `auth.login.email`。内嵌页面用浏览器访问 bioBox 的主机名和本实例启用的 MCP 端口发送 `POST /` 的 `tools/call`。独立构建时可在 `bb_frontend/package.json` 的 `mcp` 明确指定服务地址。业务页输入区是参数表单，不收整份输入 JSON/YAML，也不提交服务器路径：
 
 - Protenix：任务名、实体行（蛋白链 / DNA / RNA / 配体 / 离子，含数量）、seeds、sample、use_msa（默认关），可一键填入十丙氨酸示例；配体行可选上传 PDB/SDF/MOL/MOL2，经 `file.upload` 后填入 `FILE_bbfile:<file_id>`；提交 `flow.protenix.predict`。

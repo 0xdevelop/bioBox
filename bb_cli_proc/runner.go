@@ -364,7 +364,7 @@ func exitCode(err error) int {
 }
 
 // ConfirmCommandReady 检查本机命令所需的资源和运行环境。
-// 符合返回 nil。不符合返回错误，调用方不得启动该条进程。缺文件时先走 resource.prepare。
+// 符合返回 nil。不符合返回错误，调用方不得启动该条进程。
 func ConfirmCommandReady(ctx context.Context, spec Spec) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -396,14 +396,10 @@ func ConfirmCommandReady(ctx context.Context, spec Spec) error {
 	}
 	snap, err := (bb_resource.Controller{Root: root, Sets: map[string]*bb_resource.Config{setID: spec.Resources}}).Status(ctx, setID)
 	if err != nil {
-		return fmt.Errorf("%s resource set %s does not match configured thresholds: %w; run resource.prepare for this set before calling; process was not started", spec.Name, setID, err)
+		return fmt.Errorf("%s resource set %s failed validation: %w; process was not started", spec.Name, setID, err)
 	}
 	if snap.State != "ready" {
-		path := ""
-		if snap.File >= 0 && snap.File < len(spec.Resources.Files) {
-			path = spec.Resources.Files[snap.File].Path
-		}
-		return fmt.Errorf("%s resource set %s is %s at %s; run resource.prepare for this set before calling; process was not started", spec.Name, setID, snap.State, path)
+		return fmt.Errorf("%s (%s), process was not started", bb_resource.ResourceStatusSummary(snap), snap.State)
 	}
 	return nil
 }

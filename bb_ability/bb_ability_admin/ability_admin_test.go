@@ -2,6 +2,8 @@ package bb_ability_admin_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -21,6 +23,7 @@ import (
 	"github.com/0xdevelop/bioBox/bb_api/bb_api_auth/bb_api_auth_session"
 	"github.com/0xdevelop/bioBox/bb_api/bb_api_error_code"
 	"github.com/0xdevelop/bioBox/bb_api/bb_api_executer"
+	"github.com/0xdevelop/bioBox/bb_common/bb_resource"
 	"github.com/0xdevelop/bioBox/bb_config"
 	"github.com/0xdevelop/bioBox/bb_storage"
 	"github.com/0xdevelop/bioBox/bb_storage/bb_storage_config"
@@ -376,17 +379,56 @@ func TestAdminPrepareWorkerRechecksOwnerRole(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	enqueue := func() string {
+	sum := sha256.Sum256([]byte("fixture"))
+	cfg := &bb_resource.Config{Enabled: true, Files: []bb_resource.File{{
+		Path: filepath.Join(t.TempDir(), "missing"), SHA256: hex.EncodeToString(sum[:]),
+	}}}
+	bb_config.GlobalConfig.CliCfg = &bb_config.CLIConfig{Protenix: &bb_config.CLIBinaryConfig{Binary: "fixture", Resources: cfg}}
+	const set = "protenix.v1"
+	status := func() bb_resource.Snapshot {
+		t.Helper()
+		value, err := bb_ability_resource.Status(aliceCtx, map[string]interface{}{"set": set})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return value.(bb_resource.Snapshot)
+	}
+	request := func(token string) bool {
+		t.Helper()
 		result, execErr := bb_api_executer.APIExecuter(
 			bb_api_auth_session.WithBearerToken(context.Background(), "Bearer "+aliceLogin["jwt_token"].(string)),
 			bb_api_executer.ToolsCallMethod,
 			map[string]interface{}{"name": "resource.prepare", "arguments": map[string]interface{}{
-				"set": "missing", "confirmation_token": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+				"set": set, "confirmation_token": token,
 			}},
 			"",
 		)
-		if execErr != nil || result == nil || result.IsError {
-			t.Fatalf("admin prepare must be accepted: %#v %v", result, execErr)
+		if execErr != nil || result == nil {
+			t.Fatalf("unexpected protocol error: %v", execErr)
+		}
+		return !result.IsError
+	}
+	if s := status(); s.Token == "" || s.CanPrepare || request(s.Token) {
+		t.Fatal("disabled download allowed despite fingerprint")
+	}
+	cfg.Download.DownloadEnabled = true
+	if s := status(); s.State != "source_missing" || request(s.Token) {
+		t.Fatal("unconfigured source allowed")
+	}
+	cfg.Files[0].URL = "https://fixture.invalid/first"
+	old := status().Token
+	cfg.Files[0].URL = "https://fixture.invalid/second"
+	if request(old) {
+		t.Fatal("stale confirmation accepted")
+	}
+	var rejected int64
+	if err := db.Table("async_tasks").Count(&rejected).Error; err != nil || rejected != 0 {
+		t.Fatalf("refused prepare created tasks: %d, %v", rejected, err)
+	}
+	enqueue := func() string {
+		t.Helper()
+		if s := status(); !s.CanPrepare || !request(s.Token) {
+			t.Fatal("admin preparation with a matching confirmation should enqueue")
 		}
 		var id string
 		if err := db.Table("async_tasks").Select("task_id").Order("id DESC").Limit(1).Scan(&id).Error; err != nil || id == "" {
@@ -404,10 +446,13 @@ func TestAdminPrepareWorkerRechecksOwnerRole(t *testing.T) {
 		}
 		return code
 	}
-	// Owner is still admin when the worker runs: the failure comes from the unknown set, not from permission.
-	if code := workerErrorCode(enqueue()); code == bb_api_error_code.ErrPermissionDenied.Code {
-		t.Fatalf("admin-owned prepare must not fail with permission denied in the worker, code=%d", code)
+	// 管理员身份仍有效，但入队后配置变化，旧确认必须失效。
+	first := enqueue()
+	cfg.Download.DownloadEnabled = false
+	if code := workerErrorCode(first); code != bb_api_error_code.InvalidArguments {
+		t.Fatalf("worker did not reject stale confirmation, code=%d", code)
 	}
+	cfg.Download.DownloadEnabled = true
 	// Owner demoted between accept and execute: the worker re-reads the DB role and refuses.
 	if _, err := bb_ability_admin.AdminUserSetRole(aliceCtx, map[string]interface{}{"user_id": bob.UserID, "role": "admin"}); err != nil {
 		t.Fatal(err)

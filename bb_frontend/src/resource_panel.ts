@@ -44,6 +44,51 @@ export function setsFromPayload(payload: unknown): string[] {
   return body.sets.filter((item): item is string => typeof item === "string" && item.trim() !== "");
 }
 
+// 确认指纹仅供提交，按钮还必须满足服务端当前检查结果。
+export function resourceCanPrepare(payload: unknown): boolean {
+  const body = asRecord(payload);
+  return body?.can_prepare === true &&
+    ["awaiting_confirmation", "failed", "cancelled", "interrupted"].includes(String(body.state)) &&
+    Array.isArray(body.missing) && body.missing.length > 0 &&
+    (body.missing_sources === undefined || (Array.isArray(body.missing_sources) && body.missing_sources.length === 0)) &&
+    typeof body.confirmation_token === "string" && /^[a-f0-9]{64}$/.test(body.confirmation_token);
+}
+
+export function resourceAdminView(payload: unknown, set: string): { text: string; action: string } {
+  const body = asRecord(payload);
+  if (body?.set !== set || typeof body.message !== "string" || !body.message.trim()) {
+    return { text: "无法核实当前集合，请刷新状态。", action: "" };
+  }
+  const lines = [body.message];
+  const partials = Array.isArray(body.partials) ? body.partials.map(asRecord) : [];
+  const missing = Array.isArray(body.missing) ? body.missing : [];
+  const noSource = new Set(Array.isArray(body.missing_sources) ? body.missing_sources : []);
+  if (numberish(body.total_bytes)) {
+    const view = snapshotFromPayload(body);
+    lines.push(`最近一次记录  ${view.bytes}  ·  ${view.updatedAt}（北京时间）`);
+  }
+  if (body.state === "invalid" && typeof body.invalid_file === "string") {
+    lines.push(`[校验失败] ${body.invalid_file}`);
+  }
+  if (missing.length > 0) {
+    lines.push("", "缺失文件");
+    for (const path of missing) {
+      if (typeof path !== "string") continue;
+      lines.push(`${noSource.has(path) ? "[缺少有效来源] " : ""}${path}`);
+      const part = partials.find((entry) => entry?.path === path);
+      if (part?.state === "pending_verification") {
+        lines.push(`  本地分片  ${formatBytesPair(numberish(part.bytes), numberish(part.total))}，待复核来源`);
+      } else if (part?.state === "restart") {
+        lines.push("  现有分片无法复用，需重新开始");
+      }
+    }
+  }
+  const resumable = partials.some((part) => part?.state === "pending_verification");
+  const retry = body.state !== "awaiting_confirmation" || partials.length > 0;
+  const action = resumable ? "复核并尝试续传" : retry ? "重新准备" : "准备缺失资源";
+  return { text: lines.join("\n"), action: resourceCanPrepare(body) ? action : "" };
+}
+
 export function snapshotFromPayload(payload: unknown, fallbackSet = ""): ResourceSnapshotView {
   const body = asRecord(payload) ?? {};
   const updated = formatShanghaiTime(body.updated_at);
@@ -55,7 +100,7 @@ export function snapshotFromPayload(payload: unknown, fallbackSet = ""): Resourc
     file: body.file === undefined || body.file === null ? "—" : String(body.file),
     bytes: formatBytesPair(downloaded, total),
     updatedAt: updated,
-    needsPrepare: stringish(body.confirmation_token) !== "",
+    needsPrepare: resourceCanPrepare(body),
   };
 }
 
@@ -154,12 +199,12 @@ export function renderResourcePanel(host: HTMLElement, view: ResourcePanelView):
   for (const row of view.rows) {
     const item = document.createElement("li");
     item.className = "resource-row";
-    item.append(kv("set", row.set), kv("state", row.state), kv("file", row.file), kv("bytes", row.bytes), kv("updated_at", row.updatedAt));
+    item.append(kv("集合", row.set), kv("状态", row.state), kv("最近记录", row.bytes), kv("时间", row.updatedAt));
     if (row.needsPrepare) {
       const hint = document.createElement("p");
       hint.className = "resource-prepare-hint";
       const link = document.createElement("a");
-      link.href = "/manage";
+      link.href = `/manage?set=${encodeURIComponent(row.set)}#manage-resources`;
       link.textContent = "去管理页准备";
       hint.append("该集合需要确认后准备，", link);
       item.append(hint);

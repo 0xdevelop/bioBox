@@ -40,6 +40,10 @@ func RunCLI(ctx context.Context, c Controller, args []string, in io.Reader, out,
 		return 0
 	}
 	if err != nil {
+		if action == "prepare" && resourceOutputTerminal(out) {
+			_ = WriteResourceCLIStatus(out, status, false)
+			return 1
+		}
 		json.NewEncoder(out).Encode(status)
 		fmt.Fprintln(stderr, FormatNotReady(status))
 		return 1
@@ -54,13 +58,22 @@ func RunCLI(ctx context.Context, c Controller, args []string, in io.Reader, out,
 		return 0
 	}
 	if status.State == "ready" {
-		if err = json.NewEncoder(out).Encode(status); err != nil {
+		if err = WriteResourceCLIStatus(out, status, false); err != nil {
 			return 1
 		}
 		return 0
 	}
-	if token == "" && interactive && status.State != "download_disabled" {
-		fmt.Fprintf(stderr, "资源集 %s 未就绪，是否下载当前配置指定的资源？[yes/no] ", id)
+	if !status.CanPrepare {
+		if err = WriteResourceCLIStatus(out, status, false); err != nil {
+			return 1
+		}
+		if !resourceOutputTerminal(out) {
+			fmt.Fprintln(stderr, ResourceStatusSummary(status))
+		}
+		return 3
+	}
+	if token == "" && interactive {
+		fmt.Fprintf(stderr, "%s\n是否按当前清单准备缺失资源？[yes/no] ", resourceStatusText(status))
 		line, e := readConsent(ctx, in)
 		if e != nil && e != io.EOF {
 			if ctx.Err() != nil {
@@ -72,17 +85,16 @@ func RunCLI(ctx context.Context, c Controller, args []string, in io.Reader, out,
 			token = status.Token
 		}
 	}
-	if token == "" {
-		if err := json.NewEncoder(out).Encode(status); err != nil {
-			return 1
+	if token == "" || token != status.Token {
+		if !interactive || !resourceOutputTerminal(out) || token != "" {
+			if err := WriteResourceCLIStatus(out, status, false); err != nil {
+				return 1
+			}
 		}
-		switch status.State {
-		case "download_disabled":
-			fmt.Fprintf(stderr, "资源集 %s 缺少 %d 项，下载已关闭。\n", id, len(status.Missing))
-		case "awaiting_confirmation":
+		if token == "" {
 			fmt.Fprintf(stderr, "资源集 %s 未获下载确认，未开始下载。\n", id)
-		default:
-			fmt.Fprintln(stderr, FormatNotReady(status))
+		} else {
+			fmt.Fprintln(stderr, "清单或确认指纹不匹配，请重新查看状态并确认。")
 		}
 		return 3
 	}
@@ -97,7 +109,7 @@ func RunCLI(ctx context.Context, c Controller, args []string, in io.Reader, out,
 	sets[id] = &cloned
 	c.Sets = sets
 	status, err = c.Prepare(ctx, id, token)
-	if e := json.NewEncoder(out).Encode(status); e != nil {
+	if e := WriteResourceCLIStatus(out, status, false); e != nil {
 		return 1
 	}
 	if err != nil {

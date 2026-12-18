@@ -18,19 +18,26 @@ type Controller struct {
 	Sets map[string]*Config
 }
 type Snapshot struct {
-	Set       string    `json:"set"`
-	Token     string    `json:"confirmation_token,omitempty"`
-	State     string    `json:"state"`
-	File      int       `json:"file"`
-	Bytes     int64     `json:"downloaded_bytes"`
-	Total     int64     `json:"total_bytes"`
-	UpdatedAt time.Time `json:"updated_at"`
-	Detail    string    `json:"detail,omitempty"`
-	Missing   []string  `json:"missing,omitempty"`
+	Set            string            `json:"set"`
+	Token          string            `json:"confirmation_token,omitempty"`
+	State          string            `json:"state"`
+	File           int               `json:"file"`
+	Bytes          int64             `json:"downloaded_bytes"`
+	Total          int64             `json:"total_bytes"`
+	UpdatedAt      time.Time         `json:"updated_at"`
+	Detail         string            `json:"detail,omitempty"`
+	InvalidFile    string            `json:"invalid_file,omitempty"`
+	Missing        []string          `json:"missing,omitempty"`
+	CanPrepare     bool              `json:"can_prepare"`
+	Message        string            `json:"message,omitempty"`
+	MissingSources []string          `json:"missing_sources,omitempty"`
+	Partials       []ResourcePartial `json:"partials,omitempty"`
 }
 
 var ErrPreparationFailed = errors.New("resource preparation failed; inspect source availability and local IO permissions")
 var ErrSetUnavailable = errors.New("resource set unavailable or disabled; configure an enabled trusted manifest")
+var ErrResourceSourceMissing = errors.New("missing resource has no valid source")
+var ErrResourceBusy = errors.New("resource preparation already in progress")
 
 func (c Controller) selected(id string) (*Config, string, error) {
 	cfg := c.Sets[id]
@@ -95,87 +102,96 @@ func (c Controller) persist(s Snapshot) error {
 	return os.Rename(tmp.Name(), path)
 }
 
-// Status is read-only. Progress is the last durable observation, not a claim that
-// an interrupted process is still alive. task.get remains the worker lifecycle truth.
+// Status 按当前清单核实本机状态。集合锁只能证明有准备进程，任务生命周期仍以 task.get 为准。
 func (c Controller) Status(ctx context.Context, id string) (Snapshot, error) {
-	s := Snapshot{Set: id, State: "unsupported", UpdatedAt: time.Now().UTC()}
 	cfg, token, err := c.selected(id)
 	if err != nil {
-		s.Detail = err.Error()
-		return s, err
+		return Snapshot{Set: id, State: "unsupported", UpdatedAt: time.Now().UTC(), Detail: err.Error()}, err
 	}
-	s.Token = token
-	// During work return the last durable byte observation without rehashing every
-	// earlier multi-GB file on each poll. This does not assert process liveness.
-	if data, e := os.ReadFile(c.statePath(token)); e == nil {
-		var snapshot Snapshot
-		if e = json.Unmarshal(data, &snapshot); e != nil {
+	s, err := c.resourceStatus(ctx, id, cfg, token)
+	s.Message = ResourceStatusSummary(s)
+	return s, err
+}
+
+func (c Controller) resourceStatus(ctx context.Context, id string, cfg *Config, token string) (Snapshot, error) {
+	s := Snapshot{Set: id, Token: token, State: "misconfigured", UpdatedAt: time.Now().UTC()}
+	var saved Snapshot
+	path := c.statePath(token)
+	if data, err := os.ReadFile(path); err == nil {
+		if json.Unmarshal(data, &saved) != nil || saved.Token != token {
 			return s, errors.New("invalid resource status snapshot")
 		}
-		if snapshot.Token != token {
-			return s, errors.New("resource status identity mismatch")
-		}
-		switch snapshot.State {
-		case "preparing", "downloading", "verifying", "archive_downloading", "archive_verifying", "archive_ready", "extracting":
-			// 进度取最后一次记录，缺项只按本次检查的文件系统状态返回。
-			snapshot.Missing = nil
-			for _, f := range cfg.Files {
-				if _, err := os.Stat(f.Path); os.IsNotExist(err) {
-					snapshot.Missing = append(snapshot.Missing, f.Path)
-				} else if err != nil {
-					return s, err
-				}
-			}
-			if len(snapshot.Missing) > 0 && cfg.Download.DownloadEnabled {
-				snapshot.Set = id
-				return snapshot, nil
-			}
-		}
-	} else if !os.IsNotExist(e) {
-		return s, e
+	} else if !os.IsNotExist(err) {
+		return s, err
 	}
-	all := true
-	var missing []string
+	active := false
+	if cfg.Download.DownloadEnabled {
+		var err error
+		active, err = resourceLockHeld(path + ".lock")
+		if err != nil {
+			return s, err
+		}
+	}
 	for i, f := range cfg.Files {
-		if err = verifyWithIdentity(ctx, f.Path, f, identityStampLoc{Root: c.Root, Token: token}); err != nil {
-			if !os.IsNotExist(err) {
-				s.State = "invalid"
+		if err := ctx.Err(); err != nil {
+			return s, err
+		}
+		var err error
+		if active {
+			// 传输方持锁时只列缺项，避免轮询期间重复计算大文件摘要。
+			_, err = os.Stat(f.Path)
+		} else {
+			err = verifyWithIdentity(ctx, f.Path, f, identityStampLoc{Root: c.Root, Token: token})
+		}
+		if err == nil {
+			continue
+		}
+		if !os.IsNotExist(err) {
+			s.State, s.Detail, s.File, s.InvalidFile = "invalid", err.Error(), i, f.Path
+			return s, err
+		}
+		s.File = i
+		s.Missing = append(s.Missing, f.Path)
+		if !resourceSourceValid(f) {
+			s.MissingSources = append(s.MissingSources, f.Path)
+		} else if !active {
+			if partial := resourceLocalPartial(f, cfg.Download); partial != nil {
+				s.Partials = append(s.Partials, *partial)
+			}
+		}
+	}
+	if active {
+		s.State = "preparing"
+		if resourceTransferActive(saved.State) {
+			s.State = saved.State
+			s.File, s.Bytes, s.Total, s.UpdatedAt = saved.File, saved.Bytes, saved.Total, saved.UpdatedAt
+		}
+		return s, nil
+	}
+	switch {
+	case len(s.Missing) == 0:
+		s.State = "ready"
+	case !cfg.Download.DownloadEnabled:
+		s.State = "download_disabled"
+		s.Detail = FormatNotReady(s)
+	case len(s.MissingSources) != 0:
+		s.State = "source_missing"
+	default:
+		for _, f := range cfg.Files {
+			if err := resourceValidateOptions(f, cfg.Download); err != nil {
 				s.Detail = err.Error()
 				return s, err
 			}
-			all = false
-			s.File = i
-			missing = append(missing, f.Path)
-			continue
 		}
-	}
-	s.Missing = missing
-	if all {
-		s.State = "ready"
-		return s, nil
-	}
-	s.State = "awaiting_confirmation"
-	if !cfg.Download.DownloadEnabled {
-		s.State = "download_disabled"
-		s.Detail = FormatNotReady(s)
-		return s, nil
-	}
-	var saved Snapshot
-	if data, e := os.ReadFile(c.statePath(token)); e == nil {
-		if e = json.Unmarshal(data, &saved); e != nil {
-			return s, errors.New("invalid resource status snapshot")
+		s.CanPrepare = true
+		s.State = "awaiting_confirmation"
+		if resourceTransferActive(saved.State) || saved.State == "failed" || saved.State == "cancelled" {
+			s.State = saved.State
+			if resourceTransferActive(saved.State) {
+				s.State = "interrupted"
+			}
+			s.File, s.Bytes, s.Total, s.UpdatedAt = saved.File, saved.Bytes, saved.Total, saved.UpdatedAt
 		}
-		if saved.Token != token {
-			return s, errors.New("resource status identity mismatch")
-		}
-		saved.Set = id
-		if saved.State == "ready" {
-			return s, nil
-		}
-		saved.Missing = s.Missing
-		return saved, nil
-	} else if !os.IsNotExist(e) {
-		return s, e
 	}
 	return s, nil
 }
@@ -191,28 +207,22 @@ func (c Controller) Prepare(ctx context.Context, id, confirmation string) (Snaps
 	if confirmation == "" || confirmation != token {
 		return s, ErrConfirmationRequired
 	}
-	// Preflight the whole configured set before downloading its first file.
-	// A known-corrupt later file must not cause an earlier missing file to download.
-	allReady := true
-	for _, f := range cfg.Files {
-		if e := verifyWithIdentity(ctx, f.Path, f, identityStampLoc{Root: c.Root, Token: token}); e != nil {
-			if !os.IsNotExist(e) {
-				s.State = "invalid"
-				return s, e
-			}
-			if e := validateArchive(f.Archive); e != nil {
-				return s, e
-			}
-			allReady = false
+	// 在第一个网络请求前复核整个集合。状态查询与实际准备共用判断。
+	status, err := c.resourceStatus(ctx, id, cfg, token)
+	if err != nil {
+		return status, err
+	}
+	if !status.CanPrepare {
+		switch status.State {
+		case "ready":
+			return status, nil
+		case "download_disabled":
+			return status, ErrDownloadDisabled
+		case "source_missing":
+			return status, ErrResourceSourceMissing
+		default:
+			return status, ErrResourceBusy
 		}
-	}
-	if allReady {
-		s.State = "ready"
-		return s, nil
-	}
-	if !cfg.Download.DownloadEnabled {
-		s.State = "download_disabled"
-		return s, ErrDownloadDisabled
 	}
 	// Serialize snapshot ownership per set; file locks still coordinate aliases,
 	// other sets and other executables that share a physical destination.

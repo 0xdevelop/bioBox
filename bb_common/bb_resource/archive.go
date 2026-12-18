@@ -29,13 +29,18 @@ func validateArchive(a *TarSource) error {
 	return nil
 }
 
+func resourceArchivePath(dest string, a *TarSource) string {
+	return filepath.Join(filepath.Dir(dest), ".resource-archives", strings.ToLower(a.SHA256)+".tar")
+}
+
 // prepareTar 在目标路径锁内执行。已校验的归档缓存在目标族目录旁；同一份 payload 的多个成员共用一把 blob 锁。
 func (p Preparer) prepareTar(ctx context.Context, dest string, f File, o Options) error {
 	a := f.Archive
 	if err := validateArchive(a); err != nil {
 		return err
 	}
-	cache := filepath.Join(filepath.Dir(dest), ".resource-archives")
+	blob := resourceArchivePath(dest, a)
+	cache := filepath.Dir(blob)
 	if info, e := os.Lstat(cache); e == nil && (!info.IsDir() || info.Mode()&os.ModeSymlink != 0) {
 		return errors.New("unsafe archive cache directory")
 	} else if e != nil && !os.IsNotExist(e) {
@@ -44,7 +49,6 @@ func (p Preparer) prepareTar(ctx context.Context, dest string, f File, o Options
 	if err := os.MkdirAll(cache, 0700); err != nil {
 		return err
 	}
-	blob := filepath.Join(cache, strings.ToLower(a.SHA256)+".tar")
 	var transferred, total int64
 	report := func(phase string) {
 		if o.Progress != nil {

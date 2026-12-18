@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { formatBytesPair, formatShanghaiTime, resourceAvailabilityFor, setsFromPayload, snapshotFromPayload } from "./resource_panel.ts";
+import { formatBytesPair, formatShanghaiTime, resourceAdminView, resourceAvailabilityFor, setsFromPayload, snapshotFromPayload } from "./resource_panel.ts";
 
 describe("resource panel mapping", () => {
   test("only a single consistent ready entry enables its own submission", () => {
@@ -33,12 +33,47 @@ describe("resource panel mapping", () => {
     expect(view.file).toBe("0");
     expect(view.bytes).toBe("1.5 KiB / 1 MiB");
     expect(view.updatedAt).toBe("2026-12-02 10:53:59");
-    expect(view.needsPrepare).toBe(true);
+    expect(view.needsPrepare).toBe(false);
     expect(JSON.stringify(view)).not.toContain("should-not-appear");
+  });
+
+  test("the server decision, current set and a usable fingerprint are all required", () => {
+    const data = {
+      set: "fixture", message: "上次准备已中断", can_prepare: true, state: "interrupted",
+      confirmation_token: "a".repeat(64), missing: ["fixture.data"], downloaded_bytes: 50, total_bytes: 500,
+      partials: [{ path: "fixture.data", state: "pending_verification", bytes: "100", total: "500" }],
+    };
+    const view = resourceAdminView(data, "fixture");
+    expect(view.text).toContain("最近一次记录  50 B / 500 B");
+    expect(view.text).toContain("本地分片  100 B / 500 B");
+    expect(view.text).not.toContain(data.confirmation_token);
+    expect(view.action).toContain("尝试续传");
+    expect(snapshotFromPayload(data).needsPrepare).toBe(true);
+    expect(resourceAdminView(data, "changed").action).toBe("");
+    for (const override of [
+      { state: "ready" }, { state: "download_disabled" }, { state: "source_missing" }, { state: "invalid" },
+      { state: "downloading" }, { can_prepare: false }, { confirmation_token: "" }, { missing: [] }, { missing_sources: data.missing },
+    ]) {
+      expect(resourceAdminView({ ...data, ...override }, data.set).action).toBe("");
+      expect(snapshotFromPayload({ ...data, ...override }).needsPrepare).toBe(false);
+    }
+    const restart = resourceAdminView({ ...data, partials: [{ path: "fixture.data", state: "restart" }] }, data.set);
+    expect(restart.action).toBe("重新准备");
+    expect(restart.text).toContain("需重新开始");
   });
 
   test("format helpers stay readable", () => {
     expect(formatBytesPair(null, null)).toBe("—");
     expect(formatShanghaiTime("not-a-date")).toBe("not-a-date");
+  });
+
+  test("the administrator sees the failed file without raw internal errors", () => {
+    const view = resourceAdminView({
+      set: "fixture", state: "invalid", message: "文件校验失败",
+      invalid_file: "failed.data", detail: "internal error",
+    }, "fixture");
+    expect(view.text).toContain("failed.data");
+    expect(view.text).not.toContain("internal error");
+    expect(view.action).toBe("");
   });
 });

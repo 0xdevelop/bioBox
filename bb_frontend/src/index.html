@@ -163,14 +163,14 @@
             <pre id="admin-task-detail"></pre>
           </section>
           <section class="job" id="manage-resources">
-            <h3>资源</h3>
-            <p class="hint">resource.status / resource.prepare 仅 admin 可调用。</p>
+            <h3>资源管理</h3>
+            <p class="hint">刷新只检查本机文件。传输需管理员确认，任务状态请查看全站任务。</p>
             <label>集合 <select id="resource-set"></select></label>
             <div class="task-actions">
-              <button id="resource-status" type="button">查询状态</button>
-              <button id="resource-prepare" type="button">准备</button>
+              <button id="resource-status" type="button" disabled>刷新状态</button>
+              <button id="resource-prepare" type="button" disabled>准备缺失资源</button>
             </div>
-            <pre id="resource-detail"></pre>
+            <pre id="resource-detail" role="status"></pre>
           </section>
           <section class="job" id="manage-sessions">
             <div class="history-head">

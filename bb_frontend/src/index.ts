@@ -36,6 +36,7 @@ import {
   emptyView,
   errorView,
   resourceAvailabilityFor,
+  resourceAdminView,
   loadingView,
   readyView,
   renderResourcePanel,
@@ -125,6 +126,8 @@ const resourceSet = bbFrontendRequireElement("#resource-set", HTMLSelectElement)
 const resourceStatus = bbFrontendRequireElement("#resource-status", HTMLButtonElement);
 const resourcePrepare = bbFrontendRequireElement("#resource-prepare", HTMLButtonElement);
 const resourceDetail = bbFrontendRequireElement("#resource-detail", HTMLElement);
+let resourceAdminRequest = 0;
+let resourceConfirmation: { set: string; token: string } | null = null;
 const sessionList = bbFrontendRequireElement("#session-list", HTMLElement);
 const refreshSessions = bbFrontendRequireElement("#refresh-sessions", HTMLButtonElement);
 
@@ -514,6 +517,9 @@ function goTo(page: AppPage): void {
 function applyRoute(): void {
   ++resourceRequest;
   ++availabilityRequest;
+  ++resourceAdminRequest;
+  resourceResetAdmin("");
+  resourceSet.replaceChildren();
   instrumentResource.replaceChildren();
   instrumentResource.hidden = true;
   const page = currentPage();
@@ -972,7 +978,7 @@ function textValue(form: HTMLFormElement, name: string): string {
   return field.value.trim();
 }
 
-const hiddenResultKeys = new Set(["jwt_token", "refresh_token", "password", "api_key"]);
+const hiddenResultKeys = new Set(["jwt_token", "refresh_token", "password", "api_key", "confirmation_token"]);
 
 function redact(value: unknown): unknown {
   if (Array.isArray(value)) {
@@ -1855,81 +1861,93 @@ async function downloadAdminArtifact(taskId: string, path: string): Promise<void
   }
 }
 
+function resourceResetAdmin(message: string): void {
+  resourceConfirmation = null;
+  resourcePrepare.disabled = true;
+  resourcePrepare.textContent = "准备缺失资源";
+  resourceStatus.disabled = true;
+  resourceDetail.textContent = message;
+}
+
 async function loadResourceSets(): Promise<void> {
-  if (!canManage()) {
-    return;
-  }
+  if (!canManage()) return;
+  const ticket = ++resourceAdminRequest;
+  resourceResetAdmin("正在读取资源集合…");
   try {
     const outcome = await callTool("resource.sets", {});
+    if (ticket !== resourceAdminRequest) return;
     if (outcome.isError) {
       showAdminError(resourceDetail, outcome.value, "无法列出资源集合");
       return;
     }
-    const body = asRecord(outcome.value);
-    const sets = Array.isArray(body?.sets) ? body.sets.filter((item): item is string => typeof item === "string") : [];
-    resourceSet.replaceChildren();
-    if (sets.length === 0) {
-      const option = document.createElement("option");
-      option.value = "";
-      option.textContent = "当前没有已启用的资源集合";
-      resourceSet.append(option);
+    const sets = setsFromPayload(outcome.value);
+    resourceSet.replaceChildren(...sets.map((id) => new Option(id, id)));
+    if (!sets.length) {
+      resourceDetail.textContent = "当前没有已启用的资源集合";
       return;
     }
-    for (const id of sets) {
-      const option = document.createElement("option");
-      option.value = id;
-      option.textContent = id;
-      resourceSet.append(option);
-    }
+    const selected = new URLSearchParams(window.location.search).get("set");
+    if (selected && sets.includes(selected)) resourceSet.value = selected;
+    await queryResourceStatus();
   } catch (error: unknown) {
-    if (handleAuthFailure(error)) {
-      return;
-    }
-    resourceDetail.textContent = error instanceof Error ? error.message : "无法列出资源集合";
+    if (ticket !== resourceAdminRequest || handleAuthFailure(error)) return;
+    resourceDetail.textContent = "无法读取资源集合，请重新打开管理页。";
   }
 }
 
 async function queryResourceStatus(): Promise<void> {
+  if (!canManage()) return;
+  const ticket = ++resourceAdminRequest;
   const set = resourceSet.value.trim();
-  if (set === "") {
-    resourceDetail.textContent = "请选择资源集合";
-    return;
-  }
+  resourceResetAdmin(set ? "正在检查本机文件…" : "请选择资源集合");
+  if (!set) return;
   try {
     const outcome = await callTool("resource.status", { set });
-    resourceDetail.textContent = JSON.stringify(redact(outcome.value), null, 2);
-  } catch (error: unknown) {
-    if (handleAuthFailure(error)) {
+    if (ticket !== resourceAdminRequest) return;
+    if (outcome.isError) {
+      showAdminError(resourceDetail, outcome.value, "无法查询资源状态");
       return;
     }
-    resourceDetail.textContent = error instanceof Error ? error.message : "无法查询资源状态";
+    const view = resourceAdminView(outcome.value, set);
+    resourceDetail.textContent = view.text;
+    const token = asRecord(outcome.value)?.confirmation_token;
+    if (view.action && typeof token === "string") {
+      resourceConfirmation = { set, token };
+      resourcePrepare.textContent = view.action;
+      resourcePrepare.disabled = false;
+    }
+  } catch (error: unknown) {
+    if (ticket !== resourceAdminRequest || handleAuthFailure(error)) return;
+    resourceDetail.textContent = "无法确认当前状态，请刷新后重试。";
+  } finally {
+    if (ticket === resourceAdminRequest) resourceStatus.disabled = false;
   }
 }
 
 async function prepareResource(): Promise<void> {
-  const set = resourceSet.value.trim();
-  if (set === "") {
-    resourceDetail.textContent = "请选择资源集合";
-    return;
-  }
+  const selected = resourceConfirmation;
+  if (!canManage() || !selected || selected.set !== resourceSet.value || resourcePrepare.disabled) return;
+  if (!window.confirm(`确认对 ${selected.set} 执行“${resourcePrepare.textContent}”？\n只准备缺失项。若来源已变化，相关文件可能需要重新下载。`)) return;
+  const ticket = ++resourceAdminRequest;
+  resourceResetAdmin("正在提交资源准备任务…");
   try {
-    const status = await callTool("resource.status", { set });
-    if (status.isError) {
-      resourceDetail.textContent = JSON.stringify(redact(status.value), null, 2);
+    // 仅提交管理员刚查看并确认的清单。变更后由服务端拒绝，必须重新查看。
+    const outcome = await callTool("resource.prepare", { set: selected.set, confirmation_token: selected.token });
+    if (ticket !== resourceAdminRequest) return;
+    if (outcome.isError) {
+      showAdminError(resourceDetail, outcome.value, "准备请求未被受理，请刷新状态。");
       return;
     }
-    const token = asRecord(status.value)?.confirmation_token;
-    if (typeof token !== "string" || token === "") {
-      resourceDetail.textContent = "当前状态没有 confirmation_token，无需或无法准备。\n" + JSON.stringify(redact(status.value), null, 2);
-      return;
-    }
-    const outcome = await callTool("resource.prepare", { set, confirmation_token: token });
-    resourceDetail.textContent = JSON.stringify(redact(outcome.value), null, 2);
+    const taskID = asRecord(outcome.value)?.task_id;
+    resourceDetail.textContent = typeof taskID === "string"
+      ? `已受理资源准备任务 ${taskID}。请在全站任务查看执行状态，完成后刷新资源状态。`
+      : "未取得任务编号，请先核对全站任务。";
+    void loadAdminTasks();
   } catch (error: unknown) {
-    if (handleAuthFailure(error)) {
-      return;
-    }
-    resourceDetail.textContent = error instanceof Error ? error.message : "无法准备资源";
+    if (ticket !== resourceAdminRequest || handleAuthFailure(error)) return;
+    resourceDetail.textContent = "未能确认受理结果，请先核对全站任务。";
+  } finally {
+    if (ticket === resourceAdminRequest) resourceStatus.disabled = false;
   }
 }
 
@@ -2018,6 +2036,9 @@ refreshSessions.addEventListener("click", () => {
   void loadAdminSessions();
 });
 resourceStatus.addEventListener("click", () => {
+  void queryResourceStatus();
+});
+resourceSet.addEventListener("change", () => {
   void queryResourceStatus();
 });
 resourcePrepare.addEventListener("click", () => {
