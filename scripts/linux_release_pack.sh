@@ -374,12 +374,23 @@ pack_sdk_libraries() {
   done
 }
 
+# 只清理当前目标架构和模式的历史 ZIP。另一个架构或模式可能正在同一轮
+# build.sh pack 中保留，不能清空整个 upload_tmp_dir。
+clean_stale_arch_mode_zips() {
+  local old_zip
+  for old_zip in "${UPLOAD_TMP_DIR}"/*_"${GOOS_TARGET}"_"${GOARCH_TARGET}"_"${RUN_MODE}"_v*.zip; do
+    [[ -e "${old_zip}" ]] || continue
+    rm -f "${old_zip}"
+  done
+}
+
 build_pack_one() {
   local config_file="$1"
   load_export "${config_file}"
   local RUN_MODE="${RUN_MODE_ARG}"
   local BUILD_MODE_ROOT="${BUILD_ROOT}/${RUN_MODE}"
   mkdir -p "${BUILD_MODE_ROOT}" "${UPLOAD_TMP_DIR}"
+  clean_stale_arch_mode_zips
   echo "${TAG} project=${PROJECT_NAME} version=${PROJECT_VERSION} mode=${RUN_MODE} target=${GOOS_TARGET}/${GOARCH_TARGET}"
   echo "${TAG} commit=${commit_for_info} build_time=${build_time}"
   for product in ${PRODUCT_NAMES}; do

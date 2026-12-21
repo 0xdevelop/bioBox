@@ -159,7 +159,7 @@ bb_build_local_zip() {
 
 # 只归档本次构建产生的文件，避免把本机运行后留下的配置和数据带入 ZIP。
 bb_build_local() {
-    local commit_hash commit_date formatted_time build_time go_version ld_flags
+    local commit_hash commit_date formatted_time build_time go_version ld_flags local_stage
     local bin_name="$product_name" OS_TYPE
     local output="build/local/${RUN_MODE}"
     export GOOS="$(go env GOHOSTOS)" GOARCH="$(go env GOHOSTARCH)" CGO_ENABLED=1
@@ -204,15 +204,12 @@ bb_build_local() {
         bb_build_local_zip "${product_name}_sdk_server_$suffix" bb_sdk_server
         bb_build_local_zip "${product_name}_sdk_client_$suffix" bb_sdk_client
     )
-    mkdir -p "$output"
-    # 仅清理本机构建目录中本次未收录的清单项，避免上次检出的示例留在解压目录。
-    local row file
-    for row in "${BB_SOURCE_EXAMPLES[@]}"; do
-        read -r _ _ file <<< "$row"
-        file="$product_name/example_datas/files/$file"
-        [[ -f "$local_stage/$file" ]] || rm -f "$output/$file"
-    done
-    cp -R "$local_stage/." "$output/"
+    # local_stage 是完整的本次构建快照。成功后整体替换模式目录，避免旧 ZIP、
+    # 旧示例或本机运行残留随 cp -R 留在下次构建结果中。
+    mkdir -p "$(dirname "$output")"
+    rm -rf "$output"
+    mv "$local_stage" "$output"
+    trap - EXIT
     echo "Local build complete: $output/"
 }
 
