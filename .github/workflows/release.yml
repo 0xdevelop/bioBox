@@ -105,7 +105,7 @@ jobs:
 
       - name: Upload to Assets
         id: upload_file_to_release
-        uses: george012/upload_github_release_assets_action@latest
+        uses: 0xdevelop/actions_upload_file_to_release_assets@latest
         with:
           path: ./build/upload_tmp_dir/bioBox_*.zip
 

@@ -1232,7 +1232,7 @@ func checkWorkflow() error {
 	if len(pushCfg.Tags) == 0 || len(pushCfg.Branches) != 0 {
 		return errors.New("workflow push trigger must match template tags-only (no branch candidate trigger)")
 	}
-	const bbReleaseUploadAction = "george012/upload_github_release_assets_action@"
+	const bbReleaseUploadAction = "0xdevelop/actions_upload_file_to_release_assets@"
 	const bbReleaseUploadPath = "./build/upload_tmp_dir/bioBox_*.zip"
 	forbiddenRuns := []string{
 		"gen_release_assets.go self-test", "./build.sh test",
