@@ -123,6 +123,7 @@ bb_test_source_reject() {
   bash scripts/update_upstreams.sh --dry-run > "$WORK/preview"
   grep -Fq "$(git -C "$WORK/origin-protenix" rev-parse HEAD)" "$WORK/preview" || die 'latest must resolve HEAD'
   grep -Fq '[upstreams] source suite=protenix' "$WORK/preview" || die 'dry run must identify the Protenix source'
+  grep -Fq '[upstreams] review-path suite=protenix path=runner/inference.py status=unverified' "$WORK/preview" || die 'dry run must report unverified source review paths'
   grep -Fq '[upstreams] generated-config path=gen_pre_build_config_linux_amd64.yaml status=' "$WORK/preview" || die 'dry run must report generated config status'
   grep -Fq '[upstreams] resource-material path=bb_config/default_resources.go' "$WORK/preview" || die 'dry run must report bioBox resource materials'
   git diff --quiet HEAD -- build_srcs bb_build || die 'dry run changed consumer'

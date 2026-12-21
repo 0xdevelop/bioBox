@@ -29,18 +29,11 @@ bb_sync_safe_url() {
   printf '%s' "$1" | sed -E 's#(https?://)[^/@]+@#\1#'
 }
 
-bb_sync_preview_source() {
-  local suite="$1" path="$2" ref="$3" url="$4" old="$5" next="$6"
+bb_sync_preview_review_paths() {
+  local suite="$1" path="$2" old="$3" next="$4"
   local owner source_file old_exists next_exists status
-  printf '[upstreams] source suite=%s repository=%s configured_ref=%s\n' \
-    "$suite" "$(bb_sync_safe_url "$url")" "$ref"
-  printf '[upstreams] gitlink current=%s candidate=%s\n' "$old" "$next"
-  if [[ "$old" == "$next" ]]; then
-    echo '[upstreams] source-diff status=unchanged'
-    return 0
-  fi
-  if ! git -C "$path" cat-file -e "$next^{commit}" 2>/dev/null; then
-    echo '[upstreams] source-diff status=unverified candidate-commit-not-local'
+  if ! git -C "$path" cat-file -e "$old^{commit}" 2>/dev/null ||
+    ! git -C "$path" cat-file -e "$next^{commit}" 2>/dev/null; then
     for row in "${BB_SOURCE_REVIEW_FILES[@]}"; do
       read -r owner source_file <<< "$row"
       [[ "$owner" == "$suite" ]] || continue
@@ -48,8 +41,6 @@ bb_sync_preview_source() {
     done
     return 0
   fi
-  echo '[upstreams] source-diff status=available'
-  git -C "$path" diff --shortstat "$old" "$next" | sed 's/^/[upstreams] source-diff-stat /'
   for row in "${BB_SOURCE_REVIEW_FILES[@]}"; do
     read -r owner source_file <<< "$row"
     [[ "$owner" == "$suite" ]] || continue
@@ -70,6 +61,26 @@ bb_sync_preview_source() {
     fi
     printf '[upstreams] review-path suite=%s path=%s status=%s\n' "$suite" "$source_file" "$status"
   done
+}
+
+bb_sync_preview_source() {
+  local suite="$1" path="$2" ref="$3" url="$4" old="$5" next="$6"
+  printf '[upstreams] source suite=%s repository=%s configured_ref=%s\n' \
+    "$suite" "$(bb_sync_safe_url "$url")" "$ref"
+  printf '[upstreams] gitlink current=%s candidate=%s\n' "$old" "$next"
+  if [[ "$old" == "$next" ]]; then
+    echo '[upstreams] source-diff status=unchanged'
+    bb_sync_preview_review_paths "$suite" "$path" "$old" "$next"
+    return 0
+  fi
+  if ! git -C "$path" cat-file -e "$next^{commit}" 2>/dev/null; then
+    echo '[upstreams] source-diff status=unverified candidate-commit-not-local'
+    bb_sync_preview_review_paths "$suite" "$path" "$old" "$next"
+    return 0
+  fi
+  echo '[upstreams] source-diff status=available'
+  git -C "$path" diff --shortstat "$old" "$next" | sed 's/^/[upstreams] source-diff-stat /'
+  bb_sync_preview_review_paths "$suite" "$path" "$old" "$next"
 }
 
 bb_sync_preview_resource_materials() {
