@@ -471,8 +471,67 @@ ENVSTUB
   [[ "$(current_of "$PREFIX/current")" == new ]] || fail "$suite changed current on failed rollback"
 )
 for suite in protenix pxdesign; do bb_test_runtime_environment "$suite"; done
+
+bb_test_resource_guidance() (
+  local native="$out/resource_guidance/bioBox" log="$out/resource_guidance/stderr.log" rc
+  mkdir -p "$(dirname "$native")"
+  cat > "$native" <<'RESOURCE_STUB'
+#!/bin/bash
+case "${RESOURCE_GUIDANCE_STATE:-download_disabled}" in
+  download_disabled) printf '{"state":"download_disabled"}\n' ;;
+  source_missing) printf '{"state":"source_missing"}\n' ;;
+  awaiting_confirmation) printf '{"state":"awaiting_confirmation"}\n' ;;
+  misconfigured) printf '{"state":"misconfigured"}\n'; exit 1 ;;
+  *) printf '{"state":"unknown"}\n' ;;
+esac
+exit 3
+RESOURCE_STUB
+  chmod a+x "$native"
+  source "$repo/scripts/prepare_runtime_tools.sh"
+  for state in download_disabled source_missing awaiting_confirmation misconfigured; do
+    : > "$log"
+    if RESOURCE_GUIDANCE_STATE="$state" bb_runtime_prepare_resources "$native" protenix.v1 "$out/resource_guidance" "" 2>"$log"; then
+      fail "resource guidance accepted $state"
+    else
+      rc=$?
+    fi
+    [[ $rc == 10 ]] || fail "resource guidance returned $rc for $state"
+    grep -q 'resource --root' "$log" || fail "resource guidance omitted status for $state"
+    if grep -Eq '选择 2 更新|PXDesign 补丁|confirmation_token|--confirm' "$log"; then
+      fail "direct preparation leaked another workflow or a confirmation for $state"
+    fi
+    if [[ "$state" == misconfigured ]]; then
+      if grep -q 'prepare protenix.v1' "$log"; then
+        fail "resource guidance offered prepare for $state"
+      fi
+      grep -q '不要执行 prepare' "$log" || fail "misconfigured guidance omitted stop condition"
+    else
+      grep -q 'prepare protenix.v1' "$log" || fail "resource guidance omitted prepare for $state"
+      grep -q '原来的运行环境准备命令' "$log" || fail "direct preparation did not identify its own entry point for $state"
+    fi
+    if [[ "$state" == download_disabled ]]; then
+      grep -q 'cli_cfg.protenix.resources.download.download_enabled' "$log" || fail "download guidance omitted config key"
+    elif [[ "$state" == source_missing ]]; then
+      grep -q '可信 URL 与 SHA256' "$log" || fail "source guidance omitted source remediation"
+    fi
+  done
+  if RESOURCE_GUIDANCE_STATE=unknown bb_runtime_prepare_resources "$native" fixture "$out/resource_guidance" "" 2>"$log"; then
+    fail "unexpected status was accepted"
+  else
+    rc=$?
+  fi
+  [[ "$rc" == 1 ]] && grep -Fq '集合 fixture，状态 unknown，退出码 3。' "$log" || fail "unexpected status lost its diagnostic"
+  if bb_runtime_prepare_resources "$native.missing" fixture "$out/resource_guidance" "" 2>"$log"; then
+    fail "missing resource command was accepted"
+  else
+    rc=$?
+  fi
+  [[ "$rc" == 1 ]] && grep -Fq '无法检查 fixture。' "$log" || fail "missing command lost its diagnostic"
+)
+bb_test_resource_guidance
+
 if [[ ${1:-} == --environment-only ]]; then
-  echo "runtime separation tests PASS (fixtures only)"
+  echo "runtime separation and resource guidance tests PASS (fixtures only)"
   exit 0
 fi
 
@@ -908,7 +967,7 @@ log="$out/resource_pending/installer.log"
 [[ $(grep -c ' status protenix\.v1$' "$log") == 1 ]] || fail "expected one status command for the pending suite"
 grep -q ' prepare protenix\.v1$' "$log" || fail "expected one prepare command for the pending suite"
 grep -q '选择 2 更新' "$log" || fail "pending resources did not explain the runtime continuation"
-if grep -Eq ' status pxdesign\.preview|--confirm|confirmation_token' "$log"; then
+if grep -Eq ' status pxdesign\.preview|PXDesign 补丁|--confirm|confirmation_token' "$log"; then
   fail "pending summary included another suite or download confirmation"
 fi
 grep -qx preset "$app/conf/config.yaml" || fail "preconfigured file changed"
@@ -916,57 +975,24 @@ bb_test_install_cleanup resource_pending retained
 
 setup_world resource_missing existing
 app="$out/resource_missing/home/.bioBox"
+mkdir -p "$app/runtime/protenix/releases/new/venv/bin" "$app/runtime/protenix/bin"
+for entry in "$app/runtime/protenix/releases/new/venv/bin/protenix" "$app/runtime/protenix/bin/protenix-run"; do
+  printf '#!/bin/bash\nexit 99\n' > "$entry"
+  chmod +x "$entry"
+done
 touch "$app/protenix.v1.missing"
 run_update resource_missing
 log="$out/resource_missing/installer.log"
 [[ $(cat "$out/resource_missing/installer.rc") == 0 ]] || fail "resource absence broke the update"
 grep -q 'protenix.v1 暂不可用' "$log" || fail "missing resource impact absent"
 grep -q 'pxdesign.preview 资源校验通过' "$log" || fail "unaffected suite not checked"
+grep -Fq '无需再次安装或更新' "$log" || fail "missing files should only require a status refresh"
+grep -Fq 'systemctl --user status bioBox --no-pager' "$log" || fail "missing stand-alone service check"
+if grep -Eq '选择 2 更新|请用菜单 5|--confirm|confirmation_token' "$log"; then
+  fail "successful update referred to the removed installer or a confirmation"
+fi
 [[ "$(current_of "$app/runtime/protenix/current")" == new ]] || fail "environment discarded"
 bb_test_install_cleanup resource_missing success
-
-bb_test_resource_guidance() (
-  local native="$out/resource_guidance/bioBox" log="$out/resource_guidance/stderr.log" rc
-  mkdir -p "$(dirname "$native")"
-  cat > "$native" <<'RESOURCE_STUB'
-#!/bin/bash
-case "${RESOURCE_GUIDANCE_STATE:-download_disabled}" in
-  download_disabled) printf '{"state":"download_disabled"}\n' ;;
-  source_missing) printf '{"state":"source_missing"}\n' ;;
-  awaiting_confirmation) printf '{"state":"awaiting_confirmation"}\n' ;;
-  misconfigured) printf '{"state":"misconfigured"}\n' ;;
-  *) printf '{"state":"unknown"}\n' ;;
-esac
-exit 3
-RESOURCE_STUB
-  chmod a+x "$native"
-  source "$repo/scripts/prepare_runtime_tools.sh"
-  for state in download_disabled source_missing awaiting_confirmation misconfigured; do
-    : > "$log"
-    if RESOURCE_GUIDANCE_STATE="$state" bb_runtime_prepare_resources "$native" protenix.v1 "$out/resource_guidance" "" 2>"$log"; then
-      fail "resource guidance accepted $state"
-    else
-      rc=$?
-    fi
-    [[ $rc == 10 ]] || fail "resource guidance returned $rc for $state"
-    grep -q 'resource --root' "$log" || fail "resource guidance omitted status for $state"
-    if [[ "$state" == misconfigured ]]; then
-      if grep -q 'prepare protenix.v1' "$log"; then
-        fail "resource guidance offered prepare for $state"
-      fi
-      grep -q '不要执行 prepare' "$log" || fail "misconfigured guidance omitted stop condition"
-    else
-      grep -q 'prepare protenix.v1' "$log" || fail "resource guidance omitted prepare for $state"
-      grep -q '选择 2 更新' "$log" || fail "resource guidance omitted runtime continuation for $state"
-    fi
-    if [[ "$state" == download_disabled ]]; then
-      grep -q 'cli_cfg.protenix.resources.download.download_enabled' "$log" || fail "download guidance omitted config key"
-    elif [[ "$state" == source_missing ]]; then
-      grep -q '可信 URL 与 SHA256' "$log" || fail "source guidance omitted source remediation"
-    fi
-  done
-)
-bb_test_resource_guidance
 
 {
   echo "fixture_only=true"

@@ -324,8 +324,16 @@ function install_runtimes() {
     return 0
 }
 
+function bb_install_service_status_hint() {
+    if [[ "$(id -u)" -eq 0 ]]; then
+        echo "service status: systemctl --machine=${INSTALL_USER}@.host --user status ${APP_NAME} --no-pager"
+    else
+        echo "service status: systemctl --user status ${APP_NAME} --no-pager"
+    fi
+}
+
 function bb_install_report() {
-    local app set_id attempt
+    local app set_id attempt resource_download_key runtime_ok summary_rc
     echo
     if service_active; then
         echo "用户级服务 ${APP_NAME}.service 正在运行。"
@@ -335,8 +343,9 @@ function bb_install_report() {
             sleep 0.1
         done
     else
-        echo "未确认 ${APP_NAME}.service 正在运行，请用菜单 5 查看状态。"
+        echo "未确认 ${APP_NAME}.service 正在运行。"
     fi
+    bb_install_service_status_hint
     for app in "${RUNTIME_APPS[@]}"; do
         case "$app" in
             protenix)
@@ -354,23 +363,29 @@ function bb_install_report() {
             printf '  资源条件满足后  %q resource --root %q prepare %q\n' "${APP_DIR}/${APP_NAME}" "${APP_DIR}" "$set_id"
             echo "  若状态为 download_disabled，先确认清单来源和 SHA256，再在 ${APP_DIR}/conf/config.yaml 的 ${resource_download_key} 中显式改为 true。"
             echo "  若状态标出 [缺少有效来源]，先补齐该项的可信 URL 与 SHA256，或提供已通过校验的本地文件。"
-            printf '  prepare 完成并确认 status 为 ready 后，重新运行 %q，选择 2 更新，继续安装运行环境；PXDesign 补丁会在该阶段应用。\n' "${SCRIPT_DIR}/install_${APP_NAME}.sh"
+            printf '  请保留解压目录。确认资源状态为 ready 后，重新运行 %q，选择 2 更新，补完运行环境。\n' "${SCRIPT_DIR}/install_${APP_NAME}.sh"
             continue
         fi
+        runtime_ok=0
         if runtime_installed "$app" && [[ -x "$RUNTIME_DIR/$app/current/venv/bin/$app" && -x "$RUNTIME_DIR/$app/bin/$app-run" ]]; then
+            runtime_ok=1
             echo "$app 运行环境已安装，当前版本 $(runtime_current "$app")。"
         else
             echo "$app 运行环境未就绪，对应功能暂不可用。"
         fi
         if [[ -x "$APP_DIR/$APP_NAME" && -s "$APP_DIR/conf/config.yaml" ]]; then
-            if ! as_owner "$APP_DIR/$APP_NAME" resource --root "$APP_DIR" status "$set_id" --summary </dev/null; then
+            summary_rc=0
+            as_owner "$APP_DIR/$APP_NAME" resource --root "$APP_DIR" status "$set_id" --summary </dev/null || summary_rc=$?
+            if [[ $summary_rc -ne 0 ]]; then
                 printf '  查看详情  %q resource --root %q status %q\n' "$APP_DIR/$APP_NAME" "$APP_DIR" "$set_id"
+                if [[ $summary_rc -eq 3 && $runtime_ok -eq 1 ]]; then
+                    echo "  仅缺资源时，校验通过后刷新功能状态即可，无需再次安装或更新。"
+                fi
             fi
         else
             echo "$app 资源状态尚未确认。"
         fi
     done
-    echo "资源状态与运行环境分开检查。仅缺资源时无需重装主程序。"
 }
 
 function check_legacy_path() {
@@ -750,11 +765,6 @@ function status() {
     echo "install dir: ${APP_DIR}"
     echo "user unit: ${SYSTEMD_PATH}/${APP_NAME}.service"
     systemctl_user is-active "${APP_NAME}.service" || true
-    if [[ "$(id -u)" -eq 0 ]]; then
-        echo "service status: systemctl --machine=${INSTALL_USER}@.host --user status ${APP_NAME} --no-pager"
-    else
-        echo "service status: systemctl --user status ${APP_NAME} --no-pager"
-    fi
     local linger
     linger=$(linger_state)
     if [[ "${linger}" == "yes" ]]; then
@@ -767,6 +777,8 @@ function status() {
     if [[ "$BB_INSTALL_STATE" == installed ]]; then
         BB_INSTALL_PENDING_APPS=()
         bb_install_report
+    else
+        bb_install_service_status_hint
     fi
 }
 

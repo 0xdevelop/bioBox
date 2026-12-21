@@ -223,7 +223,7 @@ check_driver() {
   fi
   log "NVIDIA driver or device: unavailable"
   if [[ "$report" == *"Driver/library version mismatch"* ]]; then
-    log "nvidia-smi -L 返回 $rc，NVML 用户态库与已加载的驱动版本不一致。"
+    log "nvidia-smi -L 返回 ${rc}，NVML 用户态库与已加载的驱动版本不一致。"
   else
     case "$rc" in
       0) log "nvidia-smi -L 未列出 GPU，请检查设备是否对当前用户可见。" ;;
@@ -240,7 +240,7 @@ check_driver() {
           fi
         fi ;;
       12) log "nvidia-smi -L 返回 12，无法找到或加载 NVML 用户态库。" ;;
-      *) log "nvidia-smi -L 返回 $rc，请在本机运行该命令查看具体错误。" ;;
+      *) log "nvidia-smi -L 返回 ${rc}，请在本机运行该命令查看具体错误。" ;;
     esac
   fi
   return 1

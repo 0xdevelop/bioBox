@@ -84,14 +84,14 @@ bb_runtime_resource_guidance() {
       ;;
   esac
   printf '  准备资源：%s\n' "$(bb_runtime_resource_command "$native" "$root" "$env_file" prepare "$set_id")" >&2
-  echo "  prepare 完成并确认 status 为 ready 后，重新运行安装脚本并选择 2 更新，继续安装运行环境；PXDesign 补丁会在该阶段应用。" >&2
+  echo "  确认资源状态为 ready 后，重新执行原来的运行环境准备命令。" >&2
 }
 
 bb_runtime_prepare_resources() {
   local native="$1" set_id="$2" root="$3" env_file="$4"
   local args=(resource) result rc=0 state="" pattern='"state":"([^"]+)"'
   if [[ ! -x "$native" ]]; then
-    echo "缺少 bioBox 资源管理程序，无法检查 $set_id。" >&2
+    echo "缺少 bioBox 资源管理程序，无法检查 ${set_id}。" >&2
     return 1
   fi
   if [[ -n "$root" ]]; then args+=(--root "$root"); fi
@@ -105,7 +105,7 @@ bb_runtime_prepare_resources() {
       return 10
       ;;
   esac
-  echo "资源检查失败，集合 $set_id，状态 ${state:-unknown}，退出码 $rc。" >&2
+  echo "资源检查失败，集合 ${set_id}，状态 ${state:-unknown}，退出码 ${rc}。" >&2
   return 1
 }
 
