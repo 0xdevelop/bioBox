@@ -21,9 +21,15 @@ func TestFormatNotReadyDistinguishesStates(t *testing.T) {
 	if s.State != "misconfigured" || !strings.Contains(msg, "@PREFIX@") || strings.Contains(msg, "inspect configured manifest/integrity") {
 		t.Fatalf("misconfigured message=%q", msg)
 	}
-	s = Snapshot{Set: "protenix.v1", State: "download_disabled", Missing: []string{"/prefix/data/checkpoint/model.pt"}}
+	s = Snapshot{
+		Set:            "protenix.v1",
+		State:          "download_disabled",
+		Missing:        []string{"/prefix/data/checkpoint/model.pt", "/prefix/data/common/components.cif"},
+		MissingSources: []string{"/prefix/data/common/components.cif"},
+	}
 	msg = FormatNotReady(s)
-	if !strings.Contains(msg, "download is disabled") || !strings.Contains(msg, "/prefix/data/checkpoint/model.pt") {
+	if !strings.Contains(msg, "download is disabled") || !strings.Contains(msg, "/prefix/data/checkpoint/model.pt") ||
+		!strings.Contains(msg, "/prefix/data/common/components.cif  [缺少有效来源]") {
 		t.Fatalf("download_disabled message=%q", msg)
 	}
 }

@@ -132,6 +132,9 @@ func FormatNotReady(s Snapshot) string {
 			for _, p := range s.Missing {
 				b.WriteString("\n  ")
 				b.WriteString(p)
+				if slices.Contains(s.MissingSources, p) {
+					b.WriteString("  [缺少有效来源]")
+				}
 			}
 		}
 		return b.String()
