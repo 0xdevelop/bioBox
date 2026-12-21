@@ -9,6 +9,29 @@ BB_SOURCE_EXAMPLES=(
   'pxdesign examples/5o45.cif 5o45.cif'
 )
 
+# 同步预览中需要复核的上游源码路径。它们分别覆盖资源下载、必需文件
+# 声明或运行入口，不代表完整科学功能范围。
+BB_SOURCE_REVIEW_FILES=(
+  'protenix runner/inference.py'
+  'protenix runner/batch_inference.py'
+  'protenix configs/configs_data.py'
+  'protenix protenix/web_service/dependency_url.py'
+  'pxdesign download_tool_weights.sh'
+  'pxdesign pxdesign/utils/pipeline.py'
+  'pxdesign pxdesign/utils/infer.py'
+  'pxdesign pxdesign/configs/configs_data.py'
+)
+
+# 上游同步不自动改这些 bioBox 自有声明与校验材料。预览明确列出其本地
+# 状态，避免把上游源码变化误报成默认资源清单已经同步。
+BB_RESOURCE_REVIEW_FILES=(
+  'bb_config/default_resources.go'
+  'bb_runtime_resource/contract.go'
+  'bb_runtime_resource/installed.go'
+  'scripts/suites/protenix/prepare_runtime_protenix.sh'
+  'scripts/suites/pxdesign/prepare_runtime_pxdesign.sh'
+)
+
 # 按路径查 .gitmodules，兼容子模块名称与检出目录不同的仓库。
 bb_source_url() {
   local rev="$1" path="$2" key

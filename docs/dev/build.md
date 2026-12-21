@@ -53,7 +53,9 @@ git submodule update --init --recursive
 
 在 `bb_build/pre_build_config_template.yaml` 中为每个产品设置 `products[].source_ref`。只有显式执行 `scripts/update_upstreams.sh [--dry-run]` 才按 `.gitmodules` 中的 URL 解析目标。默认值 `latest` 取远端默认分支的 HEAD，不查 GitHub Latest Release。也可指定精确的 Git 标签名或完整提交 SHA。PXDesign 自身固定的依赖保持不变。
 
-用 `./scripts/update_upstreams.sh --dry-run` 预览候选提交。指定完整 SHA 但本地缺少该对象时，预览会提示尚未验证。执行 `./scripts/update_upstreams.sh` 时，脚本先取得并验证两个候选版本，再切换检出并刷新 `bb_build/gen_pre_build_config_linux_{amd64,arm64}.yaml`。若子模块有本地改动、gitlink 已暂存，或需要覆盖固化文件的未提交手改，脚本会停止。中断后可按原配置重跑。
+用 `./scripts/update_upstreams.sh --dry-run` 预览候选提交。预览只解析远端引用并读取本地材料，不下载候选提交、不切换子模块、不修改固化配置。输出会逐项列出上游仓库、`source_ref`、当前 gitlink 和候选提交。候选提交已在本地时，还会按清单报告资源下载逻辑、必需文件声明和运行入口的新增、删除、变化或未变化。候选对象不在本地时，这些路径标为未验证。预览同时报告两份架构固化配置的差异，以及 bioBox 自有资源声明和校验材料的路径与本地状态。后者不会随上游同步自动修改，需单独复核和提交。
+
+执行 `./scripts/update_upstreams.sh` 时，脚本先取得并验证两个候选版本，再切换检出并刷新 `bb_build/gen_pre_build_config_linux_{amd64,arm64}.yaml`。若子模块有本地改动、gitlink 已暂存，或需要覆盖固化文件的未提交手改，脚本会停止。中断后可按原配置重跑。
 
 脚本不自动提交。请核对模板、两份固化 YAML 和 `build_srcs/protenix`、`build_srcs/pxdesign` 两个 gitlink，自行提交实际改动。构建和发版按主仓 gitlink 取源码，不自动查询上游最新版本。
 

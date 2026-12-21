@@ -25,6 +25,71 @@ bb_sync_clean() {
   [[ -z "$changes" ]] || bb_sync_fail "local changes in $path"
 }
 
+bb_sync_safe_url() {
+  printf '%s' "$1" | sed -E 's#(https?://)[^/@]+@#\1#'
+}
+
+bb_sync_preview_source() {
+  local suite="$1" path="$2" ref="$3" url="$4" old="$5" next="$6"
+  local owner source_file old_exists next_exists status
+  printf '[upstreams] source suite=%s repository=%s configured_ref=%s\n' \
+    "$suite" "$(bb_sync_safe_url "$url")" "$ref"
+  printf '[upstreams] gitlink current=%s candidate=%s\n' "$old" "$next"
+  if [[ "$old" == "$next" ]]; then
+    echo '[upstreams] source-diff status=unchanged'
+    return 0
+  fi
+  if ! git -C "$path" cat-file -e "$next^{commit}" 2>/dev/null; then
+    echo '[upstreams] source-diff status=unverified candidate-commit-not-local'
+    for row in "${BB_SOURCE_REVIEW_FILES[@]}"; do
+      read -r owner source_file <<< "$row"
+      [[ "$owner" == "$suite" ]] || continue
+      printf '[upstreams] review-path suite=%s path=%s status=unverified\n' "$suite" "$source_file"
+    done
+    return 0
+  fi
+  echo '[upstreams] source-diff status=available'
+  git -C "$path" diff --shortstat "$old" "$next" | sed 's/^/[upstreams] source-diff-stat /'
+  for row in "${BB_SOURCE_REVIEW_FILES[@]}"; do
+    read -r owner source_file <<< "$row"
+    [[ "$owner" == "$suite" ]] || continue
+    old_exists=0
+    next_exists=0
+    git -C "$path" cat-file -e "$old:$source_file" 2>/dev/null && old_exists=1
+    git -C "$path" cat-file -e "$next:$source_file" 2>/dev/null && next_exists=1
+    if [[ ${old_exists} -eq 0 && ${next_exists} -eq 0 ]]; then
+      status=missing
+    elif [[ ${old_exists} -eq 0 ]]; then
+      status=added
+    elif [[ ${next_exists} -eq 0 ]]; then
+      status=removed
+    elif git -C "$path" diff --quiet "$old" "$next" -- "$source_file"; then
+      status=unchanged
+    else
+      status=changed
+    fi
+    printf '[upstreams] review-path suite=%s path=%s status=%s\n' "$suite" "$source_file" "$status"
+  done
+}
+
+bb_sync_preview_resource_materials() {
+  local file state blob
+  echo '[upstreams] bioBox-resource-materials source=main-working-tree'
+  for file in "${BB_RESOURCE_REVIEW_FILES[@]}"; do
+    if [[ ! -f "$file" ]]; then
+      printf '[upstreams] resource-material path=%s status=missing\n' "$file"
+      continue
+    fi
+    state=unchanged
+    if ! git diff --quiet HEAD -- "$file" || ! git diff --cached --quiet -- "$file"; then
+      state=locally-modified
+    fi
+    blob=$(git hash-object "$file")
+    printf '[upstreams] resource-material path=%s status=%s git_blob=%s\n' "$file" "$state" "$blob"
+  done
+  echo '[upstreams] resource-materials are not changed by upstream sync; review and commit them separately'
+}
+
 case "${1:-}" in
   --help|-h) echo 'Usage: scripts/update_upstreams.sh [--dry-run]'; exit 0 ;;
   --dry-run|'') ;;
@@ -53,6 +118,9 @@ while IFS=$'\t' read -r suite path ref; do
     [[ "$current" == "$old" || "$current" == "$next" ]] || bb_sync_fail "uncommitted checkout: $path $current"
   fi
   printf '%s %s  %s -> %s\n' "$suite" "$ref" "$old" "$next"
+  if [[ "${1:-}" == --dry-run ]]; then
+    bb_sync_preview_source "$suite" "$path" "$ref" "$url" "$old" "$next"
+  fi
   if [[ "${1:-}" == --dry-run && "$ref" =~ ^[0-9a-fA-F]{40}$ ]]; then
     if [[ ! -e "$path/.git" ]] || ! git -C "$path" cat-file -e "$next^{commit}" 2>/dev/null; then
       echo "$suite SHA not available locally; fetch and validation deferred until sync"
@@ -66,10 +134,17 @@ for arch in amd64 arm64; do
   go run scripts/gen_pre_build_config.go -target "linux_$arch" -output "$work/$file" > /dev/null
   if ! cmp -s "bb_build/$file" "$work/$file"; then
     git diff --quiet HEAD -- "bb_build/$file" || bb_sync_fail "locally modified: bb_build/$file"
-    echo "refresh bb_build/$file"
+    echo "[upstreams] generated-config path=$file status=changed"
+    diff -u --label "generated/$file" --label "current/$file" "$work/$file" "bb_build/$file" |
+      sed -n '1,120p' || true
+  else
+    echo "[upstreams] generated-config path=$file status=unchanged"
   fi
 done
-[[ "${1:-}" != --dry-run ]] || exit 0
+if [[ "${1:-}" == --dry-run ]]; then
+  bb_sync_preview_resource_materials
+  exit 0
+fi
 
 while IFS=$'\t' read -r suite path old next; do
   if [[ ! -e "$path/.git" ]]; then

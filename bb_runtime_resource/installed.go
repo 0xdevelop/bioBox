@@ -1,12 +1,14 @@
 package bb_runtime_resource
 
 import (
+	"bufio"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 )
 
 // These are source-code equality guards for the inspected release/installed
@@ -26,6 +28,92 @@ var inspectedCode = []struct{ kind, location, path, digest string }{
 	{"pxdesign", "site", "colabdesign/mpnn/model.py", "301fb7186c3f5c5a2914a0cd57ef4aea64d5d47b9d2e8be6a9a82e8c5842a8dd"},
 	{"pxdesign", "site", "colabdesign/af/model.py", "d0e7aa65e491f6744e4e8ef26f01a88bc731855f773e68bc3a0ca46cc29e1758"},
 	{"pxdesign", "site", "colabdesign/af/alphafold/model/data.py", "e532dab64bff98280611f1dc152ee72c556a992abebc778db1c881560cc70936"},
+}
+
+func runtimeBuildInfoValue(release, name string) (string, bool, error) {
+	file, err := os.Open(filepath.Join(release, "BUILD_INFO.txt"))
+	if os.IsNotExist(err) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	defer file.Close()
+	scanner := bufio.NewScanner(file)
+	for scanner.Scan() {
+		key, value, ok := strings.Cut(strings.TrimSpace(scanner.Text()), "=")
+		if ok && strings.TrimSpace(key) == name {
+			return strings.TrimSpace(value), true, nil
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return "", false, err
+	}
+	return "", false, nil
+}
+
+func isFullCommitSHA(value string) bool {
+	return isHex(value, 40)
+}
+
+func isHex(value string, length int) bool {
+	if len(value) != length {
+		return false
+	}
+	for _, r := range value {
+		if !(r >= '0' && r <= '9') && !(r >= 'a' && r <= 'f') && !(r >= 'A' && r <= 'F') {
+			return false
+		}
+	}
+	return true
+}
+
+// pxdesignSourceRoot follows the source revision recorded with the installed
+// runtime. A legacy install without BUILD_INFO is accepted only when exactly
+// one revision directory exists, so validation never guesses between versions.
+func pxdesignSourceRoot(release string) (string, error) {
+	sha, found, err := runtimeBuildInfoValue(release, "src_sha")
+	if err != nil {
+		return "", err
+	}
+	sourceParent := filepath.Join(release, "src")
+	if found {
+		if !isFullCommitSHA(sha) {
+			return "", fmt.Errorf("%w: invalid PXDesign src_sha in BUILD_INFO.txt", ErrUnsupported)
+		}
+		candidate := filepath.Join(sourceParent, "pxdesign-"+strings.ToLower(sha[:12]))
+		info, statErr := os.Stat(candidate)
+		if statErr != nil {
+			return "", fmt.Errorf("%w: PXDesign source for src_sha %s is missing", ErrUnsupported, sha)
+		}
+		if !info.IsDir() {
+			return "", fmt.Errorf("%w: PXDesign source for src_sha %s is not a directory", ErrUnsupported, sha)
+		}
+		return candidate, nil
+	}
+
+	entries, readErr := os.ReadDir(sourceParent)
+	if os.IsNotExist(readErr) {
+		return "", fmt.Errorf("%w: PXDesign source directory and BUILD_INFO.txt are missing", ErrUnsupported)
+	}
+	if readErr != nil {
+		return "", readErr
+	}
+	var candidates []string
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.IsDir() || !strings.HasPrefix(name, "pxdesign-") || !isHex(name[len("pxdesign-"):], 12) {
+			continue
+		}
+		candidates = append(candidates, filepath.Join(sourceParent, name))
+	}
+	if len(candidates) == 1 {
+		return candidates[0], nil
+	}
+	if len(candidates) == 0 {
+		return "", fmt.Errorf("%w: PXDesign source revision is not recorded", ErrUnsupported)
+	}
+	return "", fmt.Errorf("%w: multiple PXDesign source revisions exist without BUILD_INFO.txt", ErrUnsupported)
 }
 
 func ValidateInstalled(kind, binary, root string) error {
@@ -48,7 +136,13 @@ func ValidateInstalled(kind, binary, root string) error {
 		}
 	}
 	site := filepath.Join(release, "venv/lib/python3.14/site-packages")
-	source := filepath.Join(release, "src/pxdesign-f788441313c8")
+	source := ""
+	if kind == "pxdesign" {
+		source, err = pxdesignSourceRoot(release)
+		if err != nil {
+			return err
+		}
+	}
 	for _, f := range inspectedCode {
 		if f.kind != kind {
 			continue

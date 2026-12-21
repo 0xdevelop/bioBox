@@ -22,7 +22,7 @@ Protenix 与 PXDesign 的依赖、包装入口和安装脚本在 `bb_suites/`。
 
 安装脚本调用包内的 `bioBox resource` 子命令。`status`、`prepare` 通过 `bb_resource.RunCLI` 使用 Go 控制器，`verify` 还会核对运行时版本和绑定。管理 API 的 `resource.status` 和异步 `resource.prepare` 直接调用同一个控制器。实际传输由 bioBox 的 Go 代码处理，没有执行 `bytedance/Protenix` 或 `bytedance/PXDesign` 仓库的下载脚本。
 
-首次生成配置时，`bb_config/default_resources.go` 提供资源 ID、大小、摘要及可用地址。`bb_runtime_resource/contract.go` 规定当前受支持版本的必需项和路径。`scripts/update_upstreams.sh` 同步子模块和构建配置，尚未联动资源清单。已有安装保留 `conf/config.yaml`。升级时要分别核对新版本要求和存量配置。
+首次生成配置时，`bb_config/default_resources.go` 提供资源 ID、大小、摘要及可用地址。`bb_runtime_resource/contract.go` 规定当前受支持版本的必需项和路径。`scripts/update_upstreams.sh` 同步子模块和构建配置，预览会列出资源声明与校验材料的本地状态，但不会自动修改资源清单。已有安装保留 `conf/config.yaml`。升级时要分别核对新版本要求和存量配置。
 
 业务页使用 [resource.availability](../bb_service/ability_resource.md) 查询脱敏摘要。下面的本机管理命令以 Protenix 为例，PXDesign 对应的集合 ID 为 `pxdesign.preview`。第二条命令需要本次状态允许准备（`can_prepare=true`），并且操作人已确认当前清单。确认指纹只出现在机器读取的状态 JSON 或管理员查询结果中。
 

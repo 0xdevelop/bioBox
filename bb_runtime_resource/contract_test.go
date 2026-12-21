@@ -72,6 +72,37 @@ func TestResourceInstalledRejectsMissingCommand(t *testing.T) {
 	}
 }
 
+func TestPXDesignSourceRootFollowsInstalledBuildInfo(t *testing.T) {
+	release := t.TempDir()
+	newSHA := strings.Repeat("a", 40)
+	oldSHA := strings.Repeat("b", 40)
+	for _, sha := range []string{newSHA, oldSHA} {
+		if err := os.MkdirAll(filepath.Join(release, "src", "pxdesign-"+sha[:12]), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(release, "BUILD_INFO.txt"), []byte("src_sha="+newSHA+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := pxdesignSourceRoot(release)
+	if err != nil || got != filepath.Join(release, "src", "pxdesign-"+newSHA[:12]) {
+		t.Fatalf("source root=%q err=%v", got, err)
+	}
+	if err := os.Remove(filepath.Join(release, "BUILD_INFO.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pxdesignSourceRoot(release); !errors.Is(err, ErrUnsupported) || !strings.Contains(err.Error(), "multiple") {
+		t.Fatalf("ambiguous legacy source was accepted: %v", err)
+	}
+	if err := os.RemoveAll(filepath.Join(release, "src", "pxdesign-"+oldSHA[:12])); err != nil {
+		t.Fatal(err)
+	}
+	got, err = pxdesignSourceRoot(release)
+	if err != nil || !strings.HasSuffix(got, "pxdesign-"+newSHA[:12]) {
+		t.Fatalf("unique legacy source root=%q err=%v", got, err)
+	}
+}
+
 func TestRoleManifestFollowsSingleConfiguredRootValue(t *testing.T) {
 	app, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
