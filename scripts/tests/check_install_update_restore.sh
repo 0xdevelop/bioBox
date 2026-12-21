@@ -21,13 +21,13 @@ cmd=${1:-}
 current_of() { if [[ -L "$prefix/current" ]]; then basename "$(readlink "$prefix/current")"; fi; }
 case "$cmd" in
   install)
+    if [[ -f "$prefix/not-ready" ]]; then exit 10; fi
     mkdir -p "$prefix/releases/v1" "$prefix/conf" "$prefix/bin"
     echo "$app" > "$prefix/.installed_by"
     ln -sfn releases/v1 "$prefix/current"
     if [[ -n "${APP_DIR:-}" ]]; then
       echo "fixture $app installed" >> "$APP_DIR/events.log"
     fi
-    if [[ -f "$prefix/not-ready" ]]; then exit 10; fi
     ;;
   update)
     if [[ -f "$prefix/fail-update" ]]; then
@@ -75,6 +75,13 @@ case "$cmd" in
     exit 2
     ;;
 esac
+if [[ "$cmd" == install || "$cmd" == update ]]; then
+  mkdir -p "$prefix/current/venv/bin" "$prefix/bin"
+  for entry in "$prefix/current/venv/bin/$app" "$prefix/bin/$app-run"; do
+    printf '#!/bin/bash\nexit 99\n' > "$entry"
+    chmod +x "$entry"
+  done
+fi
 STUB
   chmod a+x "$dest"
 }
@@ -112,12 +119,19 @@ fi
 if [[ "${1:-}" == "restart" && -f /fixture-state/fail-restart ]]; then
   exit 1
 fi
+case "$*" in
+  'start bioBox.service'|'restart bioBox.service') touch /fixture-state/bioBox.active ;;
+  'stop bioBox.service') rm -f /fixture-state/bioBox.active ;;
+esac
 if [[ "${1:-}" == "daemon-reload" && -f /fixture-state/fail-reload-once ]]; then
   rm /fixture-state/fail-reload-once
   exit 1
 fi
 if [[ "${1:-}" == "is-active" ]]; then
   unit="${@: -1}"
+  if [[ "$unit" == "bioBox.service" && -f /fixture-state/bioBox.active ]]; then
+    exit 0
+  fi
   if [[ "$unit" == "bb_service.service" ]]; then
     if [[ -f /fixture-state/bb_service.active ]]; then
       exit 0
@@ -229,11 +243,15 @@ setup_world() {
 #!/bin/bash
 if [[ "$1" == resource ]]; then
   [[ "$4" == status && "$6" == --summary ]] || exit 1
+  if [[ -f "$3/$5.check-error" ]]; then
+    echo "$5  暂不可用，资源配置不可用"
+    exit 1
+  fi
   if [[ -f "$3/$5.missing" ]]; then
-    echo "$5 暂不可用，缺少资源"
+    echo "$5  暂不可用，缺少资源"
     exit 3
   fi
-  echo "$5 资源校验通过"
+  echo "$5  资源校验通过"
   exit 0
 fi
 cat <<'VERSION'
@@ -581,6 +599,7 @@ grep -qx new-binary "$app_clean/bioBox" || fail "clean_install_ok did not instal
 assert_user_unit "$(cat "$out/clean_install_ok/binds/systemd_dir")/bioBox.service" "/home/fixture/.bioBox"
 bb_test_install_cleanup clean_install_ok success
 [[ ! -f "$app_clean/conf/config.yaml" ]] || fail "clean install must not copy config.yaml; program should generate it"
+grep -Fq '资源状态尚未确认' "$out/clean_install_ok/installer.log" || fail "missing config was treated as a known status"
 [[ -d "$app_clean/data" ]] || fail "clean install should create data/"
 [[ -f "$app_clean/example_datas/README.md" ]] || fail "clean install should install example_datas"
 if grep -q enable-linger "$out/clean_install_ok/state/loginctl.log" 2>/dev/null; then
@@ -601,6 +620,16 @@ rc=$(cat "$out/biobox_self_update_ok/installer.rc")
 grep -qx new-binary "$app_upd/bioBox" || fail "biobox_self_update_ok did not update bioBox"
 assert_user_unit "$(cat "$out/biobox_self_update_ok/binds/systemd_dir")/bioBox.service" "/home/fixture/.bioBox"
 bb_test_install_cleanup biobox_self_update_ok success
+grep -Fq '用户级服务 bioBox.service 正在运行' "$out/biobox_self_update_ok/installer.log" || fail "service state missing after update"
+for suite in protenix pxdesign; do
+  grep -Fq "$suite 运行环境已安装" "$out/biobox_self_update_ok/installer.log" || fail "$suite environment missing after update"
+done
+for set_id in protenix.v1 pxdesign.preview; do
+  grep -Fq "$set_id  资源校验通过" "$out/biobox_self_update_ok/installer.log" || fail "$set_id status missing after update"
+done
+if grep -Eq '查看详情|资源检查失败|无需再次安装或更新|选择 2 更新' "$out/biobox_self_update_ok/installer.log"; then
+  fail "ready resources prompted corrective action"
+fi
 grep -qx keep-config-sentinel "$app_upd/conf/config.yaml" || fail "update must not touch config.yaml"
 grep -qx keep-protenix-env "$app_upd/runtime/protenix/conf/protenix.env" || fail "update must not overwrite protenix.env"
 grep -qx 'sqlite-biobox-sentinel' "$app_upd/data/bioBox.db" || fail "biobox_self_update_ok modified bioBox.db"
@@ -964,41 +993,54 @@ echo preset > "$app/conf/config.yaml"
 run_install resource_pending
 [[ $(cat "$out/resource_pending/installer.rc") == 10 ]] || fail "pending resources not reported"
 log="$out/resource_pending/installer.log"
+[[ ! -L "$app/runtime/protenix/current" ]] || fail "legacy interruption switched the environment"
+grep -Fq '用户级服务 bioBox.service 正在运行' "$log" || fail "legacy interruption hid the service state"
+grep -Fq 'protenix 运行环境未安装完成（旧套件退出码 10）' "$log" || fail "legacy interruption not identified"
 [[ $(grep -c ' status protenix\.v1$' "$log") == 1 ]] || fail "expected one status command for the pending suite"
 grep -q ' prepare protenix\.v1$' "$log" || fail "expected one prepare command for the pending suite"
 grep -q '选择 2 更新' "$log" || fail "pending resources did not explain the runtime continuation"
-if grep -Eq ' status pxdesign\.preview|PXDesign 补丁|--confirm|confirmation_token' "$log"; then
+if grep -Eq ' status pxdesign\.preview|PXDesign 补丁|无需再次安装或更新|--confirm|confirmation_token' "$log"; then
   fail "pending summary included another suite or download confirmation"
 fi
 grep -qx preset "$app/conf/config.yaml" || fail "preconfigured file changed"
 bb_test_install_cleanup resource_pending retained
 
-setup_world resource_missing existing
-app="$out/resource_missing/home/.bioBox"
-mkdir -p "$app/runtime/protenix/releases/new/venv/bin" "$app/runtime/protenix/bin"
-for entry in "$app/runtime/protenix/releases/new/venv/bin/protenix" "$app/runtime/protenix/bin/protenix-run"; do
-  printf '#!/bin/bash\nexit 99\n' > "$entry"
-  chmod +x "$entry"
+for world in resource_missing resource_check_error; do
+  setup_world "$world" existing
+  app="$out/$world/home/.bioBox"
+  case "$world" in
+    resource_missing) touch "$app/protenix.v1.missing" ;;
+    resource_check_error) touch "$app/protenix.v1.check-error" ;;
+  esac
+  run_update "$world"
+  log="$out/$world/installer.log"
+  [[ $(cat "$out/$world/installer.rc") == 0 ]] || fail "$world broke the update"
+  grep -Fq '用户级服务 bioBox.service 正在运行' "$log" || fail "$world lost service state"
+  grep -Fq 'systemctl --user status bioBox --no-pager' "$log" || fail "missing stand-alone service check"
+  grep -Fq 'pxdesign 运行环境已安装' "$log" || fail "unaffected environment missing"
+  grep -Fq 'pxdesign.preview  资源校验通过' "$log" || fail "unaffected suite not checked"
+  [[ $(grep -c ' status protenix\.v1$' "$log") == 1 ]] || fail "$world missing status command"
+  if [[ "$world" == resource_missing ]]; then
+    grep -Fq 'protenix.v1  暂不可用' "$log" || fail "missing resource impact absent"
+    grep -Fq '无需再次安装或更新' "$log" || fail "missing files should only require a status refresh"
+    if grep -Fq '资源检查失败' "$log"; then fail "missing files reported as failed check"; fi
+  else
+    grep -Fq 'protenix.v1 资源检查失败（退出码 1）' "$log" || fail "check failure not identified"
+    if grep -Fq '无需再次安装或更新' "$log"; then fail "check failure reported as missing files"; fi
+  fi
+  if grep -Eq '选择 2 更新|请用菜单 5| status pxdesign\.preview|--confirm|confirmation_token' "$log"; then
+    fail "$world gave misleading follow-up instructions"
+  fi
+  grep -qx keep-config-sentinel "$app/conf/config.yaml" || fail "$world changed the config"
+  [[ "$(current_of "$app/runtime/protenix/current")" == new ]] || fail "environment discarded"
+  bb_test_install_cleanup "$world" success
 done
-touch "$app/protenix.v1.missing"
-run_update resource_missing
-log="$out/resource_missing/installer.log"
-[[ $(cat "$out/resource_missing/installer.rc") == 0 ]] || fail "resource absence broke the update"
-grep -q 'protenix.v1 暂不可用' "$log" || fail "missing resource impact absent"
-grep -q 'pxdesign.preview 资源校验通过' "$log" || fail "unaffected suite not checked"
-grep -Fq '无需再次安装或更新' "$log" || fail "missing files should only require a status refresh"
-grep -Fq 'systemctl --user status bioBox --no-pager' "$log" || fail "missing stand-alone service check"
-if grep -Eq '选择 2 更新|请用菜单 5|--confirm|confirmation_token' "$log"; then
-  fail "successful update referred to the removed installer or a confirmation"
-fi
-[[ "$(current_of "$app/runtime/protenix/current")" == new ]] || fail "environment discarded"
-bb_test_install_cleanup resource_missing success
 
 {
   echo "fixture_only=true"
   echo "host_root_install=false"
-  echo "cases_passed=41"
+  echo "cases_passed=42"
 } > "$out/result.txt"
 
-echo "instance install/update legacy-preflight, config, linger, resource guidance, and restore fixtures PASS (41 cases)"
+echo "instance install/update legacy-preflight, config, linger, resource guidance, and restore fixtures PASS (42 cases)"
 cat "$out/result.txt"

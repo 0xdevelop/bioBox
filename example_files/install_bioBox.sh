@@ -376,12 +376,17 @@ function bb_install_report() {
         if [[ -x "$APP_DIR/$APP_NAME" && -s "$APP_DIR/conf/config.yaml" ]]; then
             summary_rc=0
             as_owner "$APP_DIR/$APP_NAME" resource --root "$APP_DIR" status "$set_id" --summary </dev/null || summary_rc=$?
-            if [[ $summary_rc -ne 0 ]]; then
-                printf '  查看详情  %q resource --root %q status %q\n' "$APP_DIR/$APP_NAME" "$APP_DIR" "$set_id"
-                if [[ $summary_rc -eq 3 && $runtime_ok -eq 1 ]]; then
-                    echo "  仅缺资源时，校验通过后刷新功能状态即可，无需再次安装或更新。"
-                fi
-            fi
+            case "$summary_rc" in
+                0) continue ;;
+                3)
+                    if [[ $runtime_ok -eq 1 ]]; then
+                        echo "  仅缺资源时，校验通过后刷新功能状态即可，无需再次安装或更新。"
+                    fi
+                    ;;
+                1) echo "  $set_id 资源检查失败（退出码 1），请核对配置和文件校验结果。" ;;
+                *) echo "  $set_id 资源状态命令异常退出（退出码 ${summary_rc}），状态尚未确认。" ;;
+            esac
+            printf '  查看详情  %q resource --root %q status %q\n' "$APP_DIR/$APP_NAME" "$APP_DIR" "$set_id"
         else
             echo "$app 资源状态尚未确认。"
         fi

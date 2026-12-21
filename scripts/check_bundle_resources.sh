@@ -41,11 +41,40 @@ for kind in ['protenix','pxdesign']:
  if p.exists():
   p.write_text(p.read_text().replace('@PREFIX@',str(root/'runtime'/kind)))
 PYCODE
+# 只检查本次解压的包，避免读取宿主上已有安装的配置。
+unset BIOBOX_PREFIX PROTENIX_ENV_FILE PXDESIGN_ENV_FILE
 for set in protenix.v1 pxdesign.preview; do
-    "$root/bioBox" resource status "$set" > "$stage/status.json" </dev/null
-    python3 - "$stage/status.json" <<'PYCODE'
-import json,sys
-assert json.load(open(sys.argv[1]))['state']=='download_disabled'
+    "$root/bioBox" resource status "$set" </dev/null > "$stage/status.json" 2> "$stage/status.err" || {
+        echo "$set: resource status failed" >&2; exit 1
+    }
+    summary_rc=0
+    "$root/bioBox" resource --root "$root" status "$set" --summary \
+        </dev/null > "$stage/summary.txt" 2> "$stage/summary.err" || summary_rc=$?
+    [[ $summary_rc -eq 3 ]] || { echo "$set: expected summary exit 3, got $summary_rc" >&2; exit 1; }
+    [[ ! -s "$stage/status.err" && ! -s "$stage/summary.err" ]] || { echo "$set: unexpected status diagnostics" >&2; exit 1; }
+    python3 - "$stage" "$set" <<'PYCODE'
+import json, sys
+from pathlib import Path
+
+stage, name = Path(sys.argv[1]), sys.argv[2]
+status = json.loads((stage / "status.json").read_text())
+summary = (stage / "summary.txt").read_text()
+missing = status.get("missing")
+if status.get("set") != name or status.get("state") != "download_disabled":
+    sys.exit(f"{name}: unexpected resource set or download state")
+if not isinstance(missing, list) or not missing:
+    sys.exit(f"{name}: expected a nonempty list of missing files")
+if summary != status.get("message", "") + "\n" or summary.count("\n") != 1 or not summary.startswith(name + " "):
+    sys.exit(f"{name}: installation summary differs from JSON status")
+if f"缺少 {len(missing)} 项资源" not in summary or "下载已关闭" not in summary:
+    sys.exit(f"{name}: incorrect missing count or download state")
+token = status.get("confirmation_token")
+if not token:
+    sys.exit(f"{name}: missing confirmation token in JSON")
+if token in summary or "confirmation_token" in summary:
+    sys.exit(f"{name}: unredacted confirmation token in summary")
+if "/" in summary or any(Path(p).name in summary for p in missing):
+    sys.exit(f"{name}: unredacted file information in summary")
 PYCODE
     if "$root/bioBox" resource prepare "$set" > "$stage/prepare.out" 2> "$stage/prepare.err" </dev/null; then
         echo 'missing offline weights unexpectedly prepared' >&2; exit 1
@@ -57,6 +86,6 @@ PYCODE
 import sys
 assert 'Python was not started' in open(sys.argv[1]).read()
 PYCODE
-    echo "[bundle-resource-smoke] $set status=download_disabled; missing resources/uninstalled runtime refused before Python"
+    echo "[bundle-resource-smoke] $set status=download_disabled, summary=redacted (exit 3); missing resources/uninstalled runtime refused before Python"
 done
 [[ -f "$root/conf/config.yaml" ]] || { echo 'resource command did not generate conf/config.yaml' >&2; exit 1; }
