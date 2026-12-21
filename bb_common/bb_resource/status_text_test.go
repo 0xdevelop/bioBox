@@ -28,7 +28,8 @@ func TestFormatNotReadyDistinguishesStates(t *testing.T) {
 		MissingSources: []string{"/prefix/data/common/components.cif"},
 	}
 	msg = FormatNotReady(s)
-	if !strings.Contains(msg, "download is disabled") || !strings.Contains(msg, "/prefix/data/checkpoint/model.pt") ||
+	if !strings.Contains(msg, "下载已关闭") || !strings.Contains(msg, "cli_cfg.protenix.resources.download.download_enabled") ||
+		!strings.Contains(msg, "/prefix/data/checkpoint/model.pt") ||
 		!strings.Contains(msg, "/prefix/data/common/components.cif  [缺少有效来源]") {
 		t.Fatalf("download_disabled message=%q", msg)
 	}
@@ -129,6 +130,9 @@ func TestResourceMissingSourceBlocksWholeSet(t *testing.T) {
 		s, err := c.Status(ctx, "fixture")
 		if err != nil || s.CanPrepare || len(s.MissingSources) != 1 || len(s.Missing) != 2 || !strings.Contains(resourceStatusText(s), "缺少有效来源") {
 			t.Fatalf("wrong source diagnostics: %s, %v", s.State, err)
+		}
+		if enabled && !strings.Contains(resourceStatusText(s), "可信 URL 与 SHA256") {
+			t.Fatal("source_missing status omitted remediation")
 		}
 		if enabled && s.State != "source_missing" || !enabled && s.State != "download_disabled" {
 			t.Fatalf("state %s for enabled=%t", s.State, enabled)

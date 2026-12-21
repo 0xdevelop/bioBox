@@ -60,6 +60,20 @@ describe("resource panel mapping", () => {
     const restart = resourceAdminView({ ...data, partials: [{ path: "fixture.data", state: "restart" }] }, data.set);
     expect(restart.action).toBe("重新准备");
     expect(restart.text).toContain("需重新开始");
+
+    const disabled = resourceAdminView({
+      ...data, set: "protenix.v1", state: "download_disabled", can_prepare: false, missing_sources: [],
+    }, "protenix.v1");
+    expect(disabled.text).toContain("cli_cfg.protenix.resources.download.download_enabled");
+    expect(disabled.text).toContain("下载已关闭");
+    expect(disabled.action).toBe("");
+
+    const sourceMissing = resourceAdminView({
+      ...data, set: "pxdesign.preview", state: "source_missing", can_prepare: false, missing_sources: ["fixture.data"],
+    }, "pxdesign.preview");
+    expect(sourceMissing.text).toContain("可信 URL 与 SHA256");
+    expect(sourceMissing.text).toContain("缺少有效来源");
+    expect(sourceMissing.action).toBe("");
   });
 
   test("format helpers stay readable", () => {

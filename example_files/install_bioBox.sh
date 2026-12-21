@@ -339,12 +339,22 @@ function bb_install_report() {
     fi
     for app in "${RUNTIME_APPS[@]}"; do
         case "$app" in
-            protenix) set_id=protenix.v1 ;;
-            pxdesign) set_id=pxdesign.preview ;;
+            protenix)
+                set_id=protenix.v1
+                resource_download_key=cli_cfg.protenix.resources.download.download_enabled
+                ;;
+            pxdesign)
+                set_id=pxdesign.preview
+                resource_download_key=cli_cfg.pxdesign.resources.download.download_enabled
+                ;;
         esac
         if [[ " ${BB_INSTALL_PENDING_APPS[*]} " == *" $app "* ]]; then
             echo "$app 运行环境未安装完成（旧套件退出码 ${RESOURCE_NOT_READY_RC}）。"
-            printf '  %q resource --root %q status %q\n' "${APP_DIR}/${APP_NAME}" "${APP_DIR}" "$set_id"
+            printf '  查看缺项  %q resource --root %q status %q\n' "${APP_DIR}/${APP_NAME}" "${APP_DIR}" "$set_id"
+            printf '  资源条件满足后  %q resource --root %q prepare %q\n' "${APP_DIR}/${APP_NAME}" "${APP_DIR}" "$set_id"
+            echo "  若状态为 download_disabled，先确认清单来源和 SHA256，再在 ${APP_DIR}/conf/config.yaml 的 ${resource_download_key} 中显式改为 true。"
+            echo "  若状态标出 [缺少有效来源]，先补齐该项的可信 URL 与 SHA256，或提供已通过校验的本地文件。"
+            printf '  prepare 完成并确认 status 为 ready 后，重新运行 %q，选择 2 更新，继续安装运行环境；PXDesign 补丁会在该阶段应用。\n' "${SCRIPT_DIR}/install_${APP_NAME}.sh"
             continue
         fi
         if runtime_installed "$app" && [[ -x "$RUNTIME_DIR/$app/current/venv/bin/$app" && -x "$RUNTIME_DIR/$app/bin/$app-run" ]]; then

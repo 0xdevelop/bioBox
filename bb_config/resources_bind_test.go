@@ -105,7 +105,7 @@ func TestBindResourceSetsUsesExplicitEnvAndDoesNotReportUnsupported(t *testing.T
 		if snap.State != "download_disabled" {
 			t.Fatalf("%s state=%s want download_disabled (not unsupported)", id, snap.State)
 		}
-		if errBuf.Len() != 0 || !strings.Contains(snap.Detail, "download is disabled") {
+		if errBuf.Len() != 0 || !strings.Contains(snap.Detail, "下载已关闭") {
 			t.Fatalf("%s expected one JSON status and no duplicate stderr", id)
 		}
 		if len(snap.Missing) == 0 || len(snap.Missing) != len(sets[id].Files) {

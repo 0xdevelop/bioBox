@@ -83,10 +83,26 @@ export function resourceAdminView(payload: unknown, set: string): { text: string
       }
     }
   }
+  if (body.state === "download_disabled") {
+    lines.push("", `下载已关闭。确认当前清单来源和 SHA256 后，在 ${resourceDownloadConfigPath(set)} 中显式开启 download_enabled，再刷新状态。`);
+  }
+  if (noSource.size > 0) {
+    lines.push("", "标记为“缺少有效来源”的文件不能开始下载。请先补齐可信 URL 与 SHA256，或提供已通过校验的本地文件，再刷新状态。");
+  }
   const resumable = partials.some((part) => part?.state === "pending_verification");
   const retry = body.state !== "awaiting_confirmation" || partials.length > 0;
   const action = resumable ? "复核并尝试续传" : retry ? "重新准备" : "准备缺失资源";
   return { text: lines.join("\n"), action: resourceCanPrepare(body) ? action : "" };
+}
+
+function resourceDownloadConfigPath(set: string): string {
+  if (set.startsWith("protenix.")) {
+    return "cli_cfg.protenix.resources.download.download_enabled";
+  }
+  if (set.startsWith("pxdesign.")) {
+    return "cli_cfg.pxdesign.resources.download.download_enabled";
+  }
+  return "对应套件的 resources.download.download_enabled";
 }
 
 export function snapshotFromPayload(payload: unknown, fallbackSet = ""): ResourceSnapshotView {

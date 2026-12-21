@@ -80,10 +80,27 @@ func resourceStatusText(s Snapshot) string {
 	if (s.State == "invalid" || s.State == "misconfigured") && s.Detail != "" {
 		b.WriteString("\n  " + s.Detail)
 	}
+	switch s.State {
+	case "download_disabled":
+		fmt.Fprintf(&b, "\n  下载已关闭。确认当前清单来源和 SHA256 后，在 %s 中显式开启 download_enabled，再重新运行 status。", resourceDownloadConfigPath(s.Set))
+	case "source_missing":
+		b.WriteString("\n  标记为 [缺少有效来源] 的文件不能开始下载。请先补齐可信 URL 与 SHA256，或提供已通过校验的本地文件，再重新运行 status。")
+	}
 	if s.CanPrepare {
 		fmt.Fprintf(&b, "\n  管理员可在管理页或本机 resource prepare %s 确认。", s.Set)
 	}
 	return b.String()
+}
+
+func resourceDownloadConfigPath(set string) string {
+	switch {
+	case strings.HasPrefix(set, "protenix."):
+		return "cli_cfg.protenix.resources.download.download_enabled"
+	case strings.HasPrefix(set, "pxdesign."):
+		return "cli_cfg.pxdesign.resources.download.download_enabled"
+	default:
+		return "对应套件的 resources.download.download_enabled"
+	}
 }
 
 func resourceOutputTerminal(out io.Writer) bool {
@@ -124,20 +141,7 @@ func FormatNotReady(s Snapshot) string {
 		}
 		return "resource set is misconfigured; inspect the runtime env and manifest"
 	case "download_disabled":
-		var b strings.Builder
-		b.WriteString(s.Set)
-		b.WriteString(": download is disabled. 请核对下列本地文件。")
-		if len(s.Missing) > 0 {
-			b.WriteString("\nmissing:")
-			for _, p := range s.Missing {
-				b.WriteString("\n  ")
-				b.WriteString(p)
-				if slices.Contains(s.MissingSources, p) {
-					b.WriteString("  [缺少有效来源]")
-				}
-			}
-		}
-		return b.String()
+		return resourceStatusText(s)
 	case "awaiting_confirmation", "source_missing", "interrupted", "failed", "cancelled":
 		return resourceStatusText(s)
 	case "unsupported":

@@ -906,6 +906,8 @@ run_install resource_pending
 [[ $(cat "$out/resource_pending/installer.rc") == 10 ]] || fail "pending resources not reported"
 log="$out/resource_pending/installer.log"
 [[ $(grep -c ' status protenix\.v1$' "$log") == 1 ]] || fail "expected one status command for the pending suite"
+grep -q ' prepare protenix\.v1$' "$log" || fail "expected one prepare command for the pending suite"
+grep -q '选择 2 更新' "$log" || fail "pending resources did not explain the runtime continuation"
 if grep -Eq ' status pxdesign\.preview|--confirm|confirmation_token' "$log"; then
   fail "pending summary included another suite or download confirmation"
 fi
@@ -923,11 +925,54 @@ grep -q 'pxdesign.preview 资源校验通过' "$log" || fail "unaffected suite n
 [[ "$(current_of "$app/runtime/protenix/current")" == new ]] || fail "environment discarded"
 bb_test_install_cleanup resource_missing success
 
+bb_test_resource_guidance() (
+  local native="$out/resource_guidance/bioBox" log="$out/resource_guidance/stderr.log" rc
+  mkdir -p "$(dirname "$native")"
+  cat > "$native" <<'RESOURCE_STUB'
+#!/bin/bash
+case "${RESOURCE_GUIDANCE_STATE:-download_disabled}" in
+  download_disabled) printf '{"state":"download_disabled"}\n' ;;
+  source_missing) printf '{"state":"source_missing"}\n' ;;
+  awaiting_confirmation) printf '{"state":"awaiting_confirmation"}\n' ;;
+  misconfigured) printf '{"state":"misconfigured"}\n' ;;
+  *) printf '{"state":"unknown"}\n' ;;
+esac
+exit 3
+RESOURCE_STUB
+  chmod a+x "$native"
+  source "$repo/scripts/prepare_runtime_tools.sh"
+  for state in download_disabled source_missing awaiting_confirmation misconfigured; do
+    : > "$log"
+    if RESOURCE_GUIDANCE_STATE="$state" bb_runtime_prepare_resources "$native" protenix.v1 "$out/resource_guidance" "" 2>"$log"; then
+      fail "resource guidance accepted $state"
+    else
+      rc=$?
+    fi
+    [[ $rc == 10 ]] || fail "resource guidance returned $rc for $state"
+    grep -q 'resource --root' "$log" || fail "resource guidance omitted status for $state"
+    if [[ "$state" == misconfigured ]]; then
+      if grep -q 'prepare protenix.v1' "$log"; then
+        fail "resource guidance offered prepare for $state"
+      fi
+      grep -q '不要执行 prepare' "$log" || fail "misconfigured guidance omitted stop condition"
+    else
+      grep -q 'prepare protenix.v1' "$log" || fail "resource guidance omitted prepare for $state"
+      grep -q '选择 2 更新' "$log" || fail "resource guidance omitted runtime continuation for $state"
+    fi
+    if [[ "$state" == download_disabled ]]; then
+      grep -q 'cli_cfg.protenix.resources.download.download_enabled' "$log" || fail "download guidance omitted config key"
+    elif [[ "$state" == source_missing ]]; then
+      grep -q '可信 URL 与 SHA256' "$log" || fail "source guidance omitted source remediation"
+    fi
+  done
+)
+bb_test_resource_guidance
+
 {
   echo "fixture_only=true"
   echo "host_root_install=false"
-  echo "cases_passed=40"
+  echo "cases_passed=41"
 } > "$out/result.txt"
 
-echo "instance install/update legacy-preflight, config, linger, and restore fixtures PASS (40 cases)"
+echo "instance install/update legacy-preflight, config, linger, resource guidance, and restore fixtures PASS (41 cases)"
 cat "$out/result.txt"
