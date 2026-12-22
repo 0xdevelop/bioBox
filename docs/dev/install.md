@@ -81,7 +81,9 @@ unzip pxdesign_linux_arm64_release_v*.zip && cd pxdesign
 ./install_bioBox.sh
 ```
 
-默认前缀是 `$INSTALL_HOME/.bioBox`（脚本用 `getent passwd` 解析家目录，不用 `$HOME` 当真源），可用 `BIOBOX_PREFIX` 覆盖。bioBox 固定装用户级 systemd 服务，不装系统级服务。单元写到 `~/.config/systemd/user/bioBox.service`（不随应用目录改到 `.bioBox`，不写 `/etc/systemd/system`），安装时把 `ExecStart` / `WorkingDirectory` 写成已解析的绝对路径，用 `systemctl --user` 管理，不写 `User=`，`WantedBy=default.target`。未授权 linger 时，用户级单元只在该用户登录后启动，会话结束会停止。
+默认前缀是 `$INSTALL_HOME/.bioBox`，可用 `BIOBOX_PREFIX` 覆盖。bioBox 固定使用用户级 systemd 服务，单元默认写到 `~/.config/systemd/user/bioBox.service`。普通用户直接执行脚本且设置了 `XDG_CONFIG_HOME` 时，单元位于 `$XDG_CONFIG_HOME/systemd/user/bioBox.service`。菜单 5 的 `user unit` 显示脚本实际检查的路径。
+
+安装时把 `ExecStart` 和 `WorkingDirectory` 写成已解析的绝对路径，用 `systemctl --user` 管理，不写 `User=`，`WantedBy=default.target`。未授权 linger 时，用户级单元只在该用户登录后启动，会话结束会停止。
 
 开机未登录自启需要一次明确授权（脚本不会在没有授权时偷偷 sudo）：
 
@@ -91,40 +93,60 @@ sudo loginctl enable-linger "$USER"
 
 授权一次即可。也可以在首次安装时用该普通用户执行 `sudo ./install_bioBox.sh`。脚本取 `SUDO_USER` 作为属主，家目录、安装前缀、用户单元都落在该用户下，Python/uv 仍以该用户运行，并在这次授权下 `enable-linger`。sudo 只用于这次授权，不把文件写到 `/root`，也不改装系统级服务、不向 `/etc/systemd/system` 写单元。纯 root 且没有有效 `SUDO_USER` 会被拒绝。不要用 `User=root`。
 
-菜单 1、2、5 共用 `status` 的安装检查。安装前缀下有主程序 `bioBox`，且用户单元 `bioBox.service` 指向同一前缀，即为已安装。停服或推理资源未就绪不影响判断。目录中仅有预置配置时，仍可首次安装。安装残缺或存在冲突（如单元指向其他前缀）时，脚本提示原因并停止。
+菜单 1、2、5 共用安装检查。主程序须可执行，用户单元的 `ExecStart` 和 `WorkingDirectory` 须指向同一安装前缀。停服或资源未就绪不影响已安装的判断。目录中仅有预置配置时，仍可首次安装。安装残缺或路径冲突时，菜单 1、2 停止操作，菜单 5 仍可查看服务和单元信息。
 
 | 菜单 | 作用 |
 |------|------|
 | 1 install | 首次安装时部署两套运行时和主程序，启用并启动用户服务。已安装时显示安装路径和当前版本，询问是否改为更新。确认后直接执行菜单 2。 |
-| 2 update | 未安装时提示先选 1 并退出。已安装时用当前解压包执行离线整包更新，涉及主程序、用户单元和两套运行时。更新后重启服务，配置和 linger 保持不变。 |
+| 2 update | 未安装时提示先选 1 并退出。已安装时用当前解压包更新主程序、用户单元和两套运行环境。准备环境时可能联网。更新后重启服务，保留配置和 linger 设置。 |
 | 3 uninstall | 确认后删除用户单元和整个安装目录，含配置、数据、日志、运行时和权重。关闭 linger 需另行授权。 |
 | 4 rollback | 自检通过后切回 `previous`，再报告服务、运行环境和资源状态。 |
 | 5 status | 查看安装路径、用户单元、服务运行状态、linger、运行环境和资源摘要。 |
 
-从菜单 1 转入更新或直接选 2 都只确认一次。拒绝、留空回车或遇到 EOF 均不执行操作。
+从菜单 1 转入更新或直接选 2 都只确认一次。在确认提示处拒绝、留空回车或遇到 EOF 时，脚本显示「已取消」，保留脚本并返回 `0`，没有执行更新。
 
-安装脚本分别报告用户服务、套件运行环境和资源状态。`active` 只说明用户单元正在运行。安装或更新成功后，脚本会删除自身。此后可用下方的 `systemctl` 命令查服务，用安装目录中主程序的 `resource status` 查资源。菜单 5 需要解压目录中还有安装脚本。
+### 如何看安装结果
 
-**运行环境已安装，仅缺资源。** 整合安装返回 `0`，缺件只阻断依赖该套件的提交和执行。此时 `resource status <集合 ID> --summary` 的退出码 `3` 表示资源未就绪。资源校验通过后，在页面刷新可用性即可，无需再次安装或更新。PXDesign 的补丁在准备运行环境时应用，资源检查不会重复打补丁。
+**先看服务，再按套件分别看运行环境和资源。** `用户级服务 bioBox.service 正在运行` 只表示用户单元处于 `active`。若显示 `未确认 bioBox.service 正在运行`，先按报告中的 `service status` 命令[查看服务状态](#服务状态与安装目录)。同一套件即使显示 `资源校验通过`，只要还显示 `运行环境未就绪`，对应功能就暂不可用。
 
-**旧版安装报告运行环境未完成。** 例如 `v0.0.17` 可能以 `10` 退出，保留安装脚本，但没有切换 `current`。此时即使资源已齐，仍须完成运行环境安装。保留解压目录，处理提示中的问题后，使用整合包的 `install_bioBox.sh` 选择菜单 2 更新。已有 `v0.0.17` 安装缺少 `current` 时，用新版整合包更新，已有配置和数据保留。
+**摘要退出码与安装脚本退出码分开判断。** 当前脚本在主程序可执行且配置文件非空时，按集合调用 `resource status <集合 ID> --summary`。安装或更新成功后，某个集合的摘要返回 `3` 或 `1` 不影响其他集合的检查，安装脚本仍返回 `0`。
+
+看到「暂不可用」时，留意同一集合后面有没有「资源检查失败」或「资源状态命令异常退出」。有这两类提示时，先排查检查命令报出的错误。
+
+| 报告中的提示 | 摘要退出码 | 如何判断 |
+| --- | --- | --- |
+| `资源校验通过` | `0` | 当前集合通过资源检查。还需看该套件的运行环境。 |
+| `暂不可用` 且检查无报错，例如 `缺少 … 项资源，下载已关闭` | `3` | 资源尚未就绪。按该集合的「查看详情」核对实际状态。运行环境已安装且仅缺资源时，校验通过后刷新功能状态即可，无需再次安装或更新。 |
+| `资源检查失败（退出码 1）` | `1` | 按「查看详情」核对配置和文件校验结果。检查失败时不能据此判定缺了哪些文件。 |
+| `资源状态命令异常退出` | 其他非零值 | 记录集合 ID 和报告中的退出码，检查状态命令的错误信息。 |
+| `资源状态尚未确认` | 未执行 | 主程序不可执行或配置文件尚未就绪。首次启动时由服务生成配置，先检查服务状态和 `conf/config.yaml`。 |
+
+普通 `resource status` 查询成功时返回 `0`，即使结果为 `download_disabled`。缺项数量按本次检查的 `missing` 列表计算。终端详情和重定向的 JSON 可能含本机路径，JSON 还可能含确认指纹。对外反馈时只摘录脱敏摘要和退出码，勿直接转发完整日志或 JSON。
+
+**旧套件退出码 `10` 来自运行环境安装。** `v0.0.17` 没有 `--summary`。若看到该版的「本次运行时安装未完成」或当前脚本的「旧套件退出码 10」，说明服务可能已经启动，但列出的套件没有切换到新版本。整合安装脚本会保留自身并返回 `10`。请保留解压目录，处理报告中的问题后再选菜单 2 补完更新。仅有摘要退出码 `3` 时无需走这条旧版流程。
+
+### 资源状态与复查
 
 缺资源时按下面的顺序处理。`protenix.v1` 对应 `cli_cfg.protenix.resources.download.download_enabled`，`pxdesign.preview` 对应 `cli_cfg.pxdesign.resources.download.download_enabled`。
 
 1. 先执行脚本提示的 `resource status`，确认缺失路径、下载开关和来源状态。
 2. 状态为 `download_disabled` 时，先核对清单中的 URL 和 SHA256，再在安装前缀的 `conf/config.yaml` 中只对目标套件显式开启 `download_enabled`。状态标出 `[缺少有效来源]` 时，先补齐该项的可信来源和 SHA256，或提供已经通过校验的本地文件。只开启开关不会绕过来源和完整性校验。
-3. 清单可准备后，在终端执行提示的 `resource prepare <集合 ID>`，按当前清单确认。该命令负责下载、校验和断点续传，未通过校验前不会发布文件，也不会启动推理。
+3. 「查看详情」只查询状态。管理员确认、文件校验与断点续传的条件见[资源准备入口](suites.md#资源准备入口)。PXDesign 的补丁在准备运行环境时应用，资源检查不会重复打补丁。
 4. 再查 `resource status`。`ready` 仅表示资源校验通过，是否还需更新取决于上面报告的运行环境状态。
 
 服务启动时在本机日志中按套件记录检查结果和缺失文件名。后续查看或提交时重新检查，结果有变化才再记一条。普通用户可在业务页查看[可用性摘要](../bb_service/ability_resource.md)。管理员处理好本机文件后，在资源面板点“刷新”即可复查。安装、登录、刷新和提交都不会触发资源下载。
 
-其他运行时错误会中止操作并尝试恢复运行时。更新文件或重启失败时，脚本尝试恢复原主程序、用户单元和运行时。
+### 失败恢复与脚本清理
+
+运行环境安装或更新出现 `10` 以外的非零退出码时，脚本中止操作并尝试恢复运行环境。更新文件或重启失败时，脚本尝试恢复原主程序、用户单元和运行环境。
 
 **发布包清理**只在安装、更新或卸载成功后删除本次运行的 `install_bioBox.sh`。其余解压文件、解压目录及其父目录、原始 ZIP 均保留。失败、取消或提前退出（包括退出码 `10`）时，脚本也保留。
 
 **使用已发布的 `v0.0.14` 时**，请先单独建一个空目录，在其中解压，再进入 `bioBox/` 运行脚本。旧版清理会从解压目录的上一级递归删除文件名以 `bioBox` 开头的文件。直接解压到家目录可能误删已安装的主程序和用户单元。
 
-查看服务状态：
+### 服务状态与安装目录
+
+菜单 5 需要解压目录中仍有安装脚本。脚本已清理时，可直接用下列命令查服务，并使用安装目录中的主程序查看资源状态。
 
 ```bash
 # 普通用户
@@ -147,7 +169,7 @@ systemctl --machine=<user>@.host --user status bioBox --no-pager
 | `runtime/protenix/` | `bin/protenix-run`、`conf/protenix.env`、`data/`（权重与 CCD）、`releases/<版本>/venv`、`current`、`previous` |
 | `runtime/pxdesign/` | `bin/pxdesign-run`、`conf/pxdesign.env`、`data/`（权重、AF2/MPNN）、`releases/<版本>/venv`、`current`、`previous` |
 | `runtime/uv/` | uv 托管的 Python 解释器（venv 依赖它）与 uv 缓存 |
-| `~/.config/systemd/user/bioBox.service` | 用户级 systemd 单元 |
+| `~/.config/systemd/user/bioBox.service` | 用户级 systemd 单元的默认路径。自定义路径见[安装](#安装)。 |
 
 当前 CLI 只在 bioBox 所在机器执行。`cli_cfg.protenix.host` 和 `cli_cfg.pxdesign.host` 均留空（`host: ""`），整合安装的 `binary` 指向本机 `<前缀>/runtime/<app>/bin/<app>-run`。`host` 非空时，`bb_cli_proc.Run` 拒绝启动对应命令，不会通过 SSH 分机执行。`protenix` 的 v2 需要授权权重，`cli_cfg.protenix.version_runtimes.v2.binary` 默认为空（未配置时直接拒绝，不回退 v1）。
 

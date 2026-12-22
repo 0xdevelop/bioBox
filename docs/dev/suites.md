@@ -20,7 +20,7 @@ Protenix 与 PXDesign 的依赖、包装入口和安装脚本在 `bb_suites/`。
 
 ## 资源准备入口
 
-安装脚本调用包内的 `bioBox resource` 子命令。`status`、`prepare` 通过 `bb_resource.RunCLI` 使用 Go 控制器，`verify` 还会核对运行时版本和绑定。管理 API 的 `resource.status` 和异步 `resource.prepare` 直接调用同一个控制器。实际传输由 bioBox 的 Go 代码处理，没有执行 `bytedance/Protenix` 或 `bytedance/PXDesign` 仓库的下载脚本。
+整合包的安装报告使用安装目录中的 `bioBox` 查询状态。`status`、`prepare` 通过 `bb_resource.RunCLI` 使用 Go 控制器，`verify` 还会核对运行时版本和绑定。管理 API 的 `resource.status` 和异步 `resource.prepare` 直接调用同一个控制器。实际传输由 bioBox 的 Go 代码处理，没有执行 `bytedance/Protenix` 或 `bytedance/PXDesign` 仓库的下载脚本。
 
 首次生成配置时，`bb_config/default_resources.go` 提供资源 ID、大小、摘要及可用地址。`bb_runtime_resource/contract.go` 规定当前受支持版本的必需项和路径。`scripts/update_upstreams.sh` 同步子模块和构建配置，预览会列出资源声明与校验材料的本地状态，但不会自动修改资源清单。已有安装保留 `conf/config.yaml`。升级时要分别核对新版本要求和存量配置。
 
@@ -31,9 +31,11 @@ bioBox resource --root <产品前缀> --env-file <已替换 @PREFIX@ 的 runtime
 bioBox resource --root <产品前缀> --env-file <env> prepare protenix.v1 --confirm <status 返回的 token>
 ```
 
-- `--root`（或 `BIOBOX_PREFIX`）：产品/安装前缀。`conf/config.yaml` 和 `data/resource_state/` 写在这里，不写到解压包目录。缺省仍是可执行文件目录（已安装的 `~/.bioBox/bioBox` 正好就是前缀）。
+- 安装报告显式传入 `--root` 指向安装目录。手动调用时，程序依次取 `--root`、`BIOBOX_PREFIX`、可执行文件所在目录作为前缀。默认的 `conf/config.yaml` 和 `data/resource_state/` 都相对于该前缀。直接运行解压包中的程序且未指定前缀时，可能在解压目录生成配置。
 - `--env-file`（或 `PROTENIX_ENV_FILE` / `PXDESIGN_ENV_FILE`）：已经替换过 `@PREFIX@` 的 runtime env。不传时，只要 `<root>/runtime/<app>/conf/<app>.env` 存在就读它（由 `--root` 决定，不跟协调器二进制目录走）。若读到仍含 `@PREFIX@` 的模板，状态是 `misconfigured`，不会再收成 `unsupported`。
 - `status` 对照当前配置检查本机文件。直接在终端查看时，一次列出检查结果、缺失路径、来源缺失标记和本地分片。重定向或通过管道读取时输出单份 JSON，`missing` 记录实际缺项，`missing_sources` 逐项列出没有有效下载来源的缺项，`file` 是从零开始的文件位置。`download_disabled` 与 `missing_sources` 可以同时出现，前者表示当前策略关闭下载，后者表示清单本身还不能执行下载。允许操作及分片状态的含义见 [resource.status](../bb_service/ability_resource.md#33-resourcestatus)。不要对外分享原始 JSON，其中可能包含本机路径和确认指纹。
 - `prepare` 先查状态，文件已就绪就返回成功。下载关闭、任一缺项没有有效来源、文件校验失败或已有进程正在准备时，不询问确认，也不启动传输。终端仅在 `can_prepare=true` 时请求确认。非交互调用须显式确认当前清单。
 - 中断后先刷新状态，区分上次记录的进度和本地实际保留的分片。重新确认后才复核远端，来源变化可能需要从头开始。核对完整性后才会发布文件。
-- 安装和更新先完成运行环境自检，成功后切换 `current`。资源缺失不会删除已经自检通过的环境。用户服务启动后，安装脚本使用 `status <集合 ID> --summary` 输出脱敏摘要。摘要退出码 `0` 表示资源校验通过，`3` 表示资源未就绪，`1` 表示配置或检查出错。普通 `status` 成功查询仍返回 `0`。环境自检失败会中止安装或触发更新恢复。
+- `status <集合 ID> --summary` 输出单行脱敏摘要，重定向后仍为文本。普通 `status` 成功查到未就绪状态时返回 `0`，同一状态下摘要命令返回 `3`。完整的提示和退出码对照见[如何看安装结果](install.md#如何看安装结果)。
+
+安装和更新先完成运行环境自检，成功后切换 `current`。环境自检失败会中止安装或触发更新恢复。后续资源检查发现缺项时，保留已经自检通过的环境。

@@ -11,11 +11,11 @@
 - **独立单产品包**由 Linux `pack` 生成，不列入公开 Release。包内入口为 `install_<app>.sh`，默认目录为 `~/.local/share/<app>`（`<APP>_PREFIX` 可改）。独立模式仍有协调器依赖，使用限制见 [单包说明](docs/bb_upstream/)。
 - **与 Go 服务一起安装**：到 [GitHub Release](https://github.com/0xdevelop/bioBox/releases) 取当前正式版的 API 整合包，用即将运行服务的普通用户执行 `install_bioBox.sh`。默认装到 `$INSTALL_HOME/.bioBox`（通常是该用户家目录下的 `.bioBox`，可用 `BIOBOX_PREFIX` 覆盖）。开机未登录自启需要一次明确授权：`sudo loginctl enable-linger <用户>`。不要用纯 root 登录安装。`WEIGHTS_REUSE_FROM` 已退役。
 
-安装步骤、菜单、目录与权限约束见 [安装规则](docs/dev/install.md)。手动升级用 `bioBox update` / `rollback`，读安装前缀 `conf/config.yaml` 的 `update` 段，不自动升级，说明见 [在线升级](docs/dev/online_update.md)。
+安装步骤、菜单和权限见[安装规则](docs/dev/install.md)。服务已启动但某个功能仍不可用时，可对照[安装结果说明](docs/dev/install.md#如何看安装结果)。用已下载的整合包更新时选菜单 2。主程序的 `bioBox update` 和 `bioBox rollback` 由用户手动执行，配置见[在线升级](docs/dev/online_update.md)。
 
 ## 开发手册
 
-以下用法对应开发中的源码。已发布的 `v0.0.14` 沿用旧构建和安装入口，不含上游版本选择和示例目录改名。
+以下用法对应当前源码。使用旧版 ZIP 时请留意[安装脚本的清理范围](docs/dev/install.md#失败恢复与脚本清理)。
 
 `./build.sh`、`./build.sh all` 和 `./build.sh release` 都构建本机 release。主程序和 SDK 位于 `build/local/<mode>/`。构建不检测或安装运行环境。Linux 交付包用 `./build.sh pack`。`./prepare_runtime.sh` 需显式选择套件，只准备开发环境，不下载模型资源。详见 [构建、打包与发版](docs/dev/build.md) 和 [开发手册](docs/dev/README.md)。
 

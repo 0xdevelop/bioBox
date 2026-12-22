@@ -19,7 +19,7 @@ CI 使用 `go.mod` 指定的 Go 版本，构建工具包括 gcc/build-essential�
 
 1. 校验原生构建环境和版本，从模板生成两份架构配置。
 2. 设置 `FORCE_PACK=1`，依次执行 `./build.sh pack release "linux_$TARGET_ARCH"` 和 `./build.sh pack test "linux_$TARGET_ARCH"`。
-3. 用 `scripts/check_bundle_resources.sh` 检查实际产出的 `build/upload_tmp_dir/bioBox_linux_<arch>_release_<version>.zip`。这一项只检查 release 整合包。
+3. 用 `scripts/check_bundle_resources.sh` 对本架构的 `build/upload_tmp_dir/bioBox_linux_<arch>_release_<version>.zip` 做[上传前的整合包检查](#上传前的整合包检查)。
 4. 通过后，`Upload to Assets` 一次上传 `./build/upload_tmp_dir/bioBox_*.zip` 到 GitHub Release。
 
 Linux `pack` 遇到子模块未检出或 HEAD 与 gitlink 不符时拒绝打包。已发布的 `v0.0.14` 不含以下 [示例交付调整](../dev/build.md#包内示例)。
@@ -36,6 +36,19 @@ bioBox_sdk_client_linux_<arch>_<mode>_<version>.zip
 ```
 
 每个 runner 上传 6 个 ZIP，两个架构合计 12 个。独立 `protenix_*`、`pxdesign_*` ZIP 留在打包目录，不公开上传。工作流不上传总 `SHA256SUMS`，不经 Actions artifacts 中转，也不回拉附件二次上传。
+
+## 上传前的整合包检查
+
+每个 runner 只对本架构的 release 整合包运行这项检查。脚本解压到临时目录，核对示例索引、文件和脚本权限，并确认包内未预置 `conf/config.yaml`。状态查询使用解压出的主程序，忽略宿主的 `BIOBOX_PREFIX`、`PROTENIX_ENV_FILE` 和 `PXDESIGN_ENV_FILE`。
+
+在新解压、缺少资源且默认关闭下载的条件下，对同一个集合核对两次输出。
+
+| 检查 | 预期结果 |
+| --- | --- |
+| 普通 `status` 重定向到文件 | 退出码 `0`，JSON 中的集合 ID 匹配，`state` 为 `download_disabled`，`missing` 非空。 |
+| 安装报告使用的 `status … --summary` | 退出码 `3`，单行文本与 JSON 的 `message` 一致，缺项数等于 `missing` 的长度。摘要不含路径、文件名或确认指纹。 |
+
+两次查询的标准错误都应为空。脚本还检查缺件及运行环境未安装时的拒绝路径。检查通过只覆盖包内材料、状态输出和这些拒绝路径。目标机安装、用户级服务和实际功能仍需分别验收。安装时各类提示见[如何看安装结果](../dev/install.md#如何看安装结果)。
 
 ## 本地检查
 
