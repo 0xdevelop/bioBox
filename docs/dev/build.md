@@ -91,7 +91,9 @@ PXDesign 自身环境对 Protenix 库的版本约束归 PXDesign。它与整合�
   - {name: reporter, bundle_requires: [reader]}
 ```
 
-列表按打包顺序排列，前置项必须已声明。配置加载时拒绝缺项、自依赖和循环依赖。省略的路径按 [构建配置](../../bb_build/config.go) 中的既有目录约定展开，`source_ref` 缺省为 `latest`，实际打包仍用主仓 gitlink。`patches` 只取本套件目录中列出的补丁。`check_set` 指定已有的离线状态检查，未声明的新增套件只检查交付材料。
+列表按打包顺序排列，前置项必须已声明。配置加载时拒绝缺项、自依赖和循环依赖。套件不能命名为 `uv`、`biobox`，也不能以 `bb_sdk_` 开头，避免与共享工具目录、主程序前缀和 SDK 冲突。省略的路径按 [构建配置](../../bb_build/config.go) 中的既有目录约定展开，`source_ref` 缺省为 `latest`，实际打包仍用主仓 gitlink。`patches` 只取本套件目录中列出的补丁。
+
+需要资源检查的套件用 `check_set` 指定已实现的集合 ID，格式为 `<套件名>.<非空后缀>`。打包时将套件顺序写入整合包 `BUILD_INFO.txt` 的 `runtimes`，每个套件各有一行 `check_set.<套件名>=<集合 ID>`。省略 `check_set` 时保留等号并留空，安装时只检查该套件的运行环境。`UPDATE_LIST.txt` 必须且只能列一次 `BUILD_INFO.txt`。安装和更新沿用这份清单，无需另改安装菜单里的套件名单。
 
 已有同类 C SDK 可在 `sdks` 下新增一行，例如 `- {name: extra, prefix: BB_X}`。对应的 `bb_binarys/bb_sdk_extra` 须提供同一约定的 `BB_X_Version` 和 `BB_X_Free`。模板变更后运行 `bash scripts/gen_pre_build_config.sh all`，一并提交两份生成配置。
 

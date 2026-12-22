@@ -54,6 +54,6 @@
 
 ## 套件扩展点与当前机制边界
 
-- 当前仅支持两套硬编码套件：`protenix`（默认 `v1`、`use_msa=false`；`cli_cfg.protenix.version_runtimes.v2.binary` 默认为空字符串，未配置时 fail-closed 拒绝）与 `pxdesign`（固定 `PINNED_PROTENIX_REF=d18aa1daadd02a001b32bc7fa2278fc8a2f8f025`、`preview`、`use_msa=false`）。
-- `bb_build/pre_build_config_template.yaml` 的 `products[]` 记录套件清单。`install_script` 指向 `bb_suites/<suite>/install_<suite>.sh`，`runtime_prepare_script` 指向 `scripts/suites/<suite>/prepare_runtime_<suite>.sh`。`scripts/linux_release_pack.sh` 归档这些脚本。整合安装涉及 `example_files/install_bioBox.sh`（`RUNTIME_APPS`）与 `scripts/install_common.sh`。
+- 当前业务层支持 `protenix`（默认 `v1`、`use_msa=false`，`cli_cfg.protenix.version_runtimes.v2.binary` 默认为空字符串，未配置时拒绝）与 `pxdesign`（固定 `PINNED_PROTENIX_REF=d18aa1daadd02a001b32bc7fa2278fc8a2f8f025`、`preview`、`use_msa=false`）。
+- `bb_build/pre_build_config_template.yaml` 的 `products[]` 声明交付套件。`install_script` 指向 `bb_suites/<suite>/install_<suite>.sh`，`runtime_prepare_script` 指向 `scripts/suites/<suite>/prepare_runtime_<suite>.sh`。`scripts/linux_release_pack.sh` 归档这些脚本，并将套件顺序和资源集合写入整合包的 `BUILD_INFO.txt`。`example_files/install_bioBox.sh` 读取这份清单，套件安装脚本通过 `scripts/install_common.sh` 调用各自的准备脚本。交付依赖只约束打包顺序，业务调用关系由对应模块实现。
 - 机制缺口：尚未建立动态多套件加载器或 `bb_suites/<suite>/<version>` 同名多版本目录轴，不宣称任意套件或同名多版本已开箱支持。

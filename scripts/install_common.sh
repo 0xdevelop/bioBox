@@ -55,16 +55,11 @@ bb_prepare_runtime_release() {
   mkdir -p "${rel}"
   say "准备运行环境 ${id} -> ${rel}"
   local rc=0
-  case "${APP}" in
-    protenix)
-      PREFIX_ROOT="" PROTENIX_PREFIX="${rel}" PROTENIX_ENV_FILE="${PREFIX}/conf/${APP}.env" \
-        bash "${PKG}/scripts/prepare_runtime_protenix.sh" || rc=$?
-      ;;
-    pxdesign)
-      PREFIX_ROOT="" PXDESIGN_PREFIX="${rel}" PXDESIGN_DATA="${PREFIX}/data" PXDESIGN_ENV_FILE="${PREFIX}/conf/${APP}.env" \
-        bash "${PKG}/scripts/prepare_runtime_pxdesign.sh" || rc=$?
-      ;;
-  esac
+  local -a runtime_env=(PREFIX_ROOT= "${PREFIX_VAR}=${rel}" "${APP_UPPER}_ENV_FILE=${PREFIX}/conf/${APP}.env")
+  if [[ "$APP" == pxdesign ]]; then
+    runtime_env+=("PXDESIGN_DATA=${PREFIX}/data")
+  fi
+  env "${runtime_env[@]}" bash "${PKG}/scripts/prepare_runtime_${APP}.sh" || rc=$?
   if [[ ${rc} -ne 0 ]]; then
     rm -rf "${rel}"
     die "版本 ${id} 运行环境准备失败（rc=${rc}），已删除半成品；当前版本未改动"

@@ -7,7 +7,8 @@ configFIleName=config.yaml
 
 SCRIPT_DIR=$( cd -- "$( dirname "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )
 
-RUNTIME_APPS=(protenix pxdesign)
+RUNTIME_APPS=()
+BB_INSTALL_CHECK_SETS=()
 RESOURCE_NOT_READY_RC=10
 
 function owner_home() {
@@ -185,13 +186,82 @@ function print_uninstall_linger_note() {
     fi
 }
 
-resolve_install_identity
+# 安装与更新看解压包。状态与运行时回退看已安装主程序，不能套用另一个包的资源映射。
+function bb_install_load_runtimes() {
+    local scope=$1 info rows="" app set_id marker
+    RUNTIME_APPS=()
+    BB_INSTALL_CHECK_SETS=()
+    case "$scope" in
+        package) info="$SCRIPT_DIR/BUILD_INFO.txt" ;;
+        installed) info="$APP_DIR/BUILD_INFO.txt" ;;
+        *) return 1 ;;
+    esac
+    if [[ -L "$info" || ( -e "$info" && ! -f "$info" ) ]]; then
+        echo "套件清单不是普通文件：$info" >&2
+        return 1
+    fi
+    if [[ -f "$info" ]]; then
+        # BUILD_INFO 是数据，不能 source。先核实归属，再按 runtimes 顺序输出。
+        rows=$(LC_ALL=C awk -F= -v scope="$scope" '
+            { sub(/\r$/, "") }
+            $1 == "runtimes" {
+                if (++lists != 1 || NF != 2) bad = 1
+                n = split($2, names, " ")
+                if (!n) bad = 1
+            }
+            $1 ~ /^check_set\./ {
+                name = substr($1, 11)
+                if (NF != 2 || name in sets) bad = 1
+                sets[name] = $2
+                count++
+            }
+            END {
+                if (bad || (scope == "package" && !n)) exit 1
+                legacy = scope == "installed" && !count
+                if (!legacy && count != n) exit 1
+                for (i = 1; i <= n; i++) {
+                    name = names[i]
+                    if (name !~ /^[a-z][a-z0-9_]*$/ || name ~ /^(uv$|biobox$|bb_sdk_)/ || seen[name]++) exit 1
+                    if (!legacy && !(name in sets)) exit 1
+                    id = sets[name]
+                    if (id != "" && id !~ ("^" name "[.][a-zA-Z0-9_.-]+$")) exit 1
+                    if (legacy) print name
+                    else print name "=" id
+                }
+            }
+        ' "$info") || { echo "套件名单或资源映射无效：$info" >&2; return 1; }
+    fi
+    if [[ -n "$rows" ]]; then
+        while IFS='=' read -r app set_id; do
+            RUNTIME_APPS+=("$app")
+            BB_INSTALL_CHECK_SETS+=("$set_id")
+        done <<< "$rows"
+    elif [[ "$scope" == package ]]; then
+        echo "安装包缺少套件清单：$info" >&2
+        return 1
+    else
+        # 更早的安装没有 runtimes，只认本实例中名称和安装标记相符的套件。
+        for marker in "$RUNTIME_DIR"/*/.installed_by; do
+            [[ -f "$marker" && ! -L "$marker" ]] || continue
+            app=${marker%/*}
+            app=${app##*/}
+            [[ "$app" =~ ^[a-z][a-z0-9_]*$ && "$(<"$marker")" == "$app" ]] || continue
+            case "$app" in uv|biobox|bb_sdk_*) continue ;; esac
+            RUNTIME_APPS+=("$app")
+            BB_INSTALL_CHECK_SETS+=("")
+        done
+    fi
+    if [[ "$scope" == installed && "$rows" != *=* ]]; then
+        echo "旧安装未记录资源检查项，本次仅报告服务和运行环境。"
+    fi
+}
 
 function runtime_pkg_ok() {
-    local app
-    for app in "${RUNTIME_APPS[@]}"; do
-        if [[ ! -f "${SCRIPT_DIR}/runtime/${app}/install_${app}.sh" ]]; then
-            echo "installation file error: missing runtime/${app}/install_${app}.sh"
+    local app file
+    for app in "$@"; do
+        file="$SCRIPT_DIR/runtime/$app/install_$app.sh"
+        if [[ ! -f "$file" || ! -s "$file" || -L "$file" || -L "$SCRIPT_DIR/runtime/$app" || -L "$SCRIPT_DIR/runtime" ]]; then
+            echo "套件安装脚本缺失或不可用：runtime/${app}/install_${app}.sh" >&2
             return 1
         fi
     done
@@ -274,6 +344,11 @@ function restore_updated_runtimes() {
 function restore_previous_update() {
     local restore_rc=0
     restore_updated_runtimes || restore_rc=1
+    if [[ -n "$BB_INSTALL_INFO_BAK" ]]; then
+        mv -f "$BB_INSTALL_INFO_BAK" "$APP_DIR/BUILD_INFO.txt" || restore_rc=1
+    elif [[ "$BB_INSTALL_INFO_NEW" == 1 ]]; then
+        rm -f -- "$APP_DIR/BUILD_INFO.txt" || restore_rc=1
+    fi
     if [[ -n "${BINARY_BAK:-}" ]]; then
         echo "恢复备份二进制 ${BINARY_BAK} → ${APP_DIR}/${APP_NAME}"
         mv -f "${BINARY_BAK}" "${APP_DIR}/${APP_NAME}"
@@ -292,7 +367,7 @@ function restore_previous_update() {
         systemctl_user daemon-reload
     fi
     if [[ $restore_rc -ne 0 ]]; then
-        echo "runtime restore incomplete; not starting ${APP_NAME} with a mixed runtime or binary" >&2
+        echo "runtime restore incomplete; not starting ${APP_NAME} with a mixed runtime, binary or BUILD_INFO.txt" >&2
         return 1
     fi
     echo "runtimes restored; restarting previous service"
@@ -333,7 +408,7 @@ function bb_install_service_status_hint() {
 }
 
 function bb_install_report() {
-    local app set_id attempt resource_download_key runtime_ok summary_rc
+    local i app set_id attempt runtime_ok summary_rc env_key
     echo
     if service_active; then
         echo "用户级服务 ${APP_NAME}.service 正在运行。"
@@ -346,22 +421,18 @@ function bb_install_report() {
         echo "未确认 ${APP_NAME}.service 正在运行。"
     fi
     bb_install_service_status_hint
-    for app in "${RUNTIME_APPS[@]}"; do
-        case "$app" in
-            protenix)
-                set_id=protenix.v1
-                resource_download_key=cli_cfg.protenix.resources.download.download_enabled
-                ;;
-            pxdesign)
-                set_id=pxdesign.preview
-                resource_download_key=cli_cfg.pxdesign.resources.download.download_enabled
-                ;;
-        esac
-        if [[ " ${BB_INSTALL_PENDING_APPS[*]} " == *" $app "* ]]; then
+    for i in "${!RUNTIME_APPS[@]}"; do
+        app=${RUNTIME_APPS[i]}
+        set_id=${BB_INSTALL_CHECK_SETS[i]}
+        if [[ " ${BB_INSTALL_PENDING_APPS[*]-} " == *" $app "* ]]; then
             echo "$app 运行环境未安装完成（旧套件退出码 ${RESOURCE_NOT_READY_RC}）。"
+            if [[ -z "$set_id" ]]; then
+                echo "  $app 未声明资源检查项，请保留解压目录并核对该套件的安装日志。"
+                continue
+            fi
             printf '  查看缺项  %q resource --root %q status %q\n' "${APP_DIR}/${APP_NAME}" "${APP_DIR}" "$set_id"
             printf '  资源条件满足后  %q resource --root %q prepare %q\n' "${APP_DIR}/${APP_NAME}" "${APP_DIR}" "$set_id"
-            echo "  若状态为 download_disabled，先确认清单来源和 SHA256，再在 ${APP_DIR}/conf/config.yaml 的 ${resource_download_key} 中显式改为 true。"
+            echo "  若状态为 download_disabled，先确认清单来源和 SHA256，再在 ${APP_DIR}/conf/config.yaml 的 cli_cfg.${app}.resources.download.download_enabled 中显式改为 true。"
             echo "  若状态标出 [缺少有效来源]，先补齐该项的可信 URL 与 SHA256，或提供已通过校验的本地文件。"
             printf '  请保留解压目录。确认资源状态为 ready 后，重新运行 %q，选择 2 更新，补完运行环境。\n' "${SCRIPT_DIR}/install_${APP_NAME}.sh"
             continue
@@ -373,9 +444,11 @@ function bb_install_report() {
         else
             echo "$app 运行环境未就绪，对应功能暂不可用。"
         fi
+        [[ -n "$set_id" ]] || continue
         if [[ -x "$APP_DIR/$APP_NAME" && -s "$APP_DIR/conf/config.yaml" ]]; then
             summary_rc=0
-            as_owner "$APP_DIR/$APP_NAME" resource --root "$APP_DIR" status "$set_id" --summary </dev/null || summary_rc=$?
+            env_key="$(echo "$app" | tr 'a-z' 'A-Z')_ENV_FILE"
+            as_owner env -u "$env_key" "$APP_DIR/$APP_NAME" resource --root "$APP_DIR" status "$set_id" --summary </dev/null || summary_rc=$?
             case "$summary_rc" in
                 0) continue ;;
                 3)
@@ -540,7 +613,9 @@ function bb_install_detect() {
         echo "安装路径冲突：${APP_NAME}.service 正在运行，请核对 $APP_DIR 和 $unit" >&2
         return
     fi
-    for app in "${RUNTIME_APPS[@]}"; do
+    # 当前包可能增减套件，残留安装按本地标记判断。
+    for app in "$RUNTIME_DIR"/*; do
+        app=${app##*/}
         if runtime_installed "$app"; then
             echo "安装不完整：仅发现 $app 运行时，请核对 $APP_DIR" >&2
             return
@@ -564,6 +639,22 @@ function bb_install_confirm() {
 
 UPDATE_LIST_NAME=UPDATE_LIST.txt
 UPDATE_NOTES_NAME=UPDATE_NOTES.txt
+
+function bb_install_check_package() {
+    local file
+    for file in "$APP_NAME" "$APP_NAME.service" "$UPDATE_LIST_NAME" "$UPDATE_NOTES_NAME" BUILD_INFO.txt; do
+        if [[ ! -f "$SCRIPT_DIR/$file" || ! -s "$SCRIPT_DIR/$file" ]]; then
+            echo "安装包文件缺失或为空：$SCRIPT_DIR/$file" >&2
+            return 1
+        fi
+    done
+    bb_install_load_runtimes package || return 1
+    runtime_pkg_ok "${RUNTIME_APPS[@]}" || return 1
+    if ! awk '{ sub(/\r$/, "") } $0 == "BUILD_INFO.txt" { n++ } END { exit n != 1 }' "$SCRIPT_DIR/$UPDATE_LIST_NAME"; then
+        echo "$UPDATE_LIST_NAME 必须包含且只包含一条 BUILD_INFO.txt。" >&2
+        return 1
+    fi
+}
 
 function copy_file_as_owner() {
     local src=$1 dest=$2 mode=${3:-0644}
@@ -598,7 +689,7 @@ function update_rel_safe() {
 }
 
 # 按发布包 UPDATE_LIST.txt 更新必要文件。配置类即使被误写入清单也不覆盖。
-# $1=1 时，若已有用户单元则先备份到 UNIT_BAK。
+# $1=1 时，备份本次要替换的用户单元和主程序清单，失败时随二进制恢复。
 function apply_update_list() {
     local backup_unit=${1:-0}
     local list="${SCRIPT_DIR}/${UPDATE_LIST_NAME}"
@@ -616,6 +707,18 @@ function apply_update_list() {
         if update_rel_protected "${rel}"; then
             echo "skip protected config path listed in ${UPDATE_LIST_NAME}: ${rel}（不覆盖 ${APP_DIR}/${rel}）"
             continue
+        fi
+        if [[ "$rel" == BUILD_INFO.txt && "$backup_unit" == 1 ]]; then
+            if [[ -f "$APP_DIR/$rel" ]]; then
+                backup=$(mktemp "$APP_DIR/.BUILD_INFO.XXXXXXXX") || return 1
+                if ! mv -f "$APP_DIR/$rel" "$backup"; then
+                    rm -f -- "$backup"
+                    return 1
+                fi
+                BB_INSTALL_INFO_BAK="$backup"
+            else
+                BB_INSTALL_INFO_NEW=1
+            fi
         fi
         if [[ "${rel}" == "${APP_NAME}.service" ]]; then
             if [[ "${backup_unit}" -eq 1 && -f "${SYSTEMD_PATH}/${APP_NAME}.service" && -z "${UNIT_BAK:-}" ]]; then
@@ -688,7 +791,11 @@ function updateBinary() {
         echo "update 不需要 root，也不会为升级去 sudo 或改动 lingering。继续以 ${INSTALL_USER} 更新用户前缀中的二进制和运行时。"
     fi
     echo "开始更新 ${APP_NAME}：安装目录 ${APP_DIR}，用户单元 ${SYSTEMD_PATH}/${APP_NAME}.service，用户 ${INSTALL_USER}"
-    local runtime_rc=0
+    local runtime_rc=0 BB_INSTALL_INFO_BAK="" BB_INSTALL_INFO_NEW=0
+    if [[ -L "$APP_DIR/BUILD_INFO.txt" || ( -e "$APP_DIR/BUILD_INFO.txt" && ! -f "$APP_DIR/BUILD_INFO.txt" ) ]]; then
+        echo "已安装的 BUILD_INFO.txt 不是普通文件，停止更新。" >&2
+        return 1
+    fi
     TIMESTAMP=$(date +"%Y-%m-%d_%H-%M-%S")
     BINARY_BAK=""
     UNIT_BAK=""
@@ -711,6 +818,9 @@ function updateBinary() {
     elif ! systemctl_user daemon-reload || ! systemctl_user restart "${APP_NAME}.service"; then
         echo "用户单元重载或重启失败。" >&2
     else
+        if [[ -n "$BB_INSTALL_INFO_BAK" ]]; then
+            rm -f -- "$BB_INSTALL_INFO_BAK"
+        fi
         bb_install_report
         return "$runtime_rc"
     fi
@@ -739,29 +849,32 @@ function uninstall() {
 }
 
 function rollbackRuntime() {
-    read -p "sure want to rollback runtime (protenix/pxdesign) to previous release [yes/no]：" flag
-    if [ -z "$flag" ]; then
-        echo "input error" && exit 1
-    elif [ "$flag" = "yes" ] || [ "$flag" = "ye" ] || [ "$flag" = "y" ]; then
-        runtime_pkg_ok || exit 1
-        was_active=0
-        if service_active; then
-            was_active=1
-            systemctl_user stop "${APP_NAME}.service"
+    local i app was_active=0 rc=0
+    local -a targets=()
+    bb_install_load_runtimes installed || return 1
+    for i in "${!RUNTIME_APPS[@]}"; do
+        app=${RUNTIME_APPS[i]}
+        if [[ -L "$RUNTIME_DIR/$app/previous" ]]; then
+            targets+=("$app")
         fi
-        rc=0
-        for app in "${RUNTIME_APPS[@]}"; do
-            if [[ -L "${RUNTIME_DIR}/${app}/previous" ]]; then
-                runtime_cmd "${app}" rollback || rc=1
-            else
-                echo "${app}: no previous release, skip"
-            fi
-        done
-        [[ ${was_active} -eq 1 ]] && systemctl_user start "${APP_NAME}.service"
-        BB_INSTALL_PENDING_APPS=()
-        bb_install_report
-        return ${rc}
+    done
+    if [[ ${#targets[@]} -eq 0 ]]; then
+        echo "当前安装没有可回退的运行时。"
+        return 0
     fi
+    runtime_pkg_ok "${targets[@]}" || return 1
+    bb_install_confirm "确认回退运行时（${targets[*]}）到上一版本？" || return 0
+    if service_active; then
+        was_active=1
+        systemctl_user stop "${APP_NAME}.service"
+    fi
+    for app in "${targets[@]}"; do
+        runtime_cmd "$app" rollback || rc=1
+    done
+    [[ $was_active -eq 1 ]] && systemctl_user start "${APP_NAME}.service"
+    BB_INSTALL_PENDING_APPS=()
+    bb_install_report
+    return "$rc"
 }
 
 function status() {
@@ -781,12 +894,15 @@ function status() {
     fi
     if [[ "$BB_INSTALL_STATE" == installed ]]; then
         BB_INSTALL_PENDING_APPS=()
+        bb_install_load_runtimes installed || return 1
         bb_install_report
     else
         bb_install_service_status_hint
     fi
 }
 
+[[ "${BASH_SOURCE[0]}" == "$0" ]] || return 0
+resolve_install_identity
 echo "============================ ${APP_NAME} ============================"
 echo "  1、install ${APP_NAME}"
 echo "  2、update ${APP_NAME}"
@@ -814,13 +930,7 @@ case "$choose" in
             ;;
         *) exit 1 ;;
     esac
-    runtime_pkg_ok
-    for file in "$APP_NAME" "$APP_NAME.service" "$UPDATE_LIST_NAME" "$UPDATE_NOTES_NAME"; do
-        if [[ ! -f "$SCRIPT_DIR/$file" || ! -s "$SCRIPT_DIR/$file" ]]; then
-            echo "安装包文件缺失或为空：$SCRIPT_DIR/$file" >&2
-            exit 1
-        fi
-    done
+    bb_install_check_package
     bb_install_prepare_tools
     if [[ "$BB_INSTALL_STATE" == installed ]]; then
         updateBinary

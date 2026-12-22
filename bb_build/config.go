@@ -199,11 +199,12 @@ func (cfg *BuildConfig) validateBuild(requireConcreteTarget bool) error {
 		return err
 	}
 	patchRE := regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*\.patch$`)
-	setRE := regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
+	setRE := regexp.MustCompile(`^[a-z][a-z0-9_]*\.[a-zA-Z0-9_.-]+$`)
 	seen := map[string]bool{}
 	for i := range cfg.Products {
 		p := &cfg.Products[i]
-		if !buildNameRE.MatchString(p.Name) || strings.HasPrefix(p.Name, "bb_sdk_") {
+		// uv 占用共享工具目录，biobox 会与整合安装前缀 BIOBOX_PREFIX 同名。
+		if !buildNameRE.MatchString(p.Name) || strings.HasPrefix(p.Name, "bb_sdk_") || p.Name == "uv" || p.Name == "biobox" {
 			return fmt.Errorf("invalid products[%d].name %q", i, p.Name)
 		}
 		if seen[p.Name] {

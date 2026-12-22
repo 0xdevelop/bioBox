@@ -565,6 +565,11 @@ func (t bbReleaseTarget) checkBI(b []byte, p string, extra map[string]string) er
 		if _, ok = fields[k]; ok {
 			return errors.New("duplicate BUILD_INFO key")
 		}
+		if p == "bioBox" && strings.HasPrefix(k, "check_set.") {
+			if _, ok := extra[k]; !ok {
+				return fmt.Errorf("unexpected runtime resource mapping %q", k)
+			}
+		}
 		fields[k] = val
 	}
 	expected := map[string]string{"project": "bioBox", "product": p, "version": t.version, "goos": "linux", "goarch": t.arch, "run_mode": t.mode, "commit": t.commit, "commit_head": t.commit, "dirty": "0"}
@@ -710,6 +715,9 @@ func (t bbReleaseTarget) inspectZip(file, p string) error {
 	var extra map[string]string
 	if p == "bioBox" {
 		extra = map[string]string{"runtimes": strings.Join(bbReleaseSuites(), " ")}
+		for _, suite := range bbReleaseConfig.Products {
+			extra["check_set."+suite.Name] = suite.CheckSet
+		}
 	}
 	if err = t.checkBI(bi, p, extra); err != nil {
 		return err
@@ -1057,6 +1065,22 @@ func selfTest() error {
 	}
 	if err = assert("BUILD_INFO/duplicate", target.checkBI(append(bi("protenix", "arm64"), []byte("dirty=0\n")...), "protenix", nil) != nil); err != nil {
 		return err
+	}
+	bundleFields := map[string]string{"runtimes": "reader reporter", "check_set.reader": "reader.files", "check_set.reporter": ""}
+	bundleInfo := append(bi("bioBox", "arm64"), []byte("runtimes=reader reporter\ncheck_set.reader=reader.files\n")...)
+	for _, tc := range []struct {
+		name, fields string
+		valid        bool
+	}{
+		{"no-resources", "check_set.reporter=\n", true},
+		{"missing-mapping", "", false},
+		{"wrong-mapping", "check_set.reporter=reader.files\n", false},
+		{"unlisted-mapping", "check_set.reporter=\ncheck_set.other=\n", false},
+	} {
+		got := target.checkBI(append(bundleInfo, tc.fields...), "bioBox", bundleFields)
+		if err = assert("BUILD_INFO/"+tc.name, (got == nil) == tc.valid); err != nil {
+			return err
+		}
 	}
 	sdkZip := filepath.Join(root, "sdk-server-arm64.zip")
 	must(writeSDKFixtureZip(sdkZip, "server", bi("bb_sdk_server", "arm64"), true, true))

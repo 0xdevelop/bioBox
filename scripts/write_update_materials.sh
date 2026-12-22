@@ -13,6 +13,7 @@ bundle=$(cd "${bundle}" && pwd)
 
 [[ -f "${bundle}/${APP_NAME}" ]] || { echo "${TAG} missing binary: ${bundle}/${APP_NAME}" >&2; exit 1; }
 [[ -f "${bundle}/${APP_NAME}.service" ]] || { echo "${TAG} missing unit template: ${bundle}/${APP_NAME}.service" >&2; exit 1; }
+[[ -s "$bundle/BUILD_INFO.txt" ]] || { echo "$TAG missing BUILD_INFO.txt" >&2; exit 1; }
 [[ -s "$bundle/example_datas/INDEX.md" ]] || { echo "$TAG missing example_datas/INDEX.md" >&2; exit 1; }
 
 is_protected() {
@@ -43,7 +44,7 @@ add_path() {
 }
 
 add_path "${APP_NAME}"
-[[ -f "${bundle}/BUILD_INFO.txt" ]] && add_path "BUILD_INFO.txt"
+add_path "BUILD_INFO.txt"
 add_path "${APP_NAME}.service"
 add_path "example_datas/"
 
@@ -73,11 +74,11 @@ notes_file="${bundle}/${NOTES_NAME}"
   echo
   echo "一、自动更新（按 ${LIST_NAME}）"
   echo "- 服务二进制 ${APP_NAME}：必定更新。"
-  echo "- BUILD_INFO.txt：版本信息（若清单收录）。"
+  echo "- BUILD_INFO.txt 记录主程序版本、运行时名单和各套件的资源检查项。"
   echo "- 用户级 systemd 单元模板 ${APP_NAME}.service：写入 \$HOME/.config/systemd/user/（不随应用目录改到 .bioBox），安装时把 ExecStart/WorkingDirectory 写成已解析的绝对路径；升级不改 lingering。"
   echo "- 默认安装前缀是该普通用户家目录下的 .bioBox（BIOBOX_PREFIX 可覆盖），不再是 ~/.local/share/bioBox。"
   echo "- example_datas/ 按清单更新示例、索引和调用脚本。未列出的文件和旧版 example_test/ 保留。"
-  echo "- 运行时（protenix、pxdesign）：由本脚本调用各自 install_<app>.sh update，不按本清单一律覆盖安装目录；已有 conf/<app>.env 会保留。"
+  echo "- 运行时按本包 BUILD_INFO.txt 的 runtimes 顺序逐项安装或更新。已有 conf/<app>.env 会保留。"
   echo
   echo "本包自动更新路径："
   for p in "${paths[@]}"; do

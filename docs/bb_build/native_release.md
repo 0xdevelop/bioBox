@@ -54,7 +54,7 @@ go run scripts/gen_release_assets.go check-upload --dir ./build/upload_tmp_dir -
 
 ## 上传前的整合包检查
 
-`check-upload` 分别对 release 和 test 整合包调用 `scripts/check_bundle_resources.sh`。脚本解压到临时目录，核对示例索引、文件和脚本权限，并确认包内未预置 `conf/config.yaml`。状态查询使用解压出的主程序，按套件的 `check_set` 逐个检查，忽略宿主的 `BIOBOX_PREFIX` 和各套件的 `*_ENV_FILE`。
+`check-upload` 先对照构建配置核验整合包 `BUILD_INFO.txt` 的 `runtimes` 和每个 `check_set.<套件名>`，拒绝缺项、多项和集合不符。随后分别对 release 和 test 整合包调用 `scripts/check_bundle_resources.sh`。脚本解压到临时目录，确认安装脚本与仓库版本一致，复用其清单检查函数，核对示例索引、文件和脚本权限，并确认包内未预置 `conf/config.yaml`。状态查询使用解压出的主程序，只检查清单中非空的资源集合，忽略宿主的 `BIOBOX_PREFIX` 和各套件的 `*_ENV_FILE`。
 
 在新解压、缺少资源且默认关闭下载的条件下，对同一个集合核对两次输出。
 

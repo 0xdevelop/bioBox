@@ -243,6 +243,8 @@ setup_world() {
 #!/bin/bash
 if [[ "$1" == resource ]]; then
   [[ "$4" == status && "$6" == --summary ]] || exit 1
+  [[ -n "$5" ]] || exit 2
+  [[ "$5" != protenix.* || -z "${PROTENIX_ENV_FILE:-}" ]] || exit 2
   if [[ -f "$3/$5.check-error" ]]; then
     echo "$5  暂不可用，资源配置不可用"
     exit 1
@@ -268,7 +270,8 @@ BINARY
   printf 'example-index\n' > "$pkg/example_datas/INDEX.md"
   printf 'example-call\n' > "$pkg/example_datas/bbcall.sh"
   chmod a+x "$pkg/example_datas/bbcall.sh"
-  printf 'version=fixture\ncommit=testdummy00\n' > "$pkg/BUILD_INFO.txt"
+  printf '%s\n' version=fixture commit=testdummy00 'runtimes=protenix pxdesign' \
+    check_set.protenix=protenix.v1 check_set.pxdesign=pxdesign.preview > "$pkg/BUILD_INFO.txt"
   cp -f example_files/install_bioBox.sh "$pkg/install_bioBox.sh"
   cp -f scripts/check_host_env.sh scripts/prepare_runtime_tools.sh "$pkg/"
   chmod a+x "$pkg/install_bioBox.sh" "$pkg/check_host_env.sh"
@@ -449,10 +452,13 @@ assert_user_unit() {
 
 # 只验证安装与环境自检边界，不执行系统服务、GPU 或下载命令。
 bb_test_runtime_environment() (
-  local suite=$1
+  local suite=$1 prefix_var
   APP=$suite CLI=$suite PKG="$out/environment-$suite/pkg"
-  export PROTENIX_PREFIX="$out/environment-$suite/user" PXDESIGN_PREFIX="$out/environment-$suite/user"
+  export HOME="$out/environment-$suite/home"
+  prefix_var="$(echo "$suite" | tr 'a-z' 'A-Z')_PREFIX"
+  export "$prefix_var=$out/environment-$suite/user"
   source "$repo/scripts/install_common.sh"
+  [[ "$PREFIX" == "$out/environment-$suite/user" ]] || fail "$suite escaped the test prefix"
   mkdir -p "$PKG/scripts" "$PREFIX/releases/old"
   ln -s releases/old "$PREFIX/current"
   echo "version=fixture" > "$PKG/BUILD_INFO.txt"
@@ -462,6 +468,11 @@ bb_test_runtime_environment() (
 suite=$(basename "$0" .sh)
 suite=${suite#prepare_runtime_}
 var="$(echo "$suite" | tr 'a-z' 'A-Z')_PREFIX"
+env_file="${var%_PREFIX}_ENV_FILE"
+[[ "${!env_file}" == "${!var%/releases/*}/conf/$suite.env" ]] || exit 41
+if [[ "$suite" == pxdesign ]]; then
+  [[ "$PXDESIGN_DATA" == "${!var%/releases/*}/data" ]] || exit 42
+fi
 mkdir -p "${!var}/venv/bin"
 printf '#!/bin/bash\nexit %s\n' "${FIXTURE_VERIFY_RC:-0}" > "${!var}/venv/bin/$suite"
 chmod +x "${!var}/venv/bin/$suite"
@@ -488,7 +499,96 @@ ENVSTUB
   fi
   [[ "$(current_of "$PREFIX/current")" == new ]] || fail "$suite changed current on failed rollback"
 )
-for suite in protenix pxdesign; do bb_test_runtime_environment "$suite"; done
+for suite in protenix pxdesign reader; do bb_test_runtime_environment "$suite"; done
+
+# 从夹具加载原安装函数，服务管理只记录调用。覆盖 macOS 也能独立复核的清单边界。
+bb_test_install_inventory() (
+  local world=inventory root="$out/inventory" log="$out/inventory/report.log" invalid
+  setup_world "$world" existing
+  source "$root/pkg/bioBox/install_bioBox.sh"
+  export HOME="$root/home" APP_DIR="$root/home/.bioBox" PROTENIX_ENV_FILE="$root/foreign.env"
+  RUNTIME_DIR="$APP_DIR/runtime"
+  SYSTEMD_PATH="$root/home/.config/systemd/user"
+  INSTALL_USER=fixture HAVE_BOOT_AUTH=0
+  id() { [[ "$1" == -u ]] && echo 1000; }
+  linger_state() { echo no; }
+  systemctl_user() {
+    echo "$*" >> "$root/state/systemctl.log"
+    [[ "$1" != restart || ! -f "$root/state/fail-restart" ]]
+  }
+  local pkg_info="$SCRIPT_DIR/BUILD_INFO.txt" installed_info="$APP_DIR/BUILD_INFO.txt"
+  local before="$root/state/old-info"
+  printf 'ExecStart=%s/bioBox\nWorkingDirectory=%s\n' "$APP_DIR" "$APP_DIR" > "$SYSTEMD_PATH/bioBox.service"
+  RUNTIME_DIR="$APP_DIR/no-runtimes" rollbackRuntime </dev/null > "$log"
+  grep -q '当前安装没有可回退的运行时' "$log" || fail 'empty legacy rollback'
+  status > "$log"
+  grep -q '旧安装未记录资源检查项' "$log" || fail 'missing legacy marker fallback'
+  grep -q 'pxdesign 运行环境未就绪' "$log" || fail 'legacy marked runtime missing'
+  printf 'version=v0.0.17\nruntimes=protenix pxdesign\n' > "$installed_info"
+  cp "$installed_info" "$before"
+  status > "$log"
+  if grep -Eq '资源检查失败|查看详情' "$log"; then fail 'legacy status guessed resource IDs'; fi
+  rollbackRuntime <<< yes > "$log"
+  assert_no_side_effects "$world"
+
+  for invalid in 'runtimes=../reader' 'runtimes=reader reader' 'runtimes=reader\nruntimes=reader' \
+    'runtimes=reader other' 'runtimes=reader\ncheck_set.reader=reader.test' \
+    'runtimes=reader\ncheck_set.other=other.test'; do
+    printf '%b\ncheck_set.reader=\n' "$invalid" > "$pkg_info"
+    if bb_install_load_runtimes package 2>"$log"; then fail "accepted bad manifest: $invalid"; fi
+  done
+  printf 'runtimes=reader\ncheck_set.reader=other.test\n' > "$pkg_info"
+  if bb_install_load_runtimes package 2>"$log"; then fail 'accepted another runtime resource set'; fi
+  printf 'runtimes=uv\ncheck_set.uv=\n' > "$pkg_info"
+  if bb_install_load_runtimes package 2>"$log"; then fail 'accepted shared tool directory'; fi
+
+  # 旧清单须随失败更新恢复；只有成功才切换到新清单。
+  mkdir -p "$SCRIPT_DIR/runtime/reader" "$SCRIPT_DIR/runtime/reporter"
+  write_runtime_stub "$SCRIPT_DIR/runtime/reader/install_reader.sh"
+  write_runtime_stub "$SCRIPT_DIR/runtime/reporter/install_reporter.sh"
+  printf '%s\n' 'runtimes=reader protenix reporter' 'check_set.reporter=' \
+    'check_set.protenix=protenix.v1' 'check_set.reader=reader.files' > "$pkg_info"
+  cp "$SCRIPT_DIR/UPDATE_LIST.txt" "$root/list"
+  grep -vx BUILD_INFO.txt "$root/list" > "$SCRIPT_DIR/UPDATE_LIST.txt"
+  if bb_install_check_package 2>"$log"; then fail 'package omits installed metadata'; fi
+  printf 'BUILD_INFO.txt\nBUILD_INFO.txt\n' >> "$SCRIPT_DIR/UPDATE_LIST.txt"
+  if bb_install_check_package 2>"$log"; then fail 'package repeats installed metadata'; fi
+  cp "$root/list" "$SCRIPT_DIR/UPDATE_LIST.txt"
+  bb_install_check_package
+  touch "$root/state/fail-restart"
+  if updateBinary >"$log" 2>&1; then fail 'restart failure accepted'; fi
+  cmp "$before" "$installed_info" || fail 'previous runtime list not restored'
+  cmp "$root/state/old-binary" "$APP_DIR/bioBox" || fail 'previous binary not restored'
+  [[ ! -e "$RUNTIME_DIR/reader/current" ]] || fail 'new runtime not undone'
+  rm "$installed_info"
+  if updateBinary >"$log" 2>&1; then fail 'restart failure accepted on legacy instance'; fi
+  [[ ! -e "$installed_info" ]] || fail 'failed update left a new list on a legacy instance'
+  rm "$root/state/fail-restart"
+  updateBinary >"$log" 2>&1
+  cmp "$pkg_info" "$installed_info" || fail 'new runtime list not installed'
+  grep -q 'reader.files  资源校验通过' "$log" || fail 'missing added resource check'
+  grep -q 'protenix.v1  资源校验通过' "$log" || fail 'host env leaked into status'
+  grep -q 'reporter 运行环境已安装' "$log" || fail 'missing runtime without resources'
+  [[ $(grep -c '资源校验通过' "$log") == 2 ]] || fail 'duplicate check for runtime without resources'
+  [[ $(current_of "$RUNTIME_DIR/pxdesign/current") == old ]] || fail 'unlisted runtime changed'
+  BB_INSTALL_PENDING_APPS=(reporter)
+  bb_install_report > "$log"
+  if grep -Eq ' prepare |download_enabled| status protenix.v1' "$log"; then fail 'inherited resource instructions'; fi
+
+  # 解压目录换成其他版本，查询和回退仍须以已装版本为准。
+  printf 'runtimes=pxdesign\ncheck_set.pxdesign=pxdesign.preview\n' > "$pkg_info"
+  status > "$log"
+  grep -q 'reader.files  资源校验通过' "$log" || fail 'status read the unpacked list'
+  mv "$SCRIPT_DIR/runtime/protenix" "$root/withheld"
+  : > "$root/state/systemctl.log"
+  if rollbackRuntime <<< yes > "$log" 2>&1; then fail 'rollback accepted a missing installer'; fi
+  [[ ! -s "$root/state/systemctl.log" ]] || fail 'rollback stopped service before package validation'
+  mv "$root/withheld" "$SCRIPT_DIR/runtime/protenix"
+  rollbackRuntime <<< yes > "$log"
+  [[ $(current_of "$RUNTIME_DIR/protenix/current") == old ]] || fail 'rollback read the unpacked list'
+  echo 'PASS runtime inventory, legacy status, resource isolation and failed update restoration'
+)
+bb_test_install_inventory
 
 bb_test_resource_guidance() (
   local native="$out/resource_guidance/bioBox" log="$out/resource_guidance/stderr.log" rc
@@ -978,6 +1078,7 @@ for world in fail-restart fail-reload-once fail-copy; do
   [[ $(cat "$root/installer.rc") == 1 ]] || fail "$world not reported"
   cmp "$root/state/old-binary" "$root/home/.bioBox/bioBox" || fail "old binary not restored"
   cmp "$root/state/old-unit" "$root/home/.config/systemd/user/bioBox.service" || fail "old unit not restored"
+  grep -qx 'version=v0.0.13' "$root/home/.bioBox/BUILD_INFO.txt" || fail "$world did not restore BUILD_INFO.txt"
   for suite in protenix pxdesign; do
     [[ $(current_of "$root/home/.bioBox/runtime/$suite/current") == old ]] || fail "$world left $suite updated"
   done

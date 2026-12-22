@@ -144,7 +144,7 @@ bb_pack_service() {
   [[ "${bundle}" == /* ]] || bundle="${ROOT}/${bundle}"
   rm -rf "${bundle}"
   mkdir -p "${bundle}/conf" "${bundle}/runtime"
-  local f product up sub_var subdir
+  local f product up sub_var subdir set_var
   for f in "${ROOT}/example_files/${BB_BUILD_NAME}.service" \
            "${ROOT}/example_files/install_${BB_BUILD_NAME}.sh" \
            "${ROOT}/scripts/check_host_env.sh" "${ROOT}/scripts/prepare_runtime_tools.sh"; do
@@ -158,14 +158,6 @@ bb_pack_service() {
   chmod a+x "${bundle}/install_${BB_BUILD_NAME}.sh" "${bundle}/check_host_env.sh" "${bundle}/prepare_runtime_tools.sh"
   mkdir -p "${bundle}/data" "${bundle}/conf"
   # 不把 config_example.yaml 打进包或装进 conf/config.yaml；首次启动由程序生成。
-  # 运行时材料与独立单产品包同一份（bb_pack_product 已生成）
-  for product in ${PRODUCT_NAMES}; do
-    up="$(echo "${product}" | tr 'a-z-' 'A-Z_')"
-    sub_var="PRODUCT_${up}_BUILD_SUBDIR"
-    subdir="${!sub_var}"
-    cp -a "${BUILD_MODE_ROOT}/${subdir}" "${bundle}/runtime/${subdir}"
-  done
-  bb_source_stage_examples "$bundle" "$BB_BUILD_HEAD" pack
   cat > "${bundle}/BUILD_INFO.txt" <<SBINFO
 product=${BB_BUILD_NAME}
 project=${PROJECT_NAME}
@@ -180,6 +172,16 @@ commit_head=${BB_BUILD_HEAD}
 dirty=${BB_BUILD_DIRTY}
 build_time=${BB_BUILD_TIME}
 SBINFO
+  # 复制已打包的套件并记录检查项。空值表示只检查运行环境。
+  for product in ${PRODUCT_NAMES}; do
+    up="$(echo "$product" | tr 'a-z' 'A-Z')"
+    sub_var="PRODUCT_${up}_BUILD_SUBDIR"
+    subdir="${!sub_var}"
+    cp -a "${BUILD_MODE_ROOT}/${subdir}" "${bundle}/runtime/${subdir}"
+    set_var="PRODUCT_${up}_CHECK_SET"
+    printf 'check_set.%s=%s\n' "$product" "${!set_var}" >> "$bundle/BUILD_INFO.txt"
+  done
+  bb_source_stage_examples "$bundle" "$BB_BUILD_HEAD" pack
   bash "${ROOT}/scripts/write_update_materials.sh" "${bundle}"
   local zip_name="${BB_BUILD_NAME}_${GOOS_TARGET}_${GOARCH_TARGET}_${RUN_MODE}_${PROJECT_VERSION}.zip"
   local zip_path="${ROOT}/${UPLOAD_TMP_DIR}/${zip_name}"

@@ -9,16 +9,16 @@ source scripts/repo_src_defaults.sh
 mkdir -p tmp
 stage=$(mktemp -d tmp/bundle-resource-smoke.XXXXXX)
 trap 'rm -rf "$stage"' EXIT
-go run scripts/gen_pre_build_config.go -export "bb_build/gen_pre_build_config_linux_$(go env GOHOSTARCH).yaml" > "$stage/build.env"
-source "$stage/build.env"
-read -r -a suites <<< "$PRODUCT_NAMES"
-sets=()
 unzip -q "$archive" -d "$stage"
 root="$(cd "$stage/bioBox" && pwd)"
 [[ -f "$root/example_datas/README.md" ]] || { echo 'bundle missing example_datas' >&2; exit 1; }
 for script in bioBox check_host_env.sh prepare_runtime_tools.sh install_bioBox.sh example_datas/bbcall.sh; do
     [[ -x "$root/$script" ]] || { echo "bundle missing executable $script" >&2; exit 1; }
 done
+# 用已核对的包内安装脚本检查实际交付清单。加载函数不进入安装菜单。
+cmp example_files/install_bioBox.sh "$root/install_bioBox.sh"
+source "$root/install_bioBox.sh"
+bb_install_check_package
 # version 显示提交前十位。完整提交已由上传检查读取 ELF 内的 Go 构建信息核对。
 "$root/bioBox" version > "$stage/version.txt"
 awk '
@@ -41,13 +41,9 @@ for row in "${BB_SOURCE_EXAMPLES[@]}"; do
     grep -Fxq "$data" "$root/UPDATE_LIST.txt"
 done
 grep -Fxq 'example_datas/INDEX.md' "$root/UPDATE_LIST.txt"
-for suite in "${suites[@]}"; do
+for suite in "${RUNTIME_APPS[@]}"; do
     up=$(echo "$suite" | tr 'a-z-' 'A-Z_')
     unset "${up}_ENV_FILE"
-    set_var="PRODUCT_${up}_CHECK_SET"
-    if [[ -n "${!set_var}" ]]; then
-        sets+=("${!set_var}")
-    fi
     [[ -x "$root/runtime/$suite/install_$suite.sh" ]] || { echo "bundle missing $suite installer" >&2; exit 1; }
     [[ -x "$root/runtime/$suite/bin/$suite-run" ]] || { echo "bundle missing $suite executable wrapper" >&2; exit 1; }
     for script in check_host_env.sh prepare_runtime_tools.sh install_common.sh "prepare_runtime_$suite.sh"; do
@@ -55,7 +51,7 @@ for suite in "${suites[@]}"; do
     done
 done
 [[ ! -f "$root/conf/config.yaml" ]] || { echo 'bundle must not ship conf/config.yaml' >&2; exit 1; }
-python3 - "$root" "${suites[@]}" <<'PYCODE'
+python3 - "$root" "${RUNTIME_APPS[@]}" <<'PYCODE'
 from pathlib import Path
 import sys
 root=Path(sys.argv[1])
@@ -66,7 +62,8 @@ for kind in sys.argv[2:]:
 PYCODE
 # 只检查本次解压的包，避免读取宿主上已有安装的配置。
 unset BIOBOX_PREFIX
-for set in "${sets[@]}"; do
+for set in "${BB_INSTALL_CHECK_SETS[@]}"; do
+    [[ -n "$set" ]] || continue
     "$root/bioBox" resource status "$set" </dev/null > "$stage/status.json" 2> "$stage/status.err" || {
         echo "$set: resource status failed" >&2; exit 1
     }
