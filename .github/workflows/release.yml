@@ -96,12 +96,11 @@ jobs:
           && bash ./build.sh pack release "linux_$TARGET_ARCH" \
           && bash ./build.sh pack test "linux_$TARGET_ARCH"
 
-      - name: Rootless resource-gate smoke of the real native bundle
+      - name: Check native service and C SDK ZIPs before upload
         env:
           TARGET_ARCH: ${{ matrix.arch }}
         run: |
-          version=$(go run scripts/gen_release_assets.go version)
-          bash scripts/check_bundle_resources.sh "build/upload_tmp_dir/bioBox_linux_${TARGET_ARCH}_release_${version}.zip"
+          go run scripts/gen_release_assets.go check-upload --dir ./build/upload_tmp_dir --arch "$TARGET_ARCH" --commit "$(git rev-parse HEAD)"
 
       - name: Upload to Assets
         uses: 0xdevelop/actions_upload_file_to_release_assets@latest

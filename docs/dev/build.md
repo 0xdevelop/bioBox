@@ -41,7 +41,7 @@ git submodule update --init --recursive
 
 `pack` 在 `build/<mode>/` 组装各包，将 ZIP 写入 `build/upload_tmp_dir/`。每次 `pack` 都调用构建工具并重新生成 ZIP。Actions 仍传 `FORCE_PACK=1`，本地无需额外设置。整合包保留安装脚本、用户级 systemd 单元、`runtime/`、宿主检测脚本和 [`example_datas/`](#包内示例)。打包只收集安装材料，目标机上的安装与验收另行进行。
 
-交叉编译 Linux 包时，默认编译器为 `x86_64-linux-gnu-gcc` / `aarch64-linux-gnu-gcc`，可用 `CC_linux_amd64` / `CC_linux_arm64` 指定。`tmp/`、`build/`、`bb_prefix/`、前端 `dist/` 和 `node_modules/` 都是可再生成产物，不进 git。
+交叉编译 Linux 包时，默认编译器为 `x86_64-linux-gnu-gcc` / `aarch64-linux-gnu-gcc`，可用 `CC_linux_amd64` / `CC_linux_arm64` 指定。SDK 构建脚本通过编译器的 `-print-prog-name` 选择配套的 `ar` 和 `nm`，用于合并静态归档和检查符号。`tmp/`、`build/`、`bb_prefix/`、前端 `dist/` 和 `node_modules/` 都是可再生成产物，不进 git。
 
 ### 开发环境准备
 
@@ -70,6 +70,33 @@ git submodule update --init --recursive
 
 单产品包与整合包的 `runtime/<app>/` 共用套件归档。若锁定的源码快照含 `src/<app>/examples/`，打包时将其移到套件顶层 `examples/`。原有读取路径不变，快照内不再保留副本。
 
+## 交付归属与扩展
+
+构建和上传前检查共用 [预构建模板](../../bb_build/pre_build_config_template.yaml)。先看使用者最终拿到什么，再决定登记位置。
+
+| 交付内容 | 归属 | 登记和检查 |
+| --- | --- | --- |
+| 主程序、用户级服务、安装脚本、示例和更新清单 | bioBox 整合包 | 两种模式都核对程序架构、构建信息及包内材料 |
+| 客户端与服务端 C 归档 | bioBox 对外提供的独立 SDK | `sdks` 定义名称与 C 符号前缀，每项单独发包和链接 |
+| `runtime/protenix/` | Protenix 套件 | `products` 定义源码、独立环境配置和离线检查项 |
+| `runtime/pxdesign/` | PXDesign 套件 | 同上，另含该套件的补丁和固定依赖声明 |
+| 编入主程序的外部服务客户端，例如未来的 UniProt API 封装 | 使用它的业务模块 | 随主程序交付，无独立 C 归档时无需登记 `sdks` |
+
+PXDesign 自身环境对 Protenix 库的版本约束归 PXDesign。它与整合包中独立 Protenix 套件的 gitlink、安装目录和就绪状态分别管理。只有确实需要另一个套件一同交付且先打包时才声明 `bundle_requires`。
+
+同类套件已有子模块、包装脚本、配置、依赖清单及说明时，在 `products` 下可按约定路径登记。下面是两行示例，未启用。
+
+```yaml
+  - {name: reader}
+  - {name: reporter, bundle_requires: [reader]}
+```
+
+列表按打包顺序排列，前置项必须已声明。配置加载时拒绝缺项、自依赖和循环依赖。省略的路径按 [构建配置](../../bb_build/config.go) 中的既有目录约定展开，`source_ref` 缺省为 `latest`，实际打包仍用主仓 gitlink。`patches` 只取本套件目录中列出的补丁。`check_set` 指定已有的离线状态检查，未声明的新增套件只检查交付材料。
+
+已有同类 C SDK 可在 `sdks` 下新增一行，例如 `- {name: extra, prefix: BB_X}`。对应的 `bb_binarys/bb_sdk_extra` 须提供同一约定的 `BB_X_Version` 和 `BB_X_Free`。模板变更后运行 `bash scripts/gen_pre_build_config.sh all`，一并提交两份生成配置。
+
+这些声明限定打包和检查范围。新增业务接口、安装逻辑和运行先后关系仍由实际模块实现。GPU 是具体计算功能的运行条件。构建机只核对可离线验证的交付物，实际计算需要到目标环境另验。
+
 ## SDK
 
 根目录 `build.sh` 调用 `bb_binarys/build_bb_binarys.sh` 构建 server 和 client 两份 C 归档（`.a` + `.h`），与 API 服务分包。本机 SDK 位于 `build/local/<mode>/bb_sdk_{server,client}/`。Linux `pack` 先按目标架构生成 `build/<mode>/bb_sdk_{server,client}/`，再由 `scripts/linux_release_pack.sh` 打包已有产物。
@@ -79,6 +106,22 @@ git submodule update --init --recursive
 ## 脚本与生成器
 
 `scripts/` 包含 Linux 打包、运行环境准备、检查及发布辅助脚本。根目录提供 `build.sh`、`prepare_runtime.sh`、`gen_frontend.sh`、`gen_proto.sh`、`gen_test_ui.sh`、`gen_api_docs.sh` 和 `git_tag.sh`。
+
+构建入口和运行环境入口各自独立。
+
+```text
+build.sh
+├── bb_binarys/build_bb_binarys.sh         编译各 C SDK，检查归档符号
+├── 本机构建                              编译主程序，归档本机 ZIP
+└── pack → scripts/linux_release_pack.sh  编译 Linux 主程序，组装套件和 SDK 包
+
+prepare_runtime.sh                       显式准备开发运行环境
+└── scripts/suites/<套件>/                只处理所选套件
+```
+
+三个构建脚本共用 [build_common.sh](../../bb_build/build_common.sh) 的函数。加载该文件不会启动构建。程序名与版本取自 `bb_config/config.go`，提交和工作区状态由 Git 读取，`BB_BUILD_*` 只保存本次结果。主程序和 SDK 复用同一套 Linux 编译器选择规则。`scripts/repo_src_defaults.sh` 管理子模块源码和示例来源。
+
+Linux 打包时，每个目标在独立子 shell 中加载临时配置，用完即清理。模式由本次命令选择。套件字段使用 `PRODUCT_<套件名>_*`，独立 SDK 使用 `SDK_NAMES`。同一工作区内的目标按顺序构建，共用 `build/<mode>/` 暂存目录。Actions 的两个架构各用自己的工作区。
 
 - `.proto` 源在 `bb_api/bb_api_grpc/proto/`，生成的 `.pb.go` 在 `bb_api/bb_api_grpc/bb_protobuf/`，只由 `gen_proto.sh` 生成。
 - `bb_docs/api_methods.md` 只由 `gen_api_docs.sh` 从方法注册表生成，禁止手改。
@@ -94,7 +137,7 @@ FORCE_PACK=1 bash ./build.sh pack release "linux_$TARGET_ARCH"
 FORCE_PACK=1 bash ./build.sh pack test "linux_$TARGET_ARCH"
 ```
 
-随后每台 runner 用 `scripts/check_bundle_resources.sh` 检查本次打出的 release 整合包。通过后由 `Upload to Assets` 一次上传 `./build/upload_tmp_dir/bioBox_*.zip`。原生构建检查与包名见 [原生双架构打包与发版](../bb_build/native_release.md)。
+随后每台 runner 运行 `gen_release_assets.go check-upload`，核对两种模式的所有公开附件，逐包检查整合包与 C SDK。通过后由 `Upload to Assets` 一次上传 `./build/upload_tmp_dir/bioBox_*.zip`。原生构建检查与包名见 [原生双架构打包与发版](../bb_build/native_release.md)。
 
 公开附件共 12 个 ZIP（API 整合包、SDK server、SDK client × release / test × 两个架构）。同目录的独立 `protenix_*`、`pxdesign_*` ZIP 不上传。没有总 `SHA256SUMS`，不经 Actions artifacts 中转，也不回拉二次上传。
 

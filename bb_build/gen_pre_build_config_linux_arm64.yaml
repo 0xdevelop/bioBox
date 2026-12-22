@@ -28,9 +28,16 @@ env_strategy_note: >
   protenix 与 pxdesign 必须两套独立 prefix 环境；仅二者依赖 Python；
   本仓编排走 Go + shell。目标栈以 host_capability（CUDA 13 / Python 3.14 / Node 24）为准。
 
+# 独立交付的 C SDK。编入主程序的 API 客户端不在这里登记。
+sdks:
+  - {name: server, prefix: BB_S}
+  - {name: client, prefix: BB_C}
+
+# 随整合包交付的运行时。bundle_requires 只引用排在前面的套件，不表示第三方库依赖。
 # source_ref 仅供显式同步。latest 取远端默认分支 HEAD，也可填精确标签或完整提交 SHA。
 products:
   - name: protenix
+    check_set: protenix.v1
     src_path: build_srcs/protenix
     source_ref: latest
     build_subdir: protenix
@@ -45,6 +52,8 @@ products:
     product_python: "3.14"
 
   - name: pxdesign
+    check_set: pxdesign.preview
+    patches: [pxdesign-argparse-percent.patch, pxdbench-json-float.patch]
     src_path: build_srcs/pxdesign
     source_ref: latest
     build_subdir: pxdesign

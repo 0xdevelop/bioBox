@@ -4,17 +4,14 @@ set -euo pipefail
 
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-product_name=$(sed -nE 's/^[[:space:]]*ProjectName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' ../bb_config/config.go | head -n1)
-Product_version_key="ProjectVersion"
-VersionFile=../bb_config/config.go
-CURRENT_VERSION=$(sed -nE "s/^[[:space:]]*${Product_version_key}[[:space:]]*=[[:space:]]*\"([^\"]+)\".*/\\1/p" "$VersionFile" | head -n1)
-
-if [[ -z "$product_name" || -z "$CURRENT_VERSION" ]]; then
-    echo "failed to read ProjectName or ProjectVersion from ${VersionFile}" >&2
-    exit 1
-fi
+source ../bb_build/build_common.sh
+bb_build_read_metadata ..
 
 RUN_MODE="${RUN_MODE:-release}"
+case "$RUN_MODE" in
+    release|test|debug) ;;
+    *) echo "invalid SDK build mode: $RUN_MODE" >&2; exit 2 ;;
+esac
 # 本机构建传入独立暂存目录，Linux 打包沿用原有 SDK 材料目录。
 BUILD_MODE_ROOT="${1:-$PWD/../build/$RUN_MODE}"
 
@@ -25,30 +22,22 @@ if [[ -z "${GOARCH_TARGET:-}" ]]; then
     GOARCH_TARGET="$(go env GOARCH)"
 fi
 
-if [[ -z "${commit_hash:-}" ]]; then
-    commit_hash="$(git rev-parse HEAD 2>/dev/null || echo unknown)"
-fi
-if [[ -z "${build_time:-}" ]]; then
-    build_time="$(date -u +'%Y-%m-%d_%H:%M:%S')"
-fi
-if [[ -z "${commit_dirty:-}" || -z "${commit_for_info:-}" ]]; then
-    if [[ -n "$(git status --porcelain 2>/dev/null || true)" ]]; then
-        commit_dirty=1
-        commit_for_info="${commit_hash}-dirty"
-    else
-        commit_dirty=0
-        commit_for_info="${commit_hash}"
-    fi
+# 交叉编译时用目标编译器配套的归档工具。宿主 ar 可能无法识别目标库的成员名。
+sdk_ar=ar
+sdk_nm=nm
+if [[ -n "${CC:-}" ]]; then
+    sdk_ar="$("$CC" -print-prog-name=ar)"
+    sdk_nm="$("$CC" -print-prog-name=nm)"
 fi
 
 # Darwin 的 C 符号多一个前导下划线。归档内不同对象之间的引用由已有定义满足。
 bb_sdk_missing_xjb() {
     local nm_flags=(-P)
     # 部分 cgo 对象没有符号。只关闭这项提示，保留归档读取错误。
-    if nm --help 2>&1 | grep -q -- '--quiet'; then
+    if "$sdk_nm" --help 2>&1 | grep -q -- '--quiet'; then
         nm_flags+=(--quiet)
     fi
-    nm "${nm_flags[@]}" "$1" | awk '
+    "$sdk_nm" "${nm_flags[@]}" "$1" | awk '
         $1 ~ /^_?(XJB_|xjb_|fatal_)/ {
             if ($2 == "U") required[$1] = 1
             if ($2 == "T") provided[$1] = 1
@@ -72,7 +61,7 @@ bb_sdk_embed_xjb() (
     fi
     extract_dir="$(mktemp -d "$(dirname "$archive")/.xjb-objects.XXXXXX")"
     trap 'rm -rf -- "$extract_dir"' EXIT
-    (cd "$extract_dir" && ar x "$lib")
+    (cd "$extract_dir" && "$sdk_ar" x "$lib")
     # xjbBox 的 Windows 归档使用 .obj，Linux 和 macOS 使用 .o。
     shopt -s nullglob
     local objects=("$extract_dir"/*.o "$extract_dir"/*.obj)
@@ -80,7 +69,7 @@ bb_sdk_embed_xjb() (
         echo "no object files in $lib" >&2
         exit 1
     fi
-    ar rs "$archive" "${objects[@]}"
+    "$sdk_ar" rs "$archive" "${objects[@]}"
 
     missing="$(bb_sdk_missing_xjb "$archive")"
     if [[ -n "$missing" ]]; then
@@ -89,34 +78,34 @@ bb_sdk_embed_xjb() (
     fi
 )
 
-write_sdk_readme() {
+bb_sdk_write_readme() {
     local kind="$1" out_dir="$2" prefix="$3"
     cat > "${out_dir}/README.md" <<README
-${product_name} SDK ${kind} (${CURRENT_VERSION})
+${BB_BUILD_NAME} SDK ${kind} (${BB_BUILD_VERSION})
 
 This directory is a closed SDK package: libbb_sdk_${kind}.a and libbb_sdk_${kind}.h.
 Public C symbols use the ${prefix}_ prefix. Copy these files independently of the
-${product_name} API service package; the service program does not load them at runtime.
+${BB_BUILD_NAME} API service package; the service program does not load them at runtime.
 README
 }
 
-write_sdk_build_info() {
+bb_sdk_write_info() {
     local kind="$1" out_dir="$2"
     cat > "${out_dir}/BUILD_INFO.txt" <<INFO
 product=bb_sdk_${kind}
-project=${product_name}
-version=${CURRENT_VERSION}
+project=${BB_BUILD_NAME}
+version=${BB_BUILD_VERSION}
 run_mode=${RUN_MODE}
 goos=${GOOS_TARGET}
 goarch=${GOARCH_TARGET}
-commit=${commit_for_info}
-commit_head=${commit_hash}
-dirty=${commit_dirty}
-build_time=${build_time}
+commit=${BB_BUILD_COMMIT}
+commit_head=${BB_BUILD_HEAD}
+dirty=${BB_BUILD_DIRTY}
+build_time=${BB_BUILD_TIME}
 INFO
 }
 
-build_one_sdk() {
+bb_sdk_build_one() {
     local kind="$1"
     local prefix="$2"
     local out_dir="${BUILD_MODE_ROOT}/bb_sdk_${kind}"
@@ -128,7 +117,7 @@ build_one_sdk() {
 
     local go_version
     go_version=$(go version | awk '{print $3}')
-    local ld_flags="-X main.mGitCommitHash=${commit_hash} -X main.mGitCommitTime=${build_time} -X main.mGoVersion=${go_version} -X main.mPackageOS=${GOOS_TARGET} -X main.mPackageTime=${build_time} -X main.mRunMode=${RUN_MODE} -s -w"
+    local ld_flags="-X main.mGitCommitHash=${BB_BUILD_HEAD} -X main.mGitCommitTime=${BB_BUILD_COMMIT_TIME} -X main.mGoVersion=${go_version} -X main.mPackageOS=${GOOS_TARGET} -X main.mPackageTime=${BB_BUILD_TIME} -X main.mRunMode=${RUN_MODE} -s -w"
 
     echo "build bb_sdk_${kind} ${GOOS_TARGET}/${GOARCH_TARGET} c-archive ${RUN_MODE}"
     if [[ -n "${CC:-}" ]]; then
@@ -148,21 +137,11 @@ build_one_sdk() {
         echo "generated header missing public ${prefix}_ symbols" >&2
         exit 1
     fi
-    write_sdk_build_info "${kind}" "${out_dir}"
-    write_sdk_readme "${kind}" "${out_dir}" "${prefix}"
+    bb_sdk_write_info "${kind}" "${out_dir}"
+    bb_sdk_write_readme "${kind}" "${out_dir}" "${prefix}"
 }
 
-function build_bb_sdk_client() {
-    build_one_sdk client BB_C
-}
-
-function build_bb_sdk_servers() {
-    build_one_sdk server BB_S
-}
-
-function build_bb_sdks() {
-    build_bb_sdk_servers
-    build_bb_sdk_client
-}
-
-build_bb_sdks
+sdk_targets="$(go run -C .. scripts/gen_pre_build_config.go -sdks)"
+while read -r kind prefix; do
+    bb_sdk_build_one "$kind" "$prefix"
+done <<< "$sdk_targets"

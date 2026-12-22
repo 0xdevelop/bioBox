@@ -2,14 +2,14 @@
 
 set -euo pipefail
 
-project_path=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-cd "${project_path}"
-ROOT="$project_path"
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+cd "$ROOT"
 source scripts/repo_src_defaults.sh
+source bb_build/build_common.sh
 
 TAG="[build]"
 
-usage() {
+bb_pack_usage() {
   cat <<'EOF'
 Usage:
   ./build.sh pack [release|test|debug] [linux_amd64|linux_arm64|both|*.yaml]
@@ -35,7 +35,7 @@ Notes:
 EOF
 }
 
-ensure_go() {
+bb_pack_ensure_go() {
   if command -v go >/dev/null 2>&1; then
     return 0
   fi
@@ -47,143 +47,17 @@ ensure_go() {
   exit 1
 }
 
-ensure_zip() {
+bb_pack_ensure_zip() {
   if ! command -v zip >/dev/null 2>&1; then
     echo "${TAG} zip not found in PATH" >&2
     exit 1
   fi
 }
 
-# --- arg parse ---
-TARGET="pack"
-RUN_MODE_ARG="release"
-ARCH_ARGS=()
-
-if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
-  usage
-  exit 0
-fi
-
-if [[ $# -gt 0 ]]; then
-  case "$1" in
-    pack)
-      shift
-      ;;
-    release|test|debug)
-      # ./build.sh release linux_arm64（release.yml 旧位置用法）→ 等同 pack
-      TARGET="pack"
-      RUN_MODE_ARG="$1"
-      shift
-      ;;
-    linux_amd64|linux_arm64|both|*.yaml|*.yml)
-      TARGET="pack"
-      ;;
-    *)
-      echo "${TAG} unknown arg: $1" >&2
-      usage >&2
-      exit 2
-      ;;
-  esac
-fi
-
-while [[ $# -gt 0 ]]; do
-  case "$1" in
-    release|test|debug)
-      RUN_MODE_ARG="$1"
-      ;;
-    linux_amd64|linux_arm64|both|*.yaml|*.yml)
-      ARCH_ARGS+=("$1")
-      ;;
-    --help|-h)
-      usage
-      exit 0
-      ;;
-    *)
-      echo "${TAG} unknown arg: $1" >&2
-      usage >&2
-      exit 2
-      ;;
-  esac
-  shift
-done
-
-case "${RUN_MODE_ARG}" in
-  release|test|debug) ;;
-  *)
-    echo "${TAG} invalid run mode: ${RUN_MODE_ARG}" >&2
-    exit 2
-    ;;
-esac
-
-ensure_go
-mkdir -p tmp
-
-resolve_config() {
-  local arg="$1"
-  case "${arg}" in
-    linux_amd64) echo "bb_build/gen_pre_build_config_linux_amd64.yaml" ;;
-    linux_arm64) echo "bb_build/gen_pre_build_config_linux_arm64.yaml" ;;
-    both)
-      echo "both"
-      ;;
-    *.yaml|*.yml)
-      [[ -f "${arg}" ]] || { echo "${TAG} config not found: ${arg}" >&2; exit 1; }
-      echo "${arg}"
-      ;;
-    *)
-      echo "${TAG} unknown config selector: ${arg}" >&2
-      exit 1
-      ;;
-  esac
-}
-
-
-# 解析 Linux 打包目标。
-GO_CONFIGS=()
-if [[ ${#ARCH_ARGS[@]} -eq 0 ]]; then
-  if [[ "${TARGET}" == "pack" || "${TARGET}" == "all" ]]; then
-    # 默认双 arch
-    GO_CONFIGS=("bb_build/gen_pre_build_config_linux_amd64.yaml" "bb_build/gen_pre_build_config_linux_arm64.yaml")
-  fi
-else
-  for a in "${ARCH_ARGS[@]}"; do
-    resolved="$(resolve_config "${a}")"
-    if [[ "${resolved}" == "both" ]]; then
-      GO_CONFIGS+=("bb_build/gen_pre_build_config_linux_amd64.yaml" "bb_build/gen_pre_build_config_linux_arm64.yaml")
-    else
-      GO_CONFIGS+=("${resolved}")
-    fi
-  done
-fi
-
-# 去重保序
-if [[ ${#GO_CONFIGS[@]} -gt 0 ]]; then
-  _dedup=()
-  for c in "${GO_CONFIGS[@]}"; do
-    _seen=0
-    for d in "${_dedup[@]:-}"; do
-      [[ "${d}" == "${c}" ]] && _seen=1 && break
-    done
-    [[ ${_seen} -eq 0 ]] && _dedup+=("${c}")
-  done
-  GO_CONFIGS=("${_dedup[@]}")
-fi
-
-load_export() {
-  local config_file="$1"
-  [[ -f "${config_file}" ]] || { echo "${TAG} missing ${config_file}; run ./scripts/gen_pre_build_config.sh all first" >&2; exit 1; }
-  local export_file="tmp/build_export_${config_file##*/}.env"
-  go run scripts/gen_pre_build_config.go -validate "${config_file}"
-  go run scripts/gen_pre_build_config.go -export "${config_file}" > "${export_file}"
-  # shellcheck disable=SC1090
-  source "${export_file}"
-}
-
 # 独立单产品包：<BUILD_MODE_ROOT>/<subdir> → <app>_linux_<arch>_<mode>_<version>.zip
 # （同一目录随后原样复制进整合包的 runtime/<subdir>）
-pack_one_product() {
-  local name="$1"
-  local up
+bb_pack_product() {
+  local name="$1" up f
   up="$(echo "${name}" | tr 'a-z-' 'A-Z_')"
   local src_var="PRODUCT_${up}_SRC" sub_var="PRODUCT_${up}_BUILD_SUBDIR" env_var="PRODUCT_${up}_ENV"
   local wrap_var="PRODUCT_${up}_WRAPPER" inst_var="PRODUCT_${up}_INSTALL" prep_var="PRODUCT_${up}_RUNTIME_PREPARE"
@@ -193,7 +67,7 @@ pack_one_product() {
   local install_sh="${!inst_var}" runtime_prepare="${!prep_var}"
   local policy="${!policy_var}" pinned_ref="${!pinned_var}" torch_hint="${!torch_var}"
 
-  src_sha=$(bb_source_gitlink "$commit_hash" "$src")
+  src_sha=$(bb_source_gitlink "$BB_BUILD_HEAD" "$src")
   bb_source_check_checkout "$src" "$src_sha"
   local out_dir="${BUILD_MODE_ROOT}/${subdir}"
   rm -rf "${out_dir}"
@@ -204,22 +78,22 @@ pack_one_product() {
   printf '%s\n' "${src_sha}" > "${out_dir}/src/SRC_SHA"
   [[ -f "${out_dir}/src/${name}/setup.py" ]] || { echo "${TAG} git archive missing setup.py for ${name}" >&2; exit 1; }
 
-  cp -f "${project_path}/bb_suites/${name}/deps.txt" "${out_dir}/deps/${name}.txt"
-  if [[ "${name}" == "pxdesign" ]]; then
-    cp -f "${project_path}/bb_suites/pxdesign/patches/pxdesign-argparse-percent.patch" "${project_path}/bb_suites/pxdesign/patches/pxdbench-json-float.patch" \
-      "${out_dir}/patches/"
-  fi
+  cp -f "${ROOT}/bb_suites/${name}/deps.txt" "${out_dir}/deps/${name}.txt"
+  local patches_var="PRODUCT_${up}_PATCHES" patch
+  for patch in ${!patches_var}; do
+    cp -f "${ROOT}/bb_suites/${name}/patches/${patch}" "${out_dir}/patches/"
+  done
 
-  local readme="${project_path}/docs/bb_upstream/package_${name}.md"
+  local readme="${ROOT}/docs/bb_upstream/package_${name}.md"
   for f in "${envf}" "${wrapper}" "${install_sh}" "${runtime_prepare}" "${readme}" \
-           "${project_path}/scripts/install_common.sh"; do
+           "${ROOT}/scripts/install_common.sh"; do
     [[ -f "${f}" ]] || { echo "${TAG} missing ${f}" >&2; exit 1; }
   done
   cp -f "${install_sh}" "${out_dir}/install_${name}.sh"
   cp -f "${wrapper}" "${out_dir}/bin/${name}-run"
   cp -f "${envf}" "${out_dir}/conf/${name}.env"
-  cp -f "${runtime_prepare}" "${project_path}/scripts/install_common.sh" \
-    "${project_path}/scripts/check_host_env.sh" "${project_path}/scripts/prepare_runtime_tools.sh" \
+  cp -f "${runtime_prepare}" "${ROOT}/scripts/install_common.sh" \
+    "${ROOT}/scripts/check_host_env.sh" "${ROOT}/scripts/prepare_runtime_tools.sh" \
     "${out_dir}/scripts/"
   cp -f "${readme}" "${out_dir}/README.md"
   chmod a+x "${out_dir}/install_${name}.sh" "${out_dir}/bin/${name}-run" "${out_dir}/scripts/"*.sh
@@ -240,128 +114,89 @@ src_sha=${src_sha}
 env_policy=${policy}
 pinned_protenix_ref=${pinned_ref}
 torch_hint=${torch_hint}
-commit=${commit_for_info}
-commit_head=${commit_hash}
-dirty=${commit_dirty}
-build_time=${build_time}
+commit=${BB_BUILD_COMMIT}
+commit_head=${BB_BUILD_HEAD}
+dirty=${BB_BUILD_DIRTY}
+build_time=${BB_BUILD_TIME}
 PBINFO
 
   local zip_name="${name}_${GOOS_TARGET}_${GOARCH_TARGET}_${RUN_MODE}_${PROJECT_VERSION}.zip"
-  local zip_path="${project_path}/${UPLOAD_TMP_DIR}/${zip_name}"
+  local zip_path="${ROOT}/${UPLOAD_TMP_DIR}/${zip_name}"
   rm -f "${zip_path}"
   ( cd "${BUILD_MODE_ROOT}" && zip -qr "${zip_path}" "${subdir}" )
   echo "${TAG} packed ${UPLOAD_TMP_DIR}/${zip_name} (src_sha=${src_sha:0:12})"
 }
 
-SERVICE_APP="bioBox"
-SERVICE_SRC="${project_path}"
-SERVICE_WEB_READY=0
-
-# 前端与 test_ui 的 dist 不进仓，go:embed 需要现场构建（每次 build.sh 只构建一次）
-ensure_service_web() {
-  [[ "${SERVICE_WEB_READY}" == "1" ]] && return 0
-  ( cd "${project_path}" && bash ./gen_test_ui.sh && bash ./gen_frontend.sh )
-  SERVICE_WEB_READY=1
-}
-
-service_cc() {
-  local host_os host_arch
-  host_os="$(go env GOHOSTOS)"
-  host_arch="$(go env GOHOSTARCH)"
-  if [[ "${host_os}" == "${GOOS_TARGET}" && "${host_arch}" == "${GOARCH_TARGET}" ]]; then
-    if [[ -n "${CC:-}" ]]; then
-      echo "${CC}"
-    elif [[ "${GOOS_TARGET}" == "linux" ]]; then
-      echo "gcc"
-    else
-      echo "cc"
-    fi
-    return 0
-  fi
-  local var="CC_${GOOS_TARGET}_${GOARCH_TARGET}" cc
-  case "${GOARCH_TARGET}" in
-    amd64) cc="${!var:-x86_64-linux-gnu-gcc}" ;;
-    arm64) cc="${!var:-aarch64-linux-gnu-gcc}" ;;
-    *) echo "${TAG} no cross compiler mapping for ${GOARCH_TARGET}" >&2; exit 1 ;;
-  esac
-  command -v "${cc}" >/dev/null 2>&1 \
-    || { echo "${TAG} cross compiler ${cc} not found for ${GOOS_TARGET}/${GOARCH_TARGET} (set ${var})" >&2; exit 1; }
-  echo "${cc}"
-}
-
-# 与 protenix_service/build.sh 相同的 ldflags；这里按目标 arch 交叉编译（SQLite 需 cgo）
-build_service_binary() {
-  local out="$1" cc go_version commit_time
-  ensure_service_web
-  cc="$(service_cc)"
+bb_pack_build_service() {
+  local out="$1" cc go_version
+  cc="$(bb_build_linux_cc "$GOARCH_TARGET")"
   go_version="$(go version | awk '{print $3}')"
-  commit_time="$(date -u -d "$(git show -s --format=%ci HEAD)" '+%Y-%m-%d_%H:%M:%S')"
-  local ld="-X main.mGitCommitHash=${commit_hash} -X main.mGitCommitTime=${commit_time} -X main.mGoVersion=${go_version} -X main.mPackageOS=Linux -X main.mPackageTime=${build_time} -X main.mRunMode=${RUN_MODE} -s -w"
-  echo "${TAG} build ${SERVICE_APP} ${GOOS_TARGET}/${GOARCH_TARGET} CC=${cc}"
-  ( cd "${SERVICE_SRC}" && CGO_ENABLED=1 GOOS="${GOOS_TARGET}" GOARCH="${GOARCH_TARGET}" CC="${cc}" \
+  local ld="-X main.mGitCommitHash=${BB_BUILD_HEAD} -X main.mGitCommitTime=${BB_BUILD_COMMIT_TIME} -X main.mGoVersion=${go_version} -X main.mPackageOS=Linux -X main.mPackageTime=${BB_BUILD_TIME} -X main.mRunMode=${RUN_MODE} -s -w"
+  echo "${TAG} build ${BB_BUILD_NAME} ${GOOS_TARGET}/${GOARCH_TARGET} CC=${cc}"
+  ( cd "${ROOT}" && CGO_ENABLED=1 GOOS="${GOOS_TARGET}" GOARCH="${GOARCH_TARGET}" CC="${cc}" \
       go build -o "${out}" -trimpath -ldflags "${ld}" . )
   chmod a+x "${out}"
 }
 
 # 一个 zip、一个 install 脚本：<bundle>/ 下为模板布局 + runtime/<app>
-pack_service_bundle() {
-  local bundle="${BUILD_MODE_ROOT}/${SERVICE_APP}"
-  [[ "${bundle}" == /* ]] || bundle="${project_path}/${bundle}"
+bb_pack_service() {
+  local bundle="${BUILD_MODE_ROOT}/${BB_BUILD_NAME}"
+  [[ "${bundle}" == /* ]] || bundle="${ROOT}/${bundle}"
   rm -rf "${bundle}"
   mkdir -p "${bundle}/conf" "${bundle}/runtime"
-  for f in "${SERVICE_SRC}/example_files/${SERVICE_APP}.service" \
-           "${SERVICE_SRC}/example_files/install_${SERVICE_APP}.sh" \
-           "${project_path}/scripts/check_host_env.sh" "${project_path}/scripts/prepare_runtime_tools.sh"; do
+  local f product up sub_var subdir
+  for f in "${ROOT}/example_files/${BB_BUILD_NAME}.service" \
+           "${ROOT}/example_files/install_${BB_BUILD_NAME}.sh" \
+           "${ROOT}/scripts/check_host_env.sh" "${ROOT}/scripts/prepare_runtime_tools.sh"; do
     [[ -f "${f}" ]] || { echo "${TAG} missing ${f}" >&2; exit 1; }
   done
-  [[ -d "${SERVICE_SRC}/example_test" ]] || { echo "${TAG} missing example_test" >&2; exit 1; }
-  build_service_binary "${bundle}/${SERVICE_APP}"
-  cp -f "${SERVICE_SRC}/example_files/${SERVICE_APP}.service" "${bundle}/"
-  cp -f "${SERVICE_SRC}/example_files/install_${SERVICE_APP}.sh" "${bundle}/install_${SERVICE_APP}.sh"
-  cp -f "${project_path}/scripts/check_host_env.sh" "${project_path}/scripts/prepare_runtime_tools.sh" "${bundle}/"
-  chmod a+x "${bundle}/install_${SERVICE_APP}.sh" "${bundle}/check_host_env.sh" "${bundle}/prepare_runtime_tools.sh"
+  [[ -d "${ROOT}/example_test" ]] || { echo "${TAG} missing example_test" >&2; exit 1; }
+  bb_pack_build_service "${bundle}/${BB_BUILD_NAME}"
+  cp -f "${ROOT}/example_files/${BB_BUILD_NAME}.service" "${bundle}/"
+  cp -f "${ROOT}/example_files/install_${BB_BUILD_NAME}.sh" "${bundle}/install_${BB_BUILD_NAME}.sh"
+  cp -f "${ROOT}/scripts/check_host_env.sh" "${ROOT}/scripts/prepare_runtime_tools.sh" "${bundle}/"
+  chmod a+x "${bundle}/install_${BB_BUILD_NAME}.sh" "${bundle}/check_host_env.sh" "${bundle}/prepare_runtime_tools.sh"
   mkdir -p "${bundle}/data" "${bundle}/conf"
   # 不把 config_example.yaml 打进包或装进 conf/config.yaml；首次启动由程序生成。
-  # 运行时材料与独立单产品包同一份（pack_one_product 已生成）
+  # 运行时材料与独立单产品包同一份（bb_pack_product 已生成）
   for product in ${PRODUCT_NAMES}; do
-    local up sub_var subdir
     up="$(echo "${product}" | tr 'a-z-' 'A-Z_')"
     sub_var="PRODUCT_${up}_BUILD_SUBDIR"
     subdir="${!sub_var}"
     cp -a "${BUILD_MODE_ROOT}/${subdir}" "${bundle}/runtime/${subdir}"
   done
-  bb_source_stage_examples "$bundle" "$commit_hash" pack
+  bb_source_stage_examples "$bundle" "$BB_BUILD_HEAD" pack
   cat > "${bundle}/BUILD_INFO.txt" <<SBINFO
-product=${SERVICE_APP}
+product=${BB_BUILD_NAME}
 project=${PROJECT_NAME}
 version=${PROJECT_VERSION}
 run_mode=${RUN_MODE}
 goos=${GOOS_TARGET}
 goarch=${GOARCH_TARGET}
 runtimes=${PRODUCT_NAMES}
-install_dir=~/.${SERVICE_APP}
-commit=${commit_for_info}
-commit_head=${commit_hash}
-dirty=${commit_dirty}
-build_time=${build_time}
+install_dir=~/.${BB_BUILD_NAME}
+commit=${BB_BUILD_COMMIT}
+commit_head=${BB_BUILD_HEAD}
+dirty=${BB_BUILD_DIRTY}
+build_time=${BB_BUILD_TIME}
 SBINFO
-  bash "${project_path}/scripts/write_update_materials.sh" "${bundle}"
-  local zip_name="${SERVICE_APP}_${GOOS_TARGET}_${GOARCH_TARGET}_${RUN_MODE}_${PROJECT_VERSION}.zip"
-  local zip_path="${project_path}/${UPLOAD_TMP_DIR}/${zip_name}"
+  bash "${ROOT}/scripts/write_update_materials.sh" "${bundle}"
+  local zip_name="${BB_BUILD_NAME}_${GOOS_TARGET}_${GOARCH_TARGET}_${RUN_MODE}_${PROJECT_VERSION}.zip"
+  local zip_path="${ROOT}/${UPLOAD_TMP_DIR}/${zip_name}"
   rm -f "${zip_path}"
-  ( cd "${BUILD_MODE_ROOT}" && zip -qr "${zip_path}" "${SERVICE_APP}" )
+  ( cd "${BUILD_MODE_ROOT}" && zip -qr "${zip_path}" "${BB_BUILD_NAME}" )
   echo "${TAG} packed ${UPLOAD_TMP_DIR}/${zip_name}"
 }
 
 # SDK 与 API 服务包分开构建、分开打包：产物在 bb_sdk_{server,client}/，不写入 bioBox/。
 # SDK 归档须由仓库根 ./build.sh pack 预先构建。本脚本只打包已有产物。
-pack_sdk_libraries() {
+bb_pack_sdks() {
   echo "${TAG} pack SDK libraries ${GOOS_TARGET}/${GOARCH_TARGET}"
   local kind subdir zip_name zip_path file
-  for kind in server client; do
+  for kind in ${SDK_NAMES}; do
     subdir="bb_sdk_${kind}"
-    zip_name="${SERVICE_APP}_sdk_${kind}_${GOOS_TARGET}_${GOARCH_TARGET}_${RUN_MODE}_${PROJECT_VERSION}.zip"
-    zip_path="${project_path}/${UPLOAD_TMP_DIR}/${zip_name}"
+    zip_name="${BB_BUILD_NAME}_sdk_${kind}_${GOOS_TARGET}_${GOARCH_TARGET}_${RUN_MODE}_${PROJECT_VERSION}.zip"
+    zip_path="${ROOT}/${UPLOAD_TMP_DIR}/${zip_name}"
     [[ -d "${BUILD_MODE_ROOT}/${subdir}" ]] || { echo "${TAG} missing ${subdir}; build SDK first via ./build.sh pack" >&2; exit 1; }
     for file in "libbb_sdk_${kind}.a" "libbb_sdk_${kind}.h" BUILD_INFO.txt README.md; do
       [[ -s "$BUILD_MODE_ROOT/$subdir/$file" ]] || { echo "$TAG missing $subdir/$file; build SDK via ./build.sh pack" >&2; exit 1; }
@@ -376,7 +211,7 @@ pack_sdk_libraries() {
 
 # 只清理当前目标架构和模式的历史 ZIP。另一个架构或模式可能正在同一轮
 # build.sh pack 中保留，不能清空整个 upload_tmp_dir。
-clean_stale_arch_mode_zips() {
+bb_pack_clean_zips() {
   local old_zip
   for old_zip in "${UPLOAD_TMP_DIR}"/*_"${GOOS_TARGET}"_"${GOARCH_TARGET}"_"${RUN_MODE}"_v*.zip; do
     [[ -e "${old_zip}" ]] || continue
@@ -384,43 +219,69 @@ clean_stale_arch_mode_zips() {
   done
 }
 
-build_pack_one() {
-  local config_file="$1"
-  load_export "${config_file}"
-  local RUN_MODE="${RUN_MODE_ARG}"
-  local BUILD_MODE_ROOT="${BUILD_ROOT}/${RUN_MODE}"
-  mkdir -p "${BUILD_MODE_ROOT}" "${UPLOAD_TMP_DIR}"
-  clean_stale_arch_mode_zips
-  echo "${TAG} project=${PROJECT_NAME} version=${PROJECT_VERSION} mode=${RUN_MODE} target=${GOOS_TARGET}/${GOARCH_TARGET}"
-  echo "${TAG} commit=${commit_for_info} build_time=${build_time}"
-  for product in ${PRODUCT_NAMES}; do
-    pack_one_product "${product}"
-  done
-  pack_service_bundle
-  pack_sdk_libraries
-  if [[ "${commit_dirty}" == "1" ]]; then
-    echo "${TAG} WARN: working tree dirty -> BUILD_INFO.commit=${commit_for_info}; commit then repack" >&2
+# 每个目标在独立子 shell 加载已校验的配置，避免串用上一目标的变量。
+bb_pack_target() (
+  local config_file="$1" mode="$2" export_file product
+  export_file="$(mktemp tmp/pack-config.XXXXXX)"
+  trap 'rm -f -- "$export_file"' EXIT
+  go run scripts/gen_pre_build_config.go -export "$config_file" > "$export_file"
+  source "$export_file"
+  if [[ "$PROJECT_NAME" != "$BB_BUILD_NAME" || "$PROJECT_VERSION" != "$BB_BUILD_VERSION" ]]; then
+    echo "$TAG $config_file project or version differs from bb_config/config.go" >&2
+    exit 1
   fi
+  RUN_MODE="$mode"
+  BUILD_MODE_ROOT="$BUILD_ROOT/$RUN_MODE"
+  mkdir -p "$BUILD_MODE_ROOT" "$UPLOAD_TMP_DIR"
+  bb_pack_clean_zips
+  echo "$TAG project=$PROJECT_NAME version=$PROJECT_VERSION mode=$RUN_MODE target=$GOOS_TARGET/$GOARCH_TARGET"
+  echo "$TAG commit=$BB_BUILD_COMMIT build_time=$BB_BUILD_TIME"
+  for product in $PRODUCT_NAMES; do
+    bb_pack_product "$product"
+  done
+  bb_pack_service
+  bb_pack_sdks
+)
+
+bb_pack_main() {
+  local mode=release arg cfg prior seen
+  local -a configs=() unique=()
+  [[ "${1:-}" != pack ]] || shift
+  for arg in "$@"; do
+    case "$arg" in
+      -h|--help) bb_pack_usage; return 0 ;;
+      release|test|debug) mode="$arg" ;;
+      linux_amd64|linux_arm64) configs+=("bb_build/gen_pre_build_config_$arg.yaml") ;;
+      both) configs+=(bb_build/gen_pre_build_config_linux_{amd64,arm64}.yaml) ;;
+      *.yaml|*.yml) configs+=("$arg") ;;
+      *) echo "$TAG unknown arg: $arg" >&2; bb_pack_usage >&2; return 2 ;;
+    esac
+  done
+  if [[ ${#configs[@]} -eq 0 ]]; then
+    configs=(bb_build/gen_pre_build_config_linux_{amd64,arm64}.yaml)
+  fi
+  for cfg in "${configs[@]}"; do
+    [[ -f "$cfg" ]] || { echo "$TAG missing config: $cfg" >&2; return 1; }
+    seen=0
+    for prior in "${unique[@]:-}"; do
+      [[ "$cfg" == "$prior" ]] && seen=1
+    done
+    [[ $seen -eq 0 ]] && unique+=("$cfg")
+  done
+  bb_pack_ensure_go
+  bb_pack_ensure_zip
+  mkdir -p tmp
+  bb_build_read_metadata "$ROOT"
+  echo "$TAG linux release pack mode=$mode"
+  ./gen_test_ui.sh
+  ./gen_frontend.sh
+  for cfg in "${unique[@]}"; do
+    bb_pack_target "$cfg" "$mode"
+  done
+  if [[ "$BB_BUILD_DIRTY" == 1 ]]; then
+    echo "$TAG WARN: working tree dirty -> BUILD_INFO.commit=$BB_BUILD_COMMIT; commit then repack" >&2
+  fi
+  echo "$TAG done linux release pack"
 }
 
-build_pack() {
-  ensure_zip
-  [[ ${#GO_CONFIGS[@]} -gt 0 ]] || GO_CONFIGS=("bb_build/gen_pre_build_config_linux_amd64.yaml" "bb_build/gen_pre_build_config_linux_arm64.yaml")
-  commit_hash="$(git rev-parse HEAD 2>/dev/null || echo unknown)"
-  build_time="$(date -u +'%Y-%m-%d_%H:%M:%S')"
-  if [[ -n "$(git status --porcelain 2>/dev/null || true)" ]]; then
-    commit_dirty=1
-    commit_for_info="${commit_hash}-dirty"
-  else
-    commit_dirty=0
-    commit_for_info="${commit_hash}"
-  fi
-  for cfg in "${GO_CONFIGS[@]}"; do
-    build_pack_one "${cfg}"
-  done
-  ls -la build/upload_tmp_dir/*_"${RUN_MODE_ARG}"_*.zip
-}
-
-echo "${TAG} linux release pack mode=${RUN_MODE_ARG}"
-build_pack
-echo "${TAG} done linux release pack"
+bb_pack_main "$@"

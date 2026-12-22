@@ -75,10 +75,13 @@ bb_test_source_reject() {
   done
 }
 (
-  mkdir -p "$WORK/consumer"/{scripts,example_test,bb_build}
+  mkdir -p "$WORK/consumer"/{scripts,example_test,bb_build,bb_config}
+  cp "$ROOT/bb_config/config.go" "$WORK/consumer/bb_config/"
+  source "$ROOT/bb_build/build_common.sh"
   cp "$ROOT"/{go.mod,go.sum} "$WORK/consumer/"
   cp "$ROOT"/scripts/{repo_src_defaults.sh,gen_pre_build_config.go,update_upstreams.sh} "$WORK/consumer/scripts/"
   cp "$ROOT"/bb_build/{pre_build_config_template,gen_pre_build_config_linux_amd64,gen_pre_build_config_linux_arm64}.yaml "$WORK/consumer/bb_build/"
+  cp "$ROOT/bb_build/config.go" "$WORK/consumer/bb_build/"
   # 现场可固定为任意标签或 SHA。临时仓库使用自己的版本候选。
   sed -E 's/^( +source_ref:).*/\1 latest/' "$ROOT/bb_build/pre_build_config_template.yaml" > "$WORK/consumer/bb_build/pre_build_config_template.yaml"
   ROOT="$WORK/consumer"
@@ -107,10 +110,19 @@ bb_test_source_reject() {
     echo latest > "$upstream/setup.py"
     bb_test_source_commit "$upstream" latest
   done
-  git add bb_build example_test
+  git add bb_build bb_config example_test go.mod go.sum scripts
   bb_test_source_commit "$ROOT" locked
   rev=$(git rev-parse HEAD)
-  mv build_srcs withheld
+  (
+    export BB_BUILD_HEAD=foreign BB_BUILD_COMMIT=foreign BB_BUILD_TIME=foreign BB_BUILD_DIRTY=1
+    bb_build_read_metadata "$ROOT"
+    [[ "$BB_BUILD_HEAD" == "$rev" && "$BB_BUILD_COMMIT" == "$rev" && "$BB_BUILD_DIRTY" == 0 &&
+       "$BB_BUILD_TIME" != foreign ]] || die 'build metadata inherited from host'
+    mv build_srcs withheld
+    bb_build_read_metadata "$ROOT"
+    [[ "$BB_BUILD_COMMIT" == "$rev-dirty" && "$BB_BUILD_DIRTY" == 1 ]] || die 'dirty checkout reported clean'
+    printf 'PASS build metadata: host overrides ignored, clean and dirty checkouts distinguished\n'
+  )
   bb_source_stage_examples "$WORK/local" "$rev" local
   grep -q '未检出' "$WORK/local/example_datas/INDEX.md" || die 'missing offline source note'
   mv withheld build_srcs

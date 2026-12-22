@@ -5,6 +5,7 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"debug/buildinfo"
 	"debug/elf"
@@ -23,7 +24,9 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"time"
 
+	"github.com/0xdevelop/bioBox/bb_build"
 	"gopkg.in/yaml.v3"
 )
 
@@ -42,7 +45,11 @@ type manifest struct {
 }
 
 var arches = []string{"amd64", "arm64"}
-var products = []string{"protenix", "pxdesign", "bioBox"}
+var bbReleaseConfig *bb_build.BuildConfig
+var bbReleaseModes = []string{"release", "test"}
+
+const bbReleasePattern = "bioBox_*.zip"
+
 var versionRE = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
 var shaRE = regexp.MustCompile(`^[a-f0-9]{40}$`)
 
@@ -54,7 +61,12 @@ func main() {
 }
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: go run scripts/gen_release_assets.go version|arch|aggregate|verify|complete|uploaded|self-test [flags]")
+		return errors.New("usage: go run scripts/gen_release_assets.go version|check-upload|arch|aggregate|verify|complete|uploaded|self-test [flags]")
+	}
+	var err error
+	bbReleaseConfig, err = bb_build.LoadBuildConfig(bb_build.BuildTemplate, false)
+	if err != nil {
+		return err
 	}
 	if args[0] == "self-test" {
 		if len(args) != 1 {
@@ -96,7 +108,7 @@ func run(args []string) error {
 			fmt.Println("[release-assets] all public asset names/sizes PASS (not a remote content re-download)")
 		}
 		return err
-	case "arch", "aggregate", "verify", "complete":
+	case "check-upload", "arch", "aggregate", "verify", "complete":
 		if !shaRE.MatchString(*commit) {
 			return errors.New("full lowercase source commit required")
 		}
@@ -104,6 +116,11 @@ func run(args []string) error {
 		return errors.New("unknown command")
 	}
 	switch args[0] {
+	case "check-upload":
+		if runtime.GOOS != "linux" || runtime.GOARCH != *arch {
+			return errors.New("check-upload requires the matching native Linux runner")
+		}
+		return bbReleaseCheckUpload(*dir, *arch, v, *commit)
 	case "arch":
 		if runtime.GOOS != "linux" || runtime.GOARCH != *arch {
 			return errors.New("arch staging requires a matching native Linux Go host")
@@ -242,9 +259,16 @@ func checkVersionCarriers(root, version string, docs bool) error {
 	return nil
 }
 
+func bbReleaseSuites() []string {
+	var names []string
+	for _, p := range bbReleaseConfig.Products {
+		names = append(names, p.Name)
+	}
+	return names
+}
 func zipNames(v, a string) []string {
-	ns := make([]string, 0, 3)
-	for _, p := range products {
+	var ns []string
+	for _, p := range append(bbReleaseSuites(), "bioBox") {
 		ns = append(ns, p+"_linux_"+a+"_release_"+v+".zip")
 	}
 	sort.Strings(ns)
@@ -262,20 +286,27 @@ func archFileNames(v string) []string {
 	return ns
 }
 
-// Public delivery is intentionally smaller than the internal six-package inventory.
+// 旧的离线 complete/verify 命令只处理 release。实际上传按单台 runner 和两种模式核对。
 func publicZipNames(v string) []string {
 	var ns []string
 	for _, a := range arches {
-		ns = append(ns, "bioBox_linux_"+a+"_release_"+v+".zip")
-		ns = append(ns, "bioBox_sdk_client_linux_"+a+"_release_"+v+".zip")
-		ns = append(ns, "bioBox_sdk_server_linux_"+a+"_release_"+v+".zip")
+		ns = append(ns, bbReleaseZipNames(a, "release", v)...)
 	}
 	sort.Strings(ns)
 	return ns
 }
 
-func sdkPublicZipName(kind, a, v string) string {
-	return "bioBox_sdk_" + kind + "_linux_" + a + "_release_" + v + ".zip"
+func bbReleaseZipNames(arch, mode, version string) []string {
+	t := bbReleaseTarget{arch: arch, mode: mode, version: version}
+	names := []string{t.zipName("bioBox")}
+	for _, sdk := range bbReleaseConfig.SDKs {
+		names = append(names, t.zipName("bioBox_sdk_"+sdk.Name))
+	}
+	return names
+}
+
+func (t bbReleaseTarget) zipName(product string) string {
+	return product + "_linux_" + t.arch + "_" + t.mode + "_" + t.version + ".zip"
 }
 
 func sdkDirName(kind string) string { return "bb_sdk_" + kind }
@@ -298,14 +329,29 @@ func freshDir(d string) error {
 	return nil
 }
 func exactFiles(d string, want []string) error {
+	return bbReleaseInventory(d, want, "")
+}
+func bbReleaseInventory(d string, want []string, pattern string) error {
+	if d == "" {
+		return errors.New("empty asset directory")
+	}
 	es, err := os.ReadDir(d)
 	if err != nil {
 		return err
 	}
 	got := make([]string, 0, len(es))
 	for _, e := range es {
+		if pattern != "" {
+			match, err := path.Match(pattern, e.Name())
+			if err != nil {
+				return err
+			}
+			if !match {
+				continue
+			}
+		}
 		if !e.Type().IsRegular() {
-			return errors.New("asset directory must contain regular files only")
+			return fmt.Errorf("%s is not a regular asset file", e.Name())
 		}
 		got = append(got, e.Name())
 	}
@@ -313,7 +359,7 @@ func exactFiles(d string, want []string) error {
 	sort.Strings(want)
 	sort.Strings(got)
 	if !reflect.DeepEqual(got, want) {
-		return errors.New("incomplete or unexpected asset inventory")
+		return fmt.Errorf("incomplete or unexpected asset inventory: expected %v, got %v", want, got)
 	}
 	return nil
 }
@@ -468,7 +514,7 @@ func inspectAssets(d string, m manifest) error {
 		a := ""
 		p := ""
 		for _, arch := range arches {
-			for _, product := range products {
+			for _, product := range append(bbReleaseSuites(), "bioBox") {
 				if x.Name == product+"_linux_"+arch+"_release_"+m.Version+".zip" {
 					a = arch
 					p = product
@@ -478,7 +524,8 @@ func inspectAssets(d string, m manifest) error {
 		if p == "" {
 			return errors.New("unexpected package name")
 		}
-		if err := inspectZip(filepath.Join(d, x.Name), p, a, m.Version, m.Commit); err != nil {
+		target := bbReleaseTarget{arch: a, mode: "release", version: m.Version, commit: m.Commit}
+		if err := target.inspectZip(filepath.Join(d, x.Name), p); err != nil {
 			return fmt.Errorf("%s: %w", x.Name, err)
 		}
 	}
@@ -502,7 +549,13 @@ func readEntry(f *zip.File, limit int64) ([]byte, error) {
 	}
 	return b, err
 }
-func checkBI(b []byte, p, a, v, c string) error {
+
+type bbReleaseTarget struct {
+	arch, mode, version, commit string
+	gitlinks                    map[string]string
+}
+
+func (t bbReleaseTarget) checkBI(b []byte, p string, extra map[string]string) error {
 	fields := map[string]string{}
 	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
 		k, val, ok := strings.Cut(line, "=")
@@ -514,14 +567,18 @@ func checkBI(b []byte, p, a, v, c string) error {
 		}
 		fields[k] = val
 	}
-	for k, want := range map[string]string{"product": p, "version": v, "goos": "linux", "goarch": a, "run_mode": "release", "commit": c, "commit_head": c, "dirty": "0"} {
-		if fields[k] != want {
-			return fmt.Errorf("BUILD_INFO mismatch: %s", k)
+	expected := map[string]string{"project": "bioBox", "product": p, "version": t.version, "goos": "linux", "goarch": t.arch, "run_mode": t.mode, "commit": t.commit, "commit_head": t.commit, "dirty": "0"}
+	for k, v := range extra {
+		expected[k] = v
+	}
+	for k, want := range expected {
+		if val, ok := fields[k]; !ok || val != want {
+			return fmt.Errorf("%s/BUILD_INFO.txt mismatch: %s expected %q, got %q", p, k, want, val)
 		}
 	}
 	return nil
 }
-func checkBinary(b []byte, a string) error {
+func checkBinary(b []byte, a, commit string) error {
 	f, err := elf.NewFile(bytes.NewReader(b))
 	if err != nil {
 		return errors.New("service binary is not ELF")
@@ -545,6 +602,9 @@ func checkBinary(b []byte, a string) error {
 	if settings["GOOS"] != "linux" || settings["GOARCH"] != a || settings["CGO_ENABLED"] != "1" {
 		return errors.New("service requires matching linux architecture and CGo build info")
 	}
+	if bi.Path != "github.com/0xdevelop/bioBox" || settings["vcs.revision"] != commit || settings["vcs.modified"] != "false" {
+		return errors.New("service Go build info must identify bioBox at the clean source commit")
+	}
 	return nil
 }
 func requiredPackageMaterials(p string) []string {
@@ -554,14 +614,17 @@ func requiredPackageMaterials(p string) []string {
 		req = append(req, root+p+".service", root+"check_host_env.sh", root+"prepare_runtime_tools.sh",
 			root+"example_datas/README.md", root+"example_datas/bbcall.sh", root+"example_datas/INDEX.md",
 			root+"UPDATE_LIST.txt", root+"UPDATE_NOTES.txt")
-		for _, suite := range []string{"protenix", "pxdesign"} {
-			for _, file := range requiredPackageMaterials(suite) {
+		for _, suite := range bbReleaseConfig.Products {
+			for _, file := range requiredPackageMaterials(suite.Name) {
 				req = append(req, root+"runtime/"+file)
+			}
+			for _, file := range suite.Patches {
+				req = append(req, root+"runtime/"+suite.Name+"/patches/"+file)
 			}
 		}
 		return req
 	}
-	return append(req, root+"bin/"+p+"-run", root+"scripts/install_common.sh", root+"scripts/check_host_env.sh",
+	return append(req, root+"README.md", root+"conf/"+p+".env", root+"bin/"+p+"-run", root+"scripts/install_common.sh", root+"scripts/check_host_env.sh",
 		root+"scripts/prepare_runtime_tools.sh", root+"scripts/prepare_runtime_"+p+".sh", root+"deps/"+p+".txt", root+"src/SRC_SHA", root+"src/"+p+"/setup.py")
 }
 
@@ -577,7 +640,7 @@ func writeSDKFixtureZip(file, kind string, info []byte, validArchive, validHeade
 	}
 	header := []byte("/* missing symbols */")
 	if validHeader {
-		header = []byte("extern int " + prefix + "Version(char **out);\n")
+		header = []byte("extern int " + prefix + "Version(char **out);\nextern void " + prefix + "Free(char *out);\n")
 	}
 	f, err := os.Create(file)
 	if err != nil {
@@ -613,86 +676,121 @@ func fixturePackageMembers(p string, info []byte) map[string][]byte {
 	return members
 }
 
-func inspectZip(file, p, a, v, c string) error {
+func bbReleaseZipMembers(z *zip.ReadCloser, product string) (map[string]*zip.File, error) {
+	members := make(map[string]*zip.File, len(z.File))
+	for _, f := range z.File {
+		n := strings.TrimSuffix(f.Name, "/")
+		if path.Clean(n) != n || strings.Contains(n, "\\") || (n != product && !strings.HasPrefix(n, product+"/")) ||
+			(!f.Mode().IsRegular() && !f.Mode().IsDir()) || (n == product && !f.Mode().IsDir()) {
+			return nil, fmt.Errorf("invalid package member %q", f.Name)
+		}
+		if members[n] != nil {
+			return nil, fmt.Errorf("duplicate package member %q", f.Name)
+		}
+		members[n] = f
+	}
+	return members, nil
+}
+
+func (t bbReleaseTarget) inspectZip(file, p string) error {
 	z, err := zip.OpenReader(file)
 	if err != nil {
 		return err
 	}
 	defer z.Close()
-	members := map[string]*zip.File{}
-	for _, f := range z.File {
-		n := strings.TrimSuffix(f.Name, "/")
-		if path.Clean(n) != n || !strings.HasPrefix(n, p+"/") && n != p {
-			return errors.New("unsafe package member path")
-		}
-		if _, ok := members[f.Name]; ok {
-			return errors.New("duplicate package member")
-		}
-		members[f.Name] = f
+	members, err := bbReleaseZipMembers(z, p)
+	if err != nil {
+		return err
 	}
 	root := p + "/"
 	bi, err := readEntry(members[root+"BUILD_INFO.txt"], 1<<20)
 	if err != nil {
 		return err
 	}
-	if err = checkBI(bi, p, a, v, c); err != nil {
+	var extra map[string]string
+	if p == "bioBox" {
+		extra = map[string]string{"runtimes": strings.Join(bbReleaseSuites(), " ")}
+	}
+	if err = t.checkBI(bi, p, extra); err != nil {
 		return err
 	}
 	if p == "bioBox" {
-		for _, runtime := range []string{"protenix", "pxdesign"} {
-			r := root + "runtime/" + runtime + "/"
-			b, e := readEntry(members[r+"BUILD_INFO.txt"], 1<<20)
-			if e != nil {
-				return e
+		if members[root+"conf/config.yaml"] != nil {
+			return errors.New("unexpected preinstalled conf/config.yaml")
+		}
+		for _, suite := range bbReleaseConfig.Products {
+			r := root + "runtime/" + suite.Name + "/"
+			src, err := readEntry(members[r+"src/SRC_SHA"], 64)
+			sha := strings.TrimSpace(string(src))
+			if err != nil || !shaRE.MatchString(sha) || (t.gitlinks != nil && sha != t.gitlinks[suite.Name]) {
+				return fmt.Errorf("%s source commit mismatch", r)
 			}
-			if e = checkBI(b, runtime, a, v, c); e != nil {
-				return e
+			b, err := readEntry(members[r+"BUILD_INFO.txt"], 1<<20)
+			if err != nil {
+				return fmt.Errorf("%sBUILD_INFO.txt: %w", r, err)
+			}
+			if err = t.checkBI(b, suite.Name, map[string]string{
+				"src_sha": sha, "source_ref": suite.SourceRef, "env_policy": suite.EnvPolicy, "pinned_protenix_ref": suite.PinnedProtenixRef,
+			}); err != nil {
+				return err
+			}
+		}
+		for name := range members {
+			if rest, ok := strings.CutPrefix(name, root+"runtime/"); ok && t.gitlinks != nil {
+				suite, _, _ := strings.Cut(rest, "/")
+				if _, known := t.gitlinks[suite]; !known {
+					return fmt.Errorf("undeclared runtime %q", suite)
+				}
 			}
 		}
 		bin, e := readEntry(members[root+p], 512<<20)
 		if e != nil {
 			return e
 		}
-		if e = checkBinary(bin, a); e != nil {
+		if e = checkBinary(bin, t.arch, t.commit); e != nil {
 			return e
 		}
 	}
 	for _, n := range requiredPackageMaterials(p) {
 		f := members[n]
-		if f == nil || f.FileInfo().IsDir() || f.UncompressedSize64 == 0 {
-			return errors.New("required nonempty package material missing")
+		if f == nil || !f.Mode().IsRegular() || f.UncompressedSize64 == 0 {
+			return fmt.Errorf("required nonempty package material missing: %s", n)
 		}
 	}
 	return nil
 }
-func inspectSDKZip(file, kind, a, v, c string) error {
-	p := sdkDirName(kind)
-	prefix := "BB_S_"
-	if kind == "client" {
-		prefix = "BB_C_"
-	}
+
+func (t bbReleaseTarget) inspectSDKZip(file string, sdk bb_build.BuildSDK, link bool) error {
+	p := sdkDirName(sdk.Name)
 	z, err := zip.OpenReader(file)
 	if err != nil {
 		return err
 	}
 	defer z.Close()
-	members := map[string]*zip.File{}
-	for _, f := range z.File {
-		n := strings.TrimSuffix(f.Name, "/")
-		if path.Clean(n) != n || !strings.HasPrefix(n, p+"/") && n != p {
-			return errors.New("unsafe package member path")
-		}
-		if _, ok := members[f.Name]; ok {
-			return errors.New("duplicate package member")
-		}
-		members[f.Name] = f
+	members, err := bbReleaseZipMembers(z, p)
+	if err != nil {
+		return err
 	}
 	root := p + "/"
+	delete(members, p)
+	files := []string{"BUILD_INFO.txt", "README.md", "lib" + p + ".a", "lib" + p + ".h"}
+	for _, n := range files {
+		f := members[root+n]
+		if f == nil || !f.Mode().IsRegular() || f.UncompressedSize64 == 0 {
+			return fmt.Errorf("missing or empty SDK file %s%s", root, n)
+		}
+	}
+	if len(members) != len(files) {
+		return errors.New("unexpected SDK package member")
+	}
+	if _, err = readEntry(members[root+"README.md"], 1<<20); err != nil {
+		return err
+	}
 	bi, err := readEntry(members[root+"BUILD_INFO.txt"], 1<<20)
 	if err != nil {
 		return err
 	}
-	if err = checkBI(bi, p, a, v, c); err != nil {
+	if err = t.checkBI(bi, p, nil); err != nil {
 		return err
 	}
 	archive, err := readEntry(members[root+"lib"+p+".a"], 512<<20)
@@ -706,24 +804,77 @@ func inspectSDKZip(file, kind, a, v, c string) error {
 	if err != nil {
 		return err
 	}
-	if !bytes.Contains(header, []byte(prefix)) {
-		return errors.New("SDK header missing public symbols")
+	if !bytes.Contains(header, []byte(sdk.Prefix+"_Version")) || !bytes.Contains(header, []byte(sdk.Prefix+"_Free")) {
+		return fmt.Errorf("SDK header missing %s version or free function", sdk.Prefix)
 	}
-	allowed := map[string]bool{
-		root + "BUILD_INFO.txt": true,
-		root + "lib" + p + ".a": true,
-		root + "lib" + p + ".h": true,
-		root + "README.md":      true,
-		p + "/":                 true,
-		p:                       true,
+	if link {
+		return bbReleaseLinkSDK(sdk, t.version, archive, header)
 	}
-	for name, f := range members {
-		key := name
-		if f.FileInfo().IsDir() {
-			continue
+	return nil
+}
+
+// 编译器仅从临时目录读取本次 ZIP 的头文件和归档。探针只调用版本和释放函数。
+func bbReleaseLinkSDK(sdk bb_build.BuildSDK, version string, archive, header []byte) error {
+	dir, err := os.MkdirTemp("tmp", "sdk-link-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	base := "lib" + sdkDirName(sdk.Name)
+	if err = os.WriteFile(filepath.Join(dir, base+".a"), archive, 0600); err != nil {
+		return err
+	}
+	if err = os.WriteFile(filepath.Join(dir, base+".h"), header, 0600); err != nil {
+		return err
+	}
+	source := fmt.Sprintf(`#include <stdio.h>
+#include "%[1]s.h"
+int main(void) {
+    char *version = NULL;
+    if (%[2]s_Version(&version) != 0 || !version) return 1;
+    puts(version);
+    %[2]s_Free(version);
+    return 0;
+}
+`, base, sdk.Prefix)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	cc := exec.CommandContext(ctx, "gcc", "-Werror", "-x", "c", "-", "-x", "none", base+".a", "-pthread", "-lm", "-ldl", "-o", "check")
+	cc.Dir, cc.Stdin, cc.Stderr = dir, strings.NewReader(source), os.Stderr
+	if err := cc.Run(); err != nil {
+		return fmt.Errorf("standalone C link: %w", err)
+	}
+	probe := exec.CommandContext(ctx, "./check")
+	probe.Dir, probe.Stderr = dir, os.Stderr
+	out, err := probe.Output()
+	if err != nil {
+		return fmt.Errorf("SDK version call: %w", err)
+	}
+	if string(out) != version+"\n" {
+		return fmt.Errorf("SDK version mismatch: expected %s, got %q", version, out)
+	}
+	return nil
+}
+
+func (t bbReleaseTarget) inspectPackages(dir string, native bool) error {
+	service := filepath.Join(dir, t.zipName("bioBox"))
+	if err := t.inspectZip(service, "bioBox"); err != nil {
+		return fmt.Errorf("%s: %w", service, err)
+	}
+	if native {
+		cmd := exec.Command("bash", "scripts/check_bundle_resources.sh", service)
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		if err := cmd.Run(); err != nil {
+			return fmt.Errorf("%s: %w", service, err)
 		}
-		if !allowed[key] {
-			return errors.New("unexpected SDK package member")
+	}
+	for _, sdk := range bbReleaseConfig.SDKs {
+		file := filepath.Join(dir, t.zipName("bioBox_sdk_"+sdk.Name))
+		if err := t.inspectSDKZip(file, sdk, native); err != nil {
+			return fmt.Errorf("%s: %w", file, err)
+		}
+		if native {
+			fmt.Printf("[release-assets] %s standalone C link + version %s PASS\n", file, t.version)
 		}
 	}
 	return nil
@@ -731,15 +882,54 @@ func inspectSDKZip(file, kind, a, v, c string) error {
 
 func inspectPublicZips(d, v, c string) error {
 	for _, a := range arches {
-		if err := inspectZip(filepath.Join(d, "bioBox_linux_"+a+"_release_"+v+".zip"), "bioBox", a, v, c); err != nil {
+		t := bbReleaseTarget{arch: a, mode: "release", version: v, commit: c}
+		if err := t.inspectPackages(d, false); err != nil {
 			return err
 		}
-		for _, kind := range []string{"server", "client"} {
-			if err := inspectSDKZip(filepath.Join(d, sdkPublicZipName(kind, a, v)), kind, a, v, c); err != nil {
-				return err
-			}
+	}
+	return nil
+}
+
+func bbReleaseUploadNames(arch, version string) []string {
+	var names []string
+	for _, mode := range bbReleaseModes {
+		names = append(names, bbReleaseZipNames(arch, mode, version)...)
+	}
+	return names
+}
+
+func bbReleaseCheckUpload(dir, arch, version, commit string) error {
+	cfg, err := bb_build.LoadBuildConfig("bb_build/gen_pre_build_config_linux_"+arch+".yaml", true)
+	if err != nil {
+		return err
+	}
+	if cfg.Target.Goarch != arch || cfg.Project != bbReleaseConfig.Project ||
+		!reflect.DeepEqual(cfg.SDKs, bbReleaseConfig.SDKs) || !reflect.DeepEqual(cfg.Products, bbReleaseConfig.Products) {
+		return fmt.Errorf("linux/%s: delivery config differs from template", arch)
+	}
+	names := bbReleaseUploadNames(arch, version)
+	if err := bbReleaseInventory(dir, names, bbReleasePattern); err != nil {
+		return err
+	}
+	links := map[string]string{}
+	for _, p := range bbReleaseConfig.Products {
+		out, err := exec.Command("git", "ls-tree", commit, "--", p.SrcPath).Output()
+		fields := strings.Fields(string(out))
+		if err != nil || len(fields) != 4 || fields[0] != "160000" || fields[1] != "commit" || fields[3] != p.SrcPath {
+			return fmt.Errorf("missing submodule at %s:%s", commit, p.SrcPath)
+		}
+		links[p.Name] = fields[2]
+	}
+	if err := os.MkdirAll("tmp", 0755); err != nil {
+		return err
+	}
+	for _, mode := range bbReleaseModes {
+		t := bbReleaseTarget{arch: arch, mode: mode, version: version, commit: commit, gitlinks: links}
+		if err := t.inspectPackages(dir, true); err != nil {
+			return err
 		}
 	}
+	fmt.Printf("[release-assets] linux/%s: %d upload ZIPs verified at %s\n", arch, len(names), commit)
 	return nil
 }
 
@@ -844,8 +1034,10 @@ func selfTest() error {
 	}
 	v := "v0.0.1"
 	c := strings.Repeat("a", 40)
+	target := bbReleaseTarget{arch: "arm64", mode: "release", version: v, commit: c}
+	server := bb_build.BuildSDK{Name: "server", Prefix: "BB_S"}
 	bi := func(p, a string) []byte {
-		return []byte(fmt.Sprintf("product=%s\nversion=%s\ngoos=linux\ngoarch=%s\nrun_mode=release\ncommit=%s\ncommit_head=%s\ndirty=0\n", p, v, a, c, c))
+		return []byte(fmt.Sprintf("project=bioBox\nproduct=%s\nversion=%s\ngoos=linux\ngoarch=%s\nrun_mode=release\ncommit=%s\ncommit_head=%s\ndirty=0\n", p, v, a, c, c))
 	}
 	for _, tc := range []struct {
 		name, old, new string
@@ -859,27 +1051,65 @@ func selfTest() error {
 		if tc.old != "" {
 			b = []byte(strings.ReplaceAll(string(b), tc.old, tc.new))
 		}
-		if err = assert("BUILD_INFO/"+tc.name, (checkBI(b, "protenix", "arm64", v, c) == nil) == tc.valid); err != nil {
+		if err = assert("BUILD_INFO/"+tc.name, (target.checkBI(b, "protenix", nil) == nil) == tc.valid); err != nil {
 			return err
 		}
 	}
-	if err = assert("BUILD_INFO/duplicate", checkBI(append(bi("protenix", "arm64"), []byte("dirty=0\n")...), "protenix", "arm64", v, c) != nil); err != nil {
+	if err = assert("BUILD_INFO/duplicate", target.checkBI(append(bi("protenix", "arm64"), []byte("dirty=0\n")...), "protenix", nil) != nil); err != nil {
 		return err
 	}
 	sdkZip := filepath.Join(root, "sdk-server-arm64.zip")
 	must(writeSDKFixtureZip(sdkZip, "server", bi("bb_sdk_server", "arm64"), true, true))
-	if err = assert("sdk/valid-archive", inspectSDKZip(sdkZip, "server", "arm64", v, c) == nil); err != nil {
+	if err = assert("sdk/valid-archive", target.inspectSDKZip(sdkZip, server, false) == nil); err != nil {
 		return err
 	}
 	badHdr := filepath.Join(root, "sdk-server-bad-header.zip")
 	must(writeSDKFixtureZip(badHdr, "server", bi("bb_sdk_server", "arm64"), true, false))
-	if err = assert("sdk/missing-symbols", inspectSDKZip(badHdr, "server", "arm64", v, c) != nil); err != nil {
+	if err = assert("sdk/missing-symbols", target.inspectSDKZip(badHdr, server, false) != nil); err != nil {
 		return err
 	}
 	badAr := filepath.Join(root, "sdk-server-bad-archive.zip")
 	must(writeSDKFixtureZip(badAr, "server", bi("bb_sdk_server", "arm64"), false, true))
-	if err = assert("sdk/not-static-archive", inspectSDKZip(badAr, "server", "arm64", v, c) != nil); err != nil {
+	if err = assert("sdk/not-static-archive", target.inspectSDKZip(badAr, server, false) != nil); err != nil {
 		return err
+	}
+	testTarget := target
+	testTarget.mode = "test"
+	if err = assert("sdk/release-in-test", testTarget.inspectSDKZip(sdkZip, server, false) != nil); err != nil {
+		return err
+	}
+	testInfo := bytes.Replace(bi("bb_sdk_server", "arm64"), []byte("run_mode=release"), []byte("run_mode=test"), 1)
+	must(writeSDKFixtureZip(sdkZip, "server", testInfo, true, true))
+	if err = assert("sdk/test-mode", testTarget.inspectSDKZip(sdkZip, server, false) == nil); err != nil {
+		return err
+	}
+	// 和 Actions 同一条通配符。独立套件 ZIP 不参与上传，其他匹配项必须逐个核对。
+	for _, arch := range arches {
+		dir := filepath.Join(root, "upload-"+arch)
+		must(os.Mkdir(dir, 0755))
+		want := bbReleaseUploadNames(arch, v)
+		for _, mode := range []string{"release", "test"} {
+			suffix := "_linux_" + arch + "_" + mode + "_" + v + ".zip"
+			for _, product := range append(bbReleaseSuites(), "bioBox") {
+				must(os.WriteFile(filepath.Join(dir, product+suffix), []byte("fixture"), 0644))
+			}
+			for _, sdk := range bbReleaseConfig.SDKs {
+				must(os.WriteFile(filepath.Join(dir, "bioBox_sdk_"+sdk.Name+suffix), []byte("fixture"), 0644))
+			}
+		}
+		if err = assert("upload/"+arch+"/exact", bbReleaseInventory(dir, want, bbReleasePattern) == nil); err != nil {
+			return err
+		}
+		stale := filepath.Join(dir, "bioBox_old.zip")
+		must(os.WriteFile(stale, []byte("fixture"), 0644))
+		if err = assert("upload/"+arch+"/stale", bbReleaseInventory(dir, want, bbReleasePattern) != nil); err != nil {
+			return err
+		}
+		must(os.Remove(stale))
+		must(os.Remove(filepath.Join(dir, "bioBox_sdk_client_linux_"+arch+"_test_"+v+".zip")))
+		if err = assert("upload/"+arch+"/missing-test-sdk", bbReleaseInventory(dir, want, bbReleasePattern) != nil); err != nil {
+			return err
+		}
 	}
 
 	for _, tc := range []struct {
@@ -922,7 +1152,7 @@ func selfTest() error {
 		must(writeSums(d, archSums(a), append(zipNames(v, a), archManifest(a))))
 	}
 	m, e := collected(d, v, c)
-	if err = assert("manifest/complete-fixture", e == nil && len(m.Assets) == 6); err != nil {
+	if err = assert("manifest/complete-fixture", e == nil && len(m.Assets) == len(arches)*(1+len(bbReleaseConfig.Products))); err != nil {
 		return err
 	}
 	if err = assert("package/fake-six-packages-rejected", inspectAssets(d, m) != nil); err != nil {
@@ -990,7 +1220,7 @@ func selfTest() error {
 		return err
 	}
 	wantPublic := append(publicZipNames(v), "SHA256SUMS")
-	if err = assert("complete/release-only-inventory", reflect.DeepEqual(completeNames(v), wantPublic) && len(publicZipNames(v)) == 6); err != nil {
+	if err = assert("complete/release-only-inventory", reflect.DeepEqual(completeNames(v), wantPublic) && len(publicZipNames(v)) == len(arches)*(1+len(bbReleaseConfig.SDKs))); err != nil {
 		return err
 	}
 	sums, sumErr := os.ReadFile(filepath.Join(d, "SHA256SUMS"))
@@ -1099,12 +1329,12 @@ func selfTest() error {
 		}
 		must(w.Close())
 		must(f.Close())
-		e = inspectZip(zipPath, "protenix", "arm64", v, c)
+		e = target.inspectZip(zipPath, "protenix")
 		if err = assert("zip/"+tc, (e == nil) == (tc == "complete")); err != nil {
 			return err
 		}
 	}
-	if err = assert("binary/non-ELF-rejected", checkBinary([]byte("fixture"), "arm64") != nil); err != nil {
+	if err = assert("binary/non-ELF-rejected", checkBinary([]byte("fixture"), "arm64", c) != nil); err != nil {
 		return err
 	}
 	self, e := os.Executable()
@@ -1117,7 +1347,7 @@ func selfTest() error {
 		if runtime.GOARCH == "arm64" {
 			wrong = "amd64"
 		}
-		if err = assert("binary/wrong-ELF-arch-rejected", checkBinary(binary, wrong) != nil); err != nil {
+		if err = assert("binary/wrong-ELF-arch-rejected", checkBinary(binary, wrong, c) != nil); err != nil {
 			return err
 		}
 	}
@@ -1129,13 +1359,16 @@ func selfTest() error {
 		return err
 	}
 	checks++
-	for _, script := range []string{
-		"git_tag.sh", "build.sh", "prepare_runtime.sh", "bb_binarys/build_bb_binarys.sh",
-		"scripts/linux_release_pack.sh", "scripts/check_native_build.sh", "scripts/gen_pre_build_config.sh",
+	scripts := []string{
+		"git_tag.sh", "build.sh", "bb_build/build_common.sh", "prepare_runtime.sh", "bb_binarys/build_bb_binarys.sh",
+		"scripts/linux_release_pack.sh", "scripts/check_native_build.sh", "scripts/gen_pre_build_config.sh", "scripts/check_bundle_resources.sh",
 		"scripts/repo_src_defaults.sh", "scripts/update_upstreams.sh",
 		"scripts/check_host_env.sh", "scripts/prepare_runtime_tools.sh", "scripts/install_common.sh",
-		"scripts/suites/protenix/prepare_runtime_protenix.sh", "scripts/suites/pxdesign/prepare_runtime_pxdesign.sh",
-	} {
+	}
+	for _, p := range bbReleaseConfig.Products {
+		scripts = append(scripts, p.RuntimePrepareScript)
+	}
+	for _, script := range scripts {
 		if e := exec.Command("bash", "-n", script).Run(); e != nil {
 			return fmt.Errorf("shell syntax: %s", script)
 		}
@@ -1233,7 +1466,7 @@ func checkWorkflow() error {
 		return errors.New("workflow push trigger must match template tags-only (no branch candidate trigger)")
 	}
 	const bbReleaseUploadAction = "0xdevelop/actions_upload_file_to_release_assets@"
-	const bbReleaseUploadPath = "./build/upload_tmp_dir/bioBox_*.zip"
+	const bbReleaseUploadPath = "./build/upload_tmp_dir/" + bbReleasePattern
 	forbiddenRuns := []string{
 		"gen_release_assets.go self-test", "./build.sh test",
 		"collect_public_release_assets.sh", "gen_release_assets.go complete",
@@ -1284,11 +1517,11 @@ func checkWorkflow() error {
 				// 兼容 Build 里用反斜杠续行的 && 命令链。
 				line = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(line, "&&"), `\`))
 				pack := strings.HasPrefix(line, "bash ./build.sh pack ")
-				if !pack && !strings.HasPrefix(line, "bash scripts/check_bundle_resources.sh ") {
+				if !pack && !strings.HasPrefix(line, "go run scripts/gen_release_assets.go check-upload ") {
 					continue
 				}
 				if name != "Build" || s.If != "" || s.Env["TARGET_ARCH"] != "${{ matrix.arch }}" || (pack && s.Env["FORCE_PACK"] != "1") {
-					return errors.New("each Build runner must force both packs and check its own release bundle")
+					return errors.New("each Build runner must force both packs and check its own upload ZIPs")
 				}
 				buildSteps = append(buildSteps, line)
 			}
@@ -1301,10 +1534,10 @@ func checkWorkflow() error {
 		"actions/setup-go",
 		`bash ./build.sh pack release "linux_$TARGET_ARCH"`,
 		`bash ./build.sh pack test "linux_$TARGET_ARCH"`,
-		`bash scripts/check_bundle_resources.sh "build/upload_tmp_dir/bioBox_linux_${TARGET_ARCH}_release_${version}.zip"`,
+		`go run scripts/gen_release_assets.go check-upload --dir ./build/upload_tmp_dir --arch "$TARGET_ARCH" --commit "$(git rev-parse HEAD)"`,
 		"Upload to Assets",
 	}) {
-		return fmt.Errorf("Build must set up Go, pack release then test, smoke the release bundle and upload once, got %q", buildSteps)
+		return fmt.Errorf("Build must set up Go, pack release then test, check the upload ZIPs and upload once, got %q", buildSteps)
 	}
 	text := string(b)
 	for _, required := range []string{

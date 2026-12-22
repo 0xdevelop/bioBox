@@ -41,7 +41,7 @@ debug / test / release 读哪份配置、默认端口、test_ui，以及 GoLand 
 - `bb_storage/` — 唯一存储入口
 - `bb_test_ui/` — 多协议 API 调试台
 - `bb_binarys/` — SDK server/client 的 C 归档；[详情](docs/dev/build.md#sdk)
-- `bb_build/` — 预构建配置模板与双架构固化清单；[详情](docs/dev/build.md)
+- `bb_build/` — 交付清单、配置校验和构建共用函数，[详情](docs/dev/build.md#脚本与生成器)
 - `bb_suites/` — Protenix / PXDesign 包装、依赖与安装脚本；[详情](docs/dev/suites.md)
 - `build_srcs/` — 主仓用 gitlink 锁定的上游子模块，[版本选择](docs/dev/build.md#上游版本选择)
 - `build.sh` / `git_tag.sh` / `gen_*.sh` — 构建、发版与生成入口；[详情](docs/dev/build.md)
@@ -61,7 +61,7 @@ debug / test / release 读哪份配置、默认端口、test_ui，以及 GoLand 
 
 当前正式版是 [v0.0.17](https://github.com/0xdevelop/bioBox/releases/tag/v0.0.17)。公开 Release 附件是 **12 个** `bioBox_*.zip`：API 整合包、SDK server、SDK client，各有 release / test，再乘 linux amd64 / arm64。没有总 `SHA256SUMS`。打包过程仍会生成独立的 `protenix_*` / `pxdesign_*` zip，但不作为公开 Release 附件。
 
-发版由无参 `./git_tag.sh` 触发。[Release 工作流](.github/workflows/release.yml) 的两台原生 runner 各自依次执行 `pack release` 和 `pack test`，检查实际 release 整合包后各上传一次 `./build/upload_tmp_dir/bioBox_*.zip`。详见 [发版工作流](docs/dev/build.md#发版工作流)。[历史验收记录](docs/bb_build/) 只对应当时的版本。
+发版由无参 `./git_tag.sh` 触发。[Release 工作流](.github/workflows/release.yml) 的两台原生 runner 各自依次执行 `pack release` 和 `pack test`，核对本架构的全部待上传 ZIP，检查两个整合包并逐个独立链接 C SDK。通过后每台一次上传 `./build/upload_tmp_dir/bioBox_*.zip`。详见 [发版工作流](docs/dev/build.md#发版工作流)。[历史验收记录](docs/bb_build/) 只对应当时的版本。
 
 ## 其它说明
 

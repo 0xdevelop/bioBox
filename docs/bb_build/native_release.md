@@ -19,7 +19,7 @@ CI 使用 `go.mod` 指定的 Go 版本，构建工具包括 gcc/build-essential�
 
 1. 校验原生构建环境和版本，从模板生成两份架构配置。
 2. 设置 `FORCE_PACK=1`，依次执行 `./build.sh pack release "linux_$TARGET_ARCH"` 和 `./build.sh pack test "linux_$TARGET_ARCH"`。
-3. 用 `scripts/check_bundle_resources.sh` 对本架构的 `build/upload_tmp_dir/bioBox_linux_<arch>_release_<version>.zip` 做[上传前的整合包检查](#上传前的整合包检查)。
+3. 用 `gen_release_assets.go check-upload` 对本架构的公开附件做[上传前检查](#上传前检查)。
 4. 通过后，`Upload to Assets` 一次上传 `./build/upload_tmp_dir/bioBox_*.zip` 到 GitHub Release。
 
 Linux `pack` 遇到子模块未检出或 HEAD 与 gitlink 不符时拒绝打包。已发布的 `v0.0.14` 不含以下 [示例交付调整](../dev/build.md#包内示例)。
@@ -37,9 +37,24 @@ bioBox_sdk_client_linux_<arch>_<mode>_<version>.zip
 
 每个 runner 上传 6 个 ZIP，两个架构合计 12 个。独立 `protenix_*`、`pxdesign_*` ZIP 留在打包目录，不公开上传。工作流不上传总 `SHA256SUMS`，不经 Actions artifacts 中转，也不回拉附件二次上传。
 
+## 上传前检查
+
+在 Linux 原生构建机完成两种模式打包后，从仓库根目录运行同一条检查命令。
+
+```bash
+go run scripts/gen_release_assets.go check-upload --dir ./build/upload_tmp_dir --arch "$(go env GOHOSTARCH)" --commit "$(git rev-parse HEAD)"
+```
+
+检查只读待上传目录，临时文件放在仓库 `tmp/`。任一项失败即阻止当前 runner 上传。
+
+- 以 [交付配置](../dev/build.md#交付归属与扩展) 推导公开文件名，对照 `bioBox_*.zip` 的实际匹配项。缺包、旧包混入、错误架构或符号链接都不通过。独立套件包不参与这次匹配。
+- 每份 ZIP 核对 `BUILD_INFO.txt` 的项目、产品、版本、运行模式、系统、架构、完整提交和干净构建标记。
+- 整合包核对主程序的 ELF 架构和 Go 构建信息中的完整提交及工作区状态，再运行包内程序的 `version` 命令复核版本、运行模式和提交短号。逐项核对套件清单、构建信息与补丁。套件的 `src/SRC_SHA` 必须与主仓该次提交的 gitlink 一致。
+- 每份 C SDK 从 ZIP 取出自己的 `.a` 和 `.h`，在独立临时目录用系统编译器链接最小 C 程序。程序调用对应的 `Version` 和 `Free`，核对返回版本。无须启动服务或连接外部 API。
+
 ## 上传前的整合包检查
 
-每个 runner 只对本架构的 release 整合包运行这项检查。脚本解压到临时目录，核对示例索引、文件和脚本权限，并确认包内未预置 `conf/config.yaml`。状态查询使用解压出的主程序，忽略宿主的 `BIOBOX_PREFIX`、`PROTENIX_ENV_FILE` 和 `PXDESIGN_ENV_FILE`。
+`check-upload` 分别对 release 和 test 整合包调用 `scripts/check_bundle_resources.sh`。脚本解压到临时目录，核对示例索引、文件和脚本权限，并确认包内未预置 `conf/config.yaml`。状态查询使用解压出的主程序，按套件的 `check_set` 逐个检查，忽略宿主的 `BIOBOX_PREFIX` 和各套件的 `*_ENV_FILE`。
 
 在新解压、缺少资源且默认关闭下载的条件下，对同一个集合核对两次输出。
 

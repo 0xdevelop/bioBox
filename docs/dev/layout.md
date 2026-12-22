@@ -54,7 +54,7 @@ git ls-tree --full-tree -rt HEAD | awk -F '\t' '{
 | `bb_storage/` | 唯一存储入口，业务经 `GormDB` / `GormAutoMigrate` |
 | `bb_test_ui/` | 多协议调试台入口在 `web/src/index.ts`，任务流页面在 `flow_debug.html`。`GET /docs_api` 是对外文档的唯一渲染页 |
 | `bb_binarys/` | SDK server/client 的 C 归档入口，构建规则见 [build.md](build.md#sdk) |
-| `bb_build/` | 预构建模板与两份 Linux 架构配置，见 [上游版本选择](build.md#上游版本选择) |
+| `bb_build/` | 预构建模板、两份 Linux 架构配置、配置校验与构建共用函数，见 [交付归属与扩展](build.md#交付归属与扩展) 和 [脚本与生成器](build.md#脚本与生成器) |
 | `bb_suites/` | 主仓维护的套件启动脚本、依赖清单、安装脚本和 PXDesign 补丁，见 [计算套件](suites.md) |
 | `build_srcs/` | `protenix`、`pxdesign` 子模块，构建版本由主仓 gitlink 锁定 |
 | `scripts/` | 根目录 `build.sh` 调用这里的[打包脚本](build.md#脚本与生成器)，`prepare_runtime.sh` 单独调用[开发环境准备脚本](build.md#开发环境准备) |
