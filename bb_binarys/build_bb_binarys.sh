@@ -43,7 +43,12 @@ fi
 
 # Darwin 的 C 符号多一个前导下划线。归档内不同对象之间的引用由已有定义满足。
 bb_sdk_missing_xjb() {
-    nm -P "$1" | awk '
+    local nm_flags=(-P)
+    # 部分 cgo 对象没有符号。只关闭这项提示，保留归档读取错误。
+    if nm --help 2>&1 | grep -q -- '--quiet'; then
+        nm_flags+=(--quiet)
+    fi
+    nm "${nm_flags[@]}" "$1" | awk '
         $1 ~ /^_?(XJB_|xjb_|fatal_)/ {
             if ($2 == "U") required[$1] = 1
             if ($2 == "T") provided[$1] = 1
@@ -60,7 +65,7 @@ bb_sdk_embed_xjb() (
 
     lib="$(CGO_ENABLED=1 GOOS="$GOOS_TARGET" GOARCH="$GOARCH_TARGET" \
         go list -C .. -deps -f '{{range .CgoLDFLAGS}}{{println .}}{{end}}' "$pkg" |
-        awk -F/ '$NF ~ /^libxjb(_[[:alnum:]_]+)?[.]a$/')"
+        awk -F'[/\\\\]' '$NF ~ /^libxjb(_[[:alnum:]_]+)?[.]a$/')"
     if [[ ! -s "$lib" ]]; then
         echo "missing xjbBox static library for $pkg ($GOOS_TARGET/$GOARCH_TARGET): $lib" >&2
         exit 1
@@ -68,7 +73,14 @@ bb_sdk_embed_xjb() (
     extract_dir="$(mktemp -d "$(dirname "$archive")/.xjb-objects.XXXXXX")"
     trap 'rm -rf -- "$extract_dir"' EXIT
     (cd "$extract_dir" && ar x "$lib")
-    ar rs "$archive" "$extract_dir"/*.o
+    # xjbBox 的 Windows 归档使用 .obj，Linux 和 macOS 使用 .o。
+    shopt -s nullglob
+    local objects=("$extract_dir"/*.o "$extract_dir"/*.obj)
+    if [[ ${#objects[@]} -eq 0 ]]; then
+        echo "no object files in $lib" >&2
+        exit 1
+    fi
+    ar rs "$archive" "${objects[@]}"
 
     missing="$(bb_sdk_missing_xjb "$archive")"
     if [[ -n "$missing" ]]; then
