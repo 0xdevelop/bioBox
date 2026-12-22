@@ -12,7 +12,7 @@ import (
 	"github.com/0xdevelop/bioBox/bb_api/bb_api_config"
 	"github.com/0xdevelop/bioBox/bb_api/bb_api_jsonRPC/bb_api_config_jsonRPC"
 	"github.com/0xdevelop/bioBox/bb_api/bb_api_jsonRPC/bb_api_jsonRPC_handler"
-	"github.com/george012/gtbox/gtbox_log"
+	"github.com/0xdevelop/xjbBox/xjb_log"
 	"github.com/gorilla/mux"
 )
 
@@ -22,11 +22,11 @@ func StartAPIServiceWithJsonRPC(apiCfgJsonRPC *bb_api_config_jsonRPC.APIConfigJs
 	bb_api_config_jsonRPC.CurrentAPICfgJsonRPC = apiCfgJsonRPC
 
 	if apiCfgJsonRPC.Port < 1 || apiCfgJsonRPC.Port > 65535 {
-		gtbox_log.LogErrorf("api port must be between 1 and 65535")
+		xjb_log.LogErrorf("api port must be between 1 and 65535")
 		return
 	}
 	if apiCfgJsonRPC.BindAddress == "" {
-		gtbox_log.LogErrorf("api_cfg.api_cfg_jsonRPC.bind_address is required")
+		xjb_log.LogErrorf("api_cfg.api_cfg_jsonRPC.bind_address is required")
 		return
 	}
 
@@ -52,9 +52,9 @@ func StartAPIServiceWithJsonRPC(apiCfgJsonRPC *bb_api_config_jsonRPC.APIConfigJs
 		is_pub_serving = true
 	}
 	go func() {
-		gtbox_log.LogInfof("API server Run On  [http://%s] Remote On[http://%s] Pub Serving [%v]", addr_show, net.JoinHostPort(bb_api_config.LatestActiveIPWithLocal, strconv.Itoa(apiCfgJsonRPC.Port)), is_pub_serving)
+		xjb_log.LogInfof("API server Run On  [http://%s] Remote On[http://%s] Pub Serving [%v]", addr_show, net.JoinHostPort(bb_api_config.LatestActiveIPWithLocal, strconv.Itoa(apiCfgJsonRPC.Port)), is_pub_serving)
 		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			gtbox_log.LogErrorf("Failed to start HTTP server: %v\n", err)
+			xjb_log.LogErrorf("Failed to start HTTP server: %v\n", err)
 		}
 	}()
 
@@ -62,17 +62,17 @@ func StartAPIServiceWithJsonRPC(apiCfgJsonRPC *bb_api_config_jsonRPC.APIConfigJs
 
 func StopApiServiceWithJsonRPC() {
 	if httpServer == nil {
-		gtbox_log.LogInfof("API server is not running")
+		xjb_log.LogInfof("API server is not running")
 		return
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	gtbox_log.LogInfof("Shutting down API server...")
+	xjb_log.LogInfof("Shutting down API server...")
 	if err := httpServer.Shutdown(ctx); err != nil {
-		gtbox_log.LogErrorf("Error shutting down API server: %v\n", err)
+		xjb_log.LogErrorf("Error shutting down API server: %v\n", err)
 	} else {
-		gtbox_log.LogInfof("API server stopped successfully")
+		xjb_log.LogInfof("API server stopped successfully")
 	}
 }

@@ -18,9 +18,9 @@ import (
 	"github.com/0xdevelop/bioBox/bb_policy"
 	"github.com/0xdevelop/bioBox/bb_storage"
 	"github.com/0xdevelop/bioBox/bb_test_ui"
-	"github.com/george012/gtbox"
-	"github.com/george012/gtbox/gtbox_cmd"
-	"github.com/george012/gtbox/gtbox_log"
+	"github.com/0xdevelop/xjbBox"
+	"github.com/0xdevelop/xjbBox/xjb_cmd"
+	"github.com/0xdevelop/xjbBox/xjb_log"
 )
 
 var (
@@ -33,16 +33,16 @@ var (
 )
 
 func setupApp() {
-	runMode := gtbox.RunModeDebug
+	runMode := xjbBox.RunModeDebug
 	switch mRunMode {
 	case "debug":
-		runMode = gtbox.RunModeDebug
+		runMode = xjbBox.RunModeDebug
 	case "test":
-		runMode = gtbox.RunModeTest
+		runMode = xjbBox.RunModeTest
 	case "release":
-		runMode = gtbox.RunModeRelease
+		runMode = xjbBox.RunModeRelease
 	default:
-		runMode = gtbox.RunModeDebug
+		runMode = xjbBox.RunModeDebug
 	}
 
 	bb_config.CurrentApp = bb_config.NewApp(
@@ -54,14 +54,14 @@ func setupApp() {
 		runMode,
 	)
 
-	if bb_config.CurrentApp.CurrentRunMode == gtbox.RunModeDebug {
+	if bb_config.CurrentApp.CurrentRunMode == xjbBox.RunModeDebug {
 		cmdMap := map[string]string{
 			"git_commit_hash": "git show -s --format=%H",
 			"git_commit_time": "git show -s --format=\"%ci\" | cut -d ' ' -f 1,2 | sed 's/ /_/'",
 			"build_os":        "go env GOOS",
 			"go_version":      "go version | awk '{print $3}'",
 		}
-		cmdRes := gtbox_cmd.RunWith(cmdMap)
+		cmdRes := xjb_cmd.RunWith(cmdMap)
 
 		if cmdRes != nil {
 			mGitCommitHash = cmdRes["git_commit_hash"]
@@ -88,11 +88,11 @@ func setupApp() {
 
 	bb_custom_cmd.HandleCustomCmds(os.Args, bb_config.CurrentApp)
 
-	gtbox.SetupGTBox(bb_config.CurrentApp.AppName,
+	xjbBox.SetupXJB(bb_config.CurrentApp.AppName,
 		bb_config.CurrentApp.CurrentRunMode,
 		bb_config.CurrentApp.AppLogPath,
 		30,
-		gtbox_log.GTLogSaveHours,
+		xjb_log.XJBLogSaveHours,
 		bb_config.CurrentApp.HTTPRequestTimeOut,
 	)
 }
@@ -117,36 +117,36 @@ func main() {
 	)
 	bb_config.SyncConfigFile(func(err error) {
 		if err != nil {
-			gtbox_log.LogErrorf("配置加载失败，进程终止：%v", err)
+			xjb_log.LogErrorf("配置加载失败，进程终止：%v", err)
 			os.Exit(1)
 		}
 	})
 	if bb_config.GlobalConfig == nil {
-		gtbox_log.LogErrorf("配置加载后 GlobalConfig 为空，进程终止")
+		xjb_log.LogErrorf("配置加载后 GlobalConfig 为空，进程终止")
 		os.Exit(1)
 	}
 
 	if err := bb_storage.OpenStorage(); err != nil {
-		gtbox_log.LogErrorf("storage open failed: %v", err)
+		xjb_log.LogErrorf("storage open failed: %v", err)
 		return
 	}
 	defer func() {
 		if err := bb_storage.CloseStorage(); err != nil {
-			gtbox_log.LogErrorf("storage close failed: %v", err)
+			xjb_log.LogErrorf("storage close failed: %v", err)
 		}
 	}()
 	if err := bb_storage.GormAutoMigrate(); err != nil {
-		gtbox_log.LogErrorf("gorm AutoMigrate failed: %v", err)
+		xjb_log.LogErrorf("gorm AutoMigrate failed: %v", err)
 		return
 	}
 	if err := bb_ability_user.InitializeRoles(context.Background()); err != nil {
-		gtbox_log.LogErrorf("initialize user roles failed: %v", err)
+		xjb_log.LogErrorf("initialize user roles failed: %v", err)
 		return
 	}
-	gtbox_log.LogInfof("storage migrated")
+	xjb_log.LogInfof("storage migrated")
 
 	if err := bb_config.GlobalConfig.ApiCfg.Validate(); err != nil {
-		gtbox_log.LogErrorf("api config invalid: %v; refusing to start", err)
+		xjb_log.LogErrorf("api config invalid: %v; refusing to start", err)
 		return
 	}
 	bb_api.StartAPIServices(bb_config.GlobalConfig.ApiCfg)
@@ -159,7 +159,7 @@ func main() {
 	if bb_config.FrontendEnabled() {
 		frontendServer, err := bb_frontend.FrontendServicesStart(bb_config.GlobalConfig.FrontendCfg)
 		if err != nil {
-			gtbox_log.LogErrorf("frontend start failed: %v", err)
+			xjb_log.LogErrorf("frontend start failed: %v", err)
 			return
 		}
 		if frontendServer != nil {
@@ -167,7 +167,7 @@ func main() {
 				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 				defer cancel()
 				if err := frontendServer.Shutdown(ctx); err != nil {
-					gtbox_log.LogErrorf("frontend shutdown failed: %v", err)
+					xjb_log.LogErrorf("frontend shutdown failed: %v", err)
 				}
 			}()
 		}

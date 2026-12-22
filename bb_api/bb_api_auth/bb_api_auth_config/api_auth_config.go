@@ -5,7 +5,7 @@ import (
 	"net/mail"
 	"strings"
 
-	"github.com/george012/gtbox/gtbox_log"
+	"github.com/0xdevelop/xjbBox/xjb_log"
 )
 
 var (
@@ -142,7 +142,7 @@ func RevocationEnabled() bool {
 
 // invalidConfigField 记录指向具体配置键的告警日志，帮助后端快速定位配置问题；敏感值只报字段名不报内容。
 func invalidConfigField(configKeyPath string, reason string) {
-	gtbox_log.LogWarnf("auth config invalid: %s %s", configKeyPath, reason)
+	xjb_log.LogWarnf("auth config invalid: %s %s", configKeyPath, reason)
 }
 
 // EmailDeliveryEnabled is independent from mandatory verification-code INFO logging.

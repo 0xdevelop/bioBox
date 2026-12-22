@@ -13,12 +13,12 @@ import (
 	"github.com/0xdevelop/bioBox/bb_api/bb_api_auth/bb_api_auth_config"
 	"github.com/0xdevelop/bioBox/bb_common/bb_resource"
 	"github.com/0xdevelop/bioBox/bb_runtime_resource"
-	"github.com/george012/gtbox"
+	"github.com/0xdevelop/xjbBox"
 )
 
 func loadGeneratedConfig(t *testing.T, dir string) {
 	t.Helper()
-	CurrentApp = NewApp(ProjectName, ProjectBundleID, "test", gtbox.RunModeRelease)
+	CurrentApp = NewApp(ProjectName, ProjectBundleID, "test", xjbBox.RunModeRelease)
 	t.Cleanup(func() {
 		CurrentApp = nil
 		GlobalConfig = nil

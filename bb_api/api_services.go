@@ -10,7 +10,7 @@ import (
 	"github.com/0xdevelop/bioBox/bb_api/bb_api_jsonRPC"
 	"github.com/0xdevelop/bioBox/bb_api/bb_api_mcp"
 	"github.com/0xdevelop/bioBox/bb_api/bb_api_websocket"
-	"github.com/george012/gtbox/gtbox_log"
+	"github.com/0xdevelop/xjbBox/xjb_log"
 )
 
 func StartAPIServices(apiCfg *bb_api_config.ApiConfig) {
@@ -23,9 +23,9 @@ func StartAPIServices(apiCfg *bb_api_config.ApiConfig) {
 	if authType, authTypeErr := bb_api_auth_config.CurrentAuthType(); authTypeErr == nil &&
 		authType == bb_api_auth_config.AuthTypeBridge {
 		if err := bb_api_auth_session.InitializeBridge(); err != nil {
-			gtbox_log.LogErrorf("bridge 初始化失败(auth_cfg.bridge/公钥): %v — 全部受保护方法将被拒绝", err)
+			xjb_log.LogErrorf("bridge 初始化失败(auth_cfg.bridge/公钥): %v — 全部受保护方法将被拒绝", err)
 		} else if bb_api_auth_config.RevocationEnabled() && !bb_api_auth_bridge.RevocationConfigured() {
-			gtbox_log.LogWarnf("bridge 本地吊销未装配(SetupRevocation 未调用): 登出后令牌在过期前仍可用")
+			xjb_log.LogWarnf("bridge 本地吊销未装配(SetupRevocation 未调用): 登出后令牌在过期前仍可用")
 		}
 	}
 
@@ -35,7 +35,7 @@ func StartAPIServices(apiCfg *bb_api_config.ApiConfig) {
 		}
 
 	} else {
-		gtbox_log.LogErrorf("StartAPIServices API not setup")
+		xjb_log.LogErrorf("StartAPIServices API not setup")
 	}
 
 	if bb_api_config.CurrentApiCfg.APICfgMCP != nil {
@@ -44,7 +44,7 @@ func StartAPIServices(apiCfg *bb_api_config.ApiConfig) {
 		}
 
 	} else {
-		gtbox_log.LogErrorf("StartAPIServices API not setup")
+		xjb_log.LogErrorf("StartAPIServices API not setup")
 	}
 
 	if bb_api_config.CurrentApiCfg.APICfgWebSocket != nil &&

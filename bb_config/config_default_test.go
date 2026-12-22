@@ -8,11 +8,11 @@ import (
 	"testing"
 
 	"github.com/0xdevelop/bioBox/bb_api/bb_api_auth/bb_api_auth_config"
-	"github.com/george012/gtbox"
+	"github.com/0xdevelop/xjbBox"
 )
 
 func TestGenerateDefaultConfigUsesLocalPortsAndRelativeRuntimes(t *testing.T) {
-	CurrentApp = NewApp(ProjectName, ProjectBundleID, "test", gtbox.RunModeRelease)
+	CurrentApp = NewApp(ProjectName, ProjectBundleID, "test", xjbBox.RunModeRelease)
 	t.Cleanup(func() { CurrentApp = nil })
 	cfg := generateDefaultConfig()
 	if cfg.ApiCfg == nil || cfg.ApiCfg.APICfgJsonRPC == nil {
@@ -72,7 +72,7 @@ func TestDefaultCLIConfigStaysResourceEmpty(t *testing.T) {
 }
 
 func TestEnsureConfigFileCreatesDefaultWhenMissing(t *testing.T) {
-	CurrentApp = NewApp(ProjectName, ProjectBundleID, "test", gtbox.RunModeRelease)
+	CurrentApp = NewApp(ProjectName, ProjectBundleID, "test", xjbBox.RunModeRelease)
 	t.Cleanup(func() { CurrentApp = nil })
 	dir := t.TempDir()
 	path := filepath.Join(dir, "conf", "config.yaml")
@@ -117,7 +117,7 @@ func TestEnsureConfigFileLeavesExistingConfig(t *testing.T) {
 }
 
 func TestEnsureConfigFileRewritesEmptyFile(t *testing.T) {
-	CurrentApp = NewApp(ProjectName, ProjectBundleID, "test", gtbox.RunModeRelease)
+	CurrentApp = NewApp(ProjectName, ProjectBundleID, "test", xjbBox.RunModeRelease)
 	t.Cleanup(func() { CurrentApp = nil })
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")
@@ -137,7 +137,7 @@ func TestEnsureConfigFileRewritesEmptyFile(t *testing.T) {
 }
 
 func TestEnsureConfigFileRoundTripLoad(t *testing.T) {
-	CurrentApp = NewApp(ProjectName, ProjectBundleID, "test", gtbox.RunModeRelease)
+	CurrentApp = NewApp(ProjectName, ProjectBundleID, "test", xjbBox.RunModeRelease)
 	t.Cleanup(func() { CurrentApp = nil })
 	path := filepath.Join(t.TempDir(), "conf", "config.yaml")
 	if err := EnsureConfigFile(path); err != nil {

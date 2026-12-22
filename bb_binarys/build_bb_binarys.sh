@@ -41,54 +41,41 @@ if [[ -z "${commit_dirty:-}" || -z "${commit_for_info:-}" ]]; then
     fi
 fi
 
-# go 命令需要主项目模块根（本目录的 ../），用 -C 而不改变本脚本的工作目录。
-gtgo_static_lib() {
-    local dir
-    dir="$(go list -C .. -m -f '{{.Dir}}' github.com/george012/gtbox 2>/dev/null || true)"
-    if [[ -z "${dir}" ]]; then
-        return 1
-    fi
-    case "${GOOS_TARGET}_${GOARCH_TARGET}" in
-        linux_arm64) echo "${dir}/libs/gtgo/linux/libgtgo_arm64.a" ;;
-        linux_amd64) echo "${dir}/libs/gtgo/linux/libgtgo.a" ;;
-        darwin_arm64) echo "${dir}/libs/gtgo/darwin/libgtgo_arm64.a" ;;
-        darwin_amd64) echo "${dir}/libs/gtgo/darwin/libgtgo.a" ;;
-        windows_amd64) echo "${dir}/libs/gtgo/windows/libgtgo.a" ;;
-        *) return 1 ;;
-    esac
+# Darwin 的 C 符号多一个前导下划线。归档内不同对象之间的引用由已有定义满足。
+bb_sdk_missing_xjb() {
+    nm -P "$1" | awk '
+        $1 ~ /^_?(XJB_|xjb_|fatal_)/ {
+            if ($2 == "U") required[$1] = 1
+            if ($2 == "T") provided[$1] = 1
+        }
+        END { for (s in required) if (!(s in provided)) print s }
+    '
 }
 
-# 先进入产物目录，再对该目录里的相对路径做 ar（与 package_files / zip 一样）。
-# 不要 cd 到临时目录后再对上一层的相对路径做 ar。
-embed_gtgo_if_needed() {
-    local kind="$1"
-    local out_dir="${BUILD_MODE_ROOT}/bb_sdk_${kind}"
-    local archive="libbb_sdk_${kind}.a"
-    local here="$PWD"
-    local gtgo extract_dir
+# c-archive 不合并外部静态库。沿用目标包的 cgo 链接参数选择库文件。
+bb_sdk_embed_xjb() (
+    local archive="$1" pkg="$2" missing lib extract_dir
+    missing="$(bb_sdk_missing_xjb "$archive")"
+    [[ -n "$missing" ]] || return 0
 
-    cd "${out_dir}"
-    if ! nm -P "./${archive}" 2>/dev/null | awk '$1=="GT_MD5" && $2=="U" { found=1 } END { exit found?0:1 }'; then
-        cd "${here}"
-        return 0
-    fi
-    cd "${here}"
-
-    gtgo="$(gtgo_static_lib)" || { echo "SDK archive needs gtgo static lib for ${GOOS_TARGET}/${GOARCH_TARGET}, but it was not found" >&2; exit 1; }
-    [[ -s "${gtgo}" ]] || { echo "missing ${gtgo}" >&2; exit 1; }
-
-    cd "${out_dir}"
-    extract_dir="$(mktemp -d ./gtgo_objs.XXXXXX)"
-    ( cd "${extract_dir}" && ar x "${gtgo}" )
-    ar rs "./${archive}" "${extract_dir}"/*.o
-    rm -rf "${extract_dir}"
-    if ! nm -P "./${archive}" 2>/dev/null | awk '$1=="GT_MD5" && $2 ~ /^[TtDdRr]/ { found=1 } END { exit found?0:1 }'; then
-        cd "${here}"
-        echo "failed to embed gtgo symbols into ./${archive}" >&2
+    lib="$(CGO_ENABLED=1 GOOS="$GOOS_TARGET" GOARCH="$GOARCH_TARGET" \
+        go list -C .. -deps -f '{{range .CgoLDFLAGS}}{{println .}}{{end}}' "$pkg" |
+        awk -F/ '$NF ~ /^libxjb(_[[:alnum:]_]+)?[.]a$/')"
+    if [[ ! -s "$lib" ]]; then
+        echo "missing xjbBox static library for $pkg ($GOOS_TARGET/$GOARCH_TARGET): $lib" >&2
         exit 1
     fi
-    cd "${here}"
-}
+    extract_dir="$(mktemp -d "$(dirname "$archive")/.xjb-objects.XXXXXX")"
+    trap 'rm -rf -- "$extract_dir"' EXIT
+    (cd "$extract_dir" && ar x "$lib")
+    ar rs "$archive" "$extract_dir"/*.o
+
+    missing="$(bb_sdk_missing_xjb "$archive")"
+    if [[ -n "$missing" ]]; then
+        echo "unresolved xjbBox symbols in $archive: $missing" >&2
+        exit 1
+    fi
+)
 
 write_sdk_readme() {
     local kind="$1" out_dir="$2" prefix="$3"
@@ -144,9 +131,7 @@ build_one_sdk() {
         echo "failed to produce ${out_dir}/${libname} and header" >&2
         exit 1
     fi
-    # c-archive 不会把 #cgo LDFLAGS 里的静态库打进 .a；把本仓已依赖的 gtgo 静态库并进去，
-    # 保证拷走的 SDK 归档可独立链接，不额外依赖系统里的 gtgo。
-    embed_gtgo_if_needed "${kind}"
+    bb_sdk_embed_xjb "${out_dir}/${libname}" "$pkg"
     if ! grep -q "${prefix}_" "${out_dir}/libbb_sdk_${kind}.h"; then
         echo "generated header missing public ${prefix}_ symbols" >&2
         exit 1

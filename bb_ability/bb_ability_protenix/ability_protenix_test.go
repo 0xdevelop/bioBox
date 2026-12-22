@@ -15,7 +15,7 @@ import (
 	"github.com/0xdevelop/bioBox/bb_config"
 	"github.com/0xdevelop/bioBox/bb_storage"
 	"github.com/0xdevelop/bioBox/bb_storage/bb_storage_config"
-	"github.com/george012/gtbox/gtbox_orm/gtbox_orm_sqlite"
+	"github.com/0xdevelop/xjbBox/xjb_orm/xjb_orm_sqlite"
 )
 
 func TestExecuteValidatesAndRejectsUnconfigured(t *testing.T) {
@@ -131,8 +131,8 @@ func TestAsyncAcceptUsesSqliteWithoutMysql(t *testing.T) {
 	bb_config.GlobalConfig = &bb_config.FileConfig{StorageCfg: &bb_storage_config.StorageConfig{
 		Primary: "sqlite",
 		Sqlite: &bb_storage_config.StorageSqliteConfig{
-			Enabled:           true,
-			GTORMSqliteConfig: gtbox_orm_sqlite.GTORMSqliteConfig{DBFilePath: filepath.Join(t.TempDir(), "app.db")},
+			Enabled:            true,
+			XJBORMSqliteConfig: xjb_orm_sqlite.XJBORMSqliteConfig{DBFilePath: filepath.Join(t.TempDir(), "app.db")},
 		},
 	}}
 	if err := bb_storage.OpenStorage(); err != nil {

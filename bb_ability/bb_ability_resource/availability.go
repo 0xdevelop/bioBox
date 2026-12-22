@@ -17,7 +17,7 @@ import (
 	"github.com/0xdevelop/bioBox/bb_common/bb_resource"
 	"github.com/0xdevelop/bioBox/bb_config"
 	"github.com/0xdevelop/bioBox/bb_runtime_resource"
-	"github.com/george012/gtbox/gtbox_log"
+	"github.com/0xdevelop/xjbBox/xjb_log"
 )
 
 // ResourceAvailabilityItem 只包含成员可见字段，检查结果不含原始错误或文件清单。
@@ -146,7 +146,7 @@ func resourceCheckAvailability(ctx context.Context, id string) ResourceAvailabil
 		}
 		if observation.lastLog != line {
 			observation.lastLog = line
-			gtbox_log.LogInfof("resource %q", line)
+			xjb_log.LogInfof("resource %q", line)
 		}
 	}
 	return item

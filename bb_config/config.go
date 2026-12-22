@@ -19,8 +19,8 @@ import (
 	"github.com/0xdevelop/bioBox/bb_frontend/bb_frontend_config"
 	"github.com/0xdevelop/bioBox/bb_policy/bb_policy_config"
 	"github.com/0xdevelop/bioBox/bb_storage/bb_storage_config"
-	"github.com/george012/gtbox"
-	"github.com/george012/gtbox/gtbox_log"
+	"github.com/0xdevelop/xjbBox"
+	"github.com/0xdevelop/xjbBox/xjb_log"
 	"github.com/goccy/go-json"
 	"github.com/goccy/go-yaml"
 	"github.com/pelletier/go-toml/v2"
@@ -67,7 +67,7 @@ func FrontendEnabled() bool {
 }
 
 func testUIEnabledDefault() bool {
-	return CurrentApp == nil || CurrentApp.CurrentRunMode != gtbox.RunModeRelease
+	return CurrentApp == nil || CurrentApp.CurrentRunMode != xjbBox.RunModeRelease
 }
 
 func configBool(v bool) *bool {
@@ -502,7 +502,7 @@ func SyncConfigFile(firstRunEnd func(error)) {
 		return
 	}
 
-	gtbox_log.LogInfof("加载配置文件 [%s]", CurrentApp.AppConfigFilePath)
+	xjb_log.LogInfof("加载配置文件 [%s]", CurrentApp.AppConfigFilePath)
 	err := EnsureConfigFile(CurrentApp.AppConfigFilePath)
 	if err != nil {
 		firstRunEnd(err)

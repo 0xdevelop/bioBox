@@ -74,6 +74,8 @@ git submodule update --init --recursive
 
 根目录 `build.sh` 调用 `bb_binarys/build_bb_binarys.sh` 构建 server 和 client 两份 C 归档（`.a` + `.h`），与 API 服务分包。本机 SDK 位于 `build/local/<mode>/bb_sdk_{server,client}/`。Linux `pack` 先按目标架构生成 `build/<mode>/bb_sdk_{server,client}/`，再由 `scripts/linux_release_pack.sh` 打包已有产物。
 
+构建脚本通过 `go list` 读取目标 SDK 的 cgo 链接参数，将所需的 xjbBox 静态库对象合入归档。合并后若仍有未解析的 xjbBox 函数，构建失败。独立链接验收时，将每份 SDK 的 `.a` 和 `.h` 分别复制到空目录，只链接该归档和平台系统库。客户端用 `BB_C_Version` 读取版本、`BB_C_Free` 释放返回值，服务端用 `BB_S_Version` 和 `BB_S_Free`。
+
 ## 脚本与生成器
 
 `scripts/` 包含 Linux 打包、运行环境准备、检查及发布辅助脚本。根目录提供 `build.sh`、`prepare_runtime.sh`、`gen_frontend.sh`、`gen_proto.sh`、`gen_test_ui.sh`、`gen_api_docs.sh` 和 `git_tag.sh`。
@@ -85,7 +87,7 @@ git submodule update --init --recursive
 
 ## 发版工作流
 
-发版入口是无参 `./git_tag.sh`。[Release 工作流](../../.github/workflows/release.yml) 在 `ubuntu-24.04`（amd64）与 `ubuntu-24.04-arm`（arm64）上并跑。每台 runner 通过原生构建工具与版本检查后，按本机架构依次执行以下命令。
+发版入口是无参 `./git_tag.sh`。[Release 工作流](../../.github/workflows/release.yml) 在 `ubuntu-24.04`（amd64）与 `ubuntu-24.04-arm`（arm64）上并跑。`Build` 通过 `actions/setup-go` 读取根目录 `go.mod` 的 Go 版本。每台 runner 通过原生构建工具与版本检查后，按本机架构依次执行以下命令。
 
 ```bash
 FORCE_PACK=1 bash ./build.sh pack release "linux_$TARGET_ARCH"
@@ -96,4 +98,4 @@ FORCE_PACK=1 bash ./build.sh pack test "linux_$TARGET_ARCH"
 
 公开附件共 12 个 ZIP（API 整合包、SDK server、SDK client × release / test × 两个架构）。同目录的独立 `protenix_*`、`pxdesign_*` ZIP 不上传。没有总 `SHA256SUMS`，不经 Actions artifacts 中转，也不回拉二次上传。
 
-`scripts/release_cleanup.sh` 负责按既定规则清理更早的旧版。
+两台 runner 都成功后，`RemoveOldRelease` 使用 [GitHub 托管镜像预装的 `gh`](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-github-cli)，由 `scripts/release_cleanup.sh` 按既定规则清理更早的旧版。

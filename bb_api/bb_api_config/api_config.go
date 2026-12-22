@@ -9,7 +9,7 @@ import (
 	"github.com/0xdevelop/bioBox/bb_api/bb_api_jsonRPC/bb_api_config_jsonRPC"
 	"github.com/0xdevelop/bioBox/bb_api/bb_api_mcp/bb_api_config_mcp"
 	"github.com/0xdevelop/bioBox/bb_api/bb_api_websocket/bb_api_config_websocket"
-	"github.com/george012/gtbox/gtbox_net"
+	"github.com/0xdevelop/xjbBox/xjb_net"
 )
 
 type ApiConfig struct {
@@ -27,7 +27,7 @@ var (
 
 func CheckLocalNet() string {
 	if LatestActiveIPWithLocal == "" {
-		LatestActiveIPWithLocal = gtbox_net.GTGetLocalIPV4WithCurrentActive()
+		LatestActiveIPWithLocal = xjb_net.XJBGetLocalIPV4WithCurrentActive()
 	}
 	return LatestActiveIPWithLocal
 }

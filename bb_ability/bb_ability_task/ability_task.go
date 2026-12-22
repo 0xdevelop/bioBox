@@ -19,7 +19,7 @@ import (
 	"github.com/0xdevelop/bioBox/bb_config"
 	"github.com/0xdevelop/bioBox/bb_policy/bb_policy_config"
 	"github.com/0xdevelop/bioBox/bb_storage"
-	"github.com/george012/gtbox/gtbox_log"
+	"github.com/0xdevelop/xjbBox/xjb_log"
 	"github.com/goccy/go-json"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -339,7 +339,7 @@ func executeClaimedTask(ctx context.Context, task *bb_ability_task_model.AsyncTa
 	// A cancellation can arrive after claim but before this cancel function is installed.
 	db, dbErr := bb_storage.GormDB(context.WithoutCancel(ctx))
 	if dbErr != nil {
-		gtbox_log.LogErrorf("async task storage unavailable before Execute: task_id=%s: %v", task.TaskID, dbErr)
+		xjb_log.LogErrorf("async task storage unavailable before Execute: task_id=%s: %v", task.TaskID, dbErr)
 		return
 	}
 	if dbErr == nil {
@@ -420,12 +420,12 @@ func finishTask(ctx context.Context, taskID string, processStatus string, result
 	ctx = context.WithoutCancel(ctx)
 	db, err := bb_storage.GormDB(ctx)
 	if err != nil {
-		gtbox_log.LogErrorf("async task finish failed: task_id=%s: %v", taskID, err)
+		xjb_log.LogErrorf("async task finish failed: task_id=%s: %v", taskID, err)
 		return
 	}
 	var current bb_ability_task_model.AsyncTask
 	if err := db.Where("task_id = ?", taskID).Take(&current).Error; err != nil {
-		gtbox_log.LogErrorf("async task finish read failed: task_id=%s: %v", taskID, err)
+		xjb_log.LogErrorf("async task finish read failed: task_id=%s: %v", taskID, err)
 		return
 	}
 	if current.CancelRequested {
@@ -436,11 +436,11 @@ func finishTask(ctx context.Context, taskID string, processStatus string, result
 		Where("task_id = ? AND run_status = ?", taskID, RunStatusRunning).
 		Update("writeback_pending", true)
 	if pending.Error != nil {
-		gtbox_log.LogErrorf("async task finish mark failed: task_id=%s: %v", taskID, pending.Error)
+		xjb_log.LogErrorf("async task finish mark failed: task_id=%s: %v", taskID, pending.Error)
 		return
 	}
 	if pending.RowsAffected != 1 {
-		gtbox_log.LogWarnf("async task finish skipped, row not in running state: task_id=%s", taskID)
+		xjb_log.LogWarnf("async task finish skipped, row not in running state: task_id=%s", taskID)
 		return
 	}
 	now := time.Now().UTC()
@@ -474,11 +474,11 @@ func finishTask(ctx context.Context, taskID string, processStatus string, result
 		return appendFinishedStep(tx, taskID, errorMessage, now)
 	})
 	if err != nil {
-		gtbox_log.LogErrorf("async task finish failed: task_id=%s: %v", taskID, err)
+		xjb_log.LogErrorf("async task finish failed: task_id=%s: %v", taskID, err)
 		return
 	}
 	if !finished {
-		gtbox_log.LogWarnf("async task finish skipped, row not in running state: task_id=%s", taskID)
+		xjb_log.LogWarnf("async task finish skipped, row not in running state: task_id=%s", taskID)
 	}
 }
 
@@ -509,7 +509,7 @@ func RequeueOrphanedTasks(ctx context.Context) error {
 		if leftoverAlive, pgid := leftoverProcessGroup(orphan.TaskID); leftoverAlive {
 			if orphan.CancelRequested {
 				if sigErr := bb_cli_proc.SignalTermProcessGroup(pgid); sigErr != nil {
-					gtbox_log.LogWarnf("orphan cancel signal failed: task_id=%s pgid=%d err=%v", orphan.TaskID, pgid, sigErr)
+					xjb_log.LogWarnf("orphan cancel signal failed: task_id=%s pgid=%d err=%v", orphan.TaskID, pgid, sigErr)
 				}
 			}
 			// Leave the still-running job in place. Do not requeue or force-kill.
@@ -538,7 +538,7 @@ func RequeueOrphanedTasks(ctx context.Context) error {
 				}, now); updErr != nil {
 				return updErr
 			}
-			gtbox_log.LogWarnf("async task writeback uncertain, not rerun: task_id=%s", orphan.TaskID)
+			xjb_log.LogWarnf("async task writeback uncertain, not rerun: task_id=%s", orphan.TaskID)
 			continue
 		}
 		if timeout := bb_policy_config.CurrentTaskLifecycleTimeout(); timeout > 0 && !orphan.CreatedAt.UTC().Add(timeout).After(time.Now().UTC()) {
@@ -567,7 +567,7 @@ func RequeueOrphanedTasks(ctx context.Context) error {
 				}, now); updErr != nil {
 				return updErr
 			}
-			gtbox_log.LogWarnf("async task retry limit reached, not rerun: task_id=%s execution_count=%d", orphan.TaskID, orphan.ExecutionCount)
+			xjb_log.LogWarnf("async task retry limit reached, not rerun: task_id=%s execution_count=%d", orphan.TaskID, orphan.ExecutionCount)
 			continue
 		}
 		// 重排队与 requeued 阶段同事务：旧轮次阶段只被关闭（completed_at），历史不删；attempt 记被孤儿化的轮次。
@@ -597,7 +597,7 @@ func RequeueOrphanedTasks(ctx context.Context) error {
 		}
 	}
 	if requeued > 0 {
-		gtbox_log.LogInfof("async task requeue: %d orphaned task(s) back to queued", requeued)
+		xjb_log.LogInfof("async task requeue: %d orphaned task(s) back to queued", requeued)
 	}
 	return nil
 }

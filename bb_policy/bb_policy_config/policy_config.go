@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/george012/gtbox/gtbox_log"
+	"github.com/0xdevelop/xjbBox/xjb_log"
 )
 
 var CurrentCfgPolicy *PolicyConfig
@@ -40,7 +40,7 @@ func CurrentPolicyDuration() time.Duration {
 	}
 	duration, err := time.ParseDuration(strings.TrimSpace(CurrentCfgPolicy.PolicyDuration))
 	if err != nil || duration <= 0 {
-		gtbox_log.LogWarnf("policy config invalid: policy_cfg.policy_duration is not a valid duration, falling back to %s", defaultPolicyDuration)
+		xjb_log.LogWarnf("policy config invalid: policy_cfg.policy_duration is not a valid duration, falling back to %s", defaultPolicyDuration)
 		return defaultPolicyDuration
 	}
 	return duration

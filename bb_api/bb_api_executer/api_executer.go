@@ -10,7 +10,7 @@ import (
 	"github.com/0xdevelop/bioBox/bb_api/bb_api_auth/bb_api_auth_session"
 	"github.com/0xdevelop/bioBox/bb_api/bb_api_error_code"
 	"github.com/0xdevelop/bioBox/bb_api/bb_api_supported_methods"
-	"github.com/george012/gtbox/gtbox_log"
+	"github.com/0xdevelop/xjbBox/xjb_log"
 )
 
 var (
@@ -28,7 +28,7 @@ func APIExecuter(ctx context.Context, method string, params interface{}, encrypt
 	if err != nil {
 		return nil, err
 	}
-	gtbox_log.LogInfof("API method=[%s]", methodName)
+	xjb_log.LogInfof("API method=[%s]", methodName)
 
 	abilityParams, err := normalizeArguments(arguments, encryptionKey)
 	if err != nil {

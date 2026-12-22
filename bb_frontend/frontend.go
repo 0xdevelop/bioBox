@@ -15,7 +15,7 @@ import (
 
 	"github.com/0xdevelop/bioBox/bb_api/bb_api_config"
 	"github.com/0xdevelop/bioBox/bb_frontend/bb_frontend_config"
-	"github.com/george012/gtbox/gtbox_log"
+	"github.com/0xdevelop/xjbBox/xjb_log"
 )
 
 //go:embed all:dist
@@ -27,11 +27,11 @@ func FrontendServicesStart(cfg *bb_frontend_config.FrontendConfig) (*http.Server
 		return nil, err
 	}
 	if cfg != nil && cfg.Enabled != nil && !*cfg.Enabled {
-		gtbox_log.LogInfof("Frontend disabled: frontend_cfg.enabled=false")
+		xjb_log.LogInfof("Frontend disabled: frontend_cfg.enabled=false")
 		return nil, nil
 	}
 	if cfg == nil || strings.TrimSpace(cfg.BindAddress) == "" || cfg.Port < 1 || cfg.Port > 65535 {
-		gtbox_log.LogInfof("Frontend disabled: frontend_cfg is not configured")
+		xjb_log.LogInfof("Frontend disabled: frontend_cfg is not configured")
 		return nil, nil
 	}
 	webFS, err := fs.Sub(frontendFiles, "dist")
@@ -65,9 +65,9 @@ func FrontendServicesStart(cfg *bb_frontend_config.FrontendConfig) (*http.Server
 
 	}
 	go func() {
-		gtbox_log.LogInfof("Frontend Run On  [http://%s] Remote On[http://%s] Pub Serving [%v]", addr_show, net.JoinHostPort(bb_api_config.LatestActiveIPWithLocal, strconv.Itoa(cfg.Port)), is_pub_serving)
+		xjb_log.LogInfof("Frontend Run On  [http://%s] Remote On[http://%s] Pub Serving [%v]", addr_show, net.JoinHostPort(bb_api_config.LatestActiveIPWithLocal, strconv.Itoa(cfg.Port)), is_pub_serving)
 		if serveErr := server.Serve(listener); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
-			gtbox_log.LogErrorf("frontend stopped unexpectedly: %v", serveErr)
+			xjb_log.LogErrorf("frontend stopped unexpectedly: %v", serveErr)
 		}
 	}()
 	return server, nil

@@ -31,6 +31,8 @@ Protenix SRC_SHA=85767b811c40ed46e73a9b39519cf6bfca8701ba；PXDesign SRC_SHA=f78
 
 纠正先前核查的细节：依赖 gtbox v0.1.122 的 gtbox_app.NewApp 内部确实用 os.Executable 初始化 release AppRunAsDir / logs，但 main 随后把 AppConfigFilePath 覆盖成 ./conf/config.yaml，所以配置路径仍依赖 cwd。不得把“自有仓无 os.Executable”扩成“全依赖链完全没有”。
 
+> 2026-12-22 复核。上段记录的是 M1 时的行为。当前使用 xjbBox 的 `xjb_app.NewApp`。`main.go` 的 `setupApp` 以可执行文件所在目录设置 `conf/config.yaml`，test 和 release 使用该路径。仅 debug 由 `config_path.go` 选择工作目录下的 `example_files/config_local.yaml`。
+
 ## 2. 所有者与启动契约
 
 模板 common/resource 只懂文件 URL、路径、size、可信摘要、下载传输、确认与独占；模型名称、URL 列表、条件资源（MSA/template/ESM）属于实例，不能塞进 task/policy。

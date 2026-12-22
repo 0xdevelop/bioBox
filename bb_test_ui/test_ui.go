@@ -26,8 +26,8 @@ import (
 	"github.com/0xdevelop/bioBox/bb_api/bb_api_supported_methods"
 	"github.com/0xdevelop/bioBox/bb_config"
 	"github.com/0xdevelop/bioBox/bb_docs"
+	"github.com/0xdevelop/xjbBox/xjb_log"
 	"github.com/coder/websocket"
-	"github.com/george012/gtbox/gtbox_log"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
@@ -118,13 +118,13 @@ func LoadTestWeb() {
 		}
 		uiCfg := bb_config.GlobalConfig.TestUICfg
 		if uiCfg == nil || strings.TrimSpace(uiCfg.BindAddress) == "" || uiCfg.Port < 1 || uiCfg.Port > 65535 {
-			gtbox_log.LogErrorf("Failed to start test UI: test_ui_cfg.bind_address and port are required")
+			xjb_log.LogErrorf("Failed to start test UI: test_ui_cfg.bind_address and port are required")
 			return
 		}
 
 		webFS, err := loadWebFS()
 		if err != nil {
-			gtbox_log.LogErrorf("Failed to load test UI: %v", err)
+			xjb_log.LogErrorf("Failed to load test UI: %v", err)
 			return
 		}
 
@@ -132,7 +132,7 @@ func LoadTestWeb() {
 
 		listener, err := net.Listen("tcp4", addr)
 		if err != nil {
-			gtbox_log.LogErrorf("Failed to start test UI: %v", err)
+			xjb_log.LogErrorf("Failed to start test UI: %v", err)
 			return
 		}
 
@@ -160,10 +160,10 @@ func LoadTestWeb() {
 		}
 
 		go func() {
-			gtbox_log.LogInfof("Test UI Run On  [http://%s] Remote On[http://%s] Pub Serving [%v]", addr_show, net.JoinHostPort(bb_api_config.LatestActiveIPWithLocal, strconv.Itoa(uiCfg.Port)), is_pub_serving)
+			xjb_log.LogInfof("Test UI Run On  [http://%s] Remote On[http://%s] Pub Serving [%v]", addr_show, net.JoinHostPort(bb_api_config.LatestActiveIPWithLocal, strconv.Itoa(uiCfg.Port)), is_pub_serving)
 			if serveErr := server.Serve(listener); serveErr != nil &&
 				!errors.Is(serveErr, http.ErrServerClosed) {
-				gtbox_log.LogErrorf("Test UI stopped unexpectedly: %v", serveErr)
+				xjb_log.LogErrorf("Test UI stopped unexpectedly: %v", serveErr)
 			}
 		}()
 	})
@@ -718,6 +718,6 @@ func writeJSON(writer http.ResponseWriter, status int, value interface{}) {
 	writer.Header().Set("Cache-Control", "no-store")
 	writer.WriteHeader(status)
 	if err := json.NewEncoder(writer).Encode(value); err != nil {
-		gtbox_log.LogErrorf("Failed to encode test UI response: %v", err)
+		xjb_log.LogErrorf("Failed to encode test UI response: %v", err)
 	}
 }
