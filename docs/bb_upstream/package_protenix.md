@@ -51,6 +51,8 @@ cp examples/input.json ~/px_job/input.json
 ```bash
 # 升级：在新版本的解压目录里执行（配置和权重都保留；失败不影响当前版本）
 ./install_protenix.sh update
+# 只读检查上一版本能否回退
+./install_protenix.sh status --previous
 # 回退到上一个版本
 ./install_protenix.sh rollback
 # 查看状态（版本、提交、模型、是否可运行）

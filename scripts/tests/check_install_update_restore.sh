@@ -6,6 +6,7 @@ cd "$repo"
 mkdir -p "$repo/tmp"
 out="${TEST_OUT:-$(mktemp -d "$repo/tmp/install-update-restore.XXXXXX")}"
 mkdir -p "$out"
+out=$(cd "$out" && pwd)
 
 write_runtime_stub() {
   local dest=$1
@@ -91,23 +92,23 @@ write_systemctl_stub() {
   cat > "$dest" <<'CTL'
 #!/bin/bash
 set -euo pipefail
-printf '%s\n' "$*" >> /fixture-state/systemctl.log
-args=("$@")
+cd "${BB_TEST_STATE_DIR:-/fixture-state}"
+printf '%s\n' "$*" >> systemctl.log
 if [[ "${1:-}" == "--user" ]]; then
   shift
 fi
 if [[ "${1:-}" == "show" ]]; then
   unit="${@: -1}"
   if [[ "$unit" == "bb_service.service" ]]; then
-    if [[ -f /fixture-state/bb_service.show.rc ]]; then
-      rc=$(cat /fixture-state/bb_service.show.rc)
-      if [[ -f /fixture-state/bb_service.show.out ]]; then
-        cat /fixture-state/bb_service.show.out
+    if [[ -f bb_service.show.rc ]]; then
+      rc=$(cat bb_service.show.rc)
+      if [[ -f bb_service.show.out ]]; then
+        cat bb_service.show.out
       fi
       exit "$rc"
     fi
-    if [[ -f /fixture-state/bb_service.show.out ]]; then
-      cat /fixture-state/bb_service.show.out
+    if [[ -f bb_service.show.out ]]; then
+      cat bb_service.show.out
       exit 0
     fi
     printf 'LoadState=not-found\nActiveState=inactive\nUnitFileState=\n'
@@ -116,24 +117,22 @@ if [[ "${1:-}" == "show" ]]; then
   printf 'LoadState=loaded\nActiveState=active\nUnitFileState=enabled\n'
   exit 0
 fi
-if [[ "${1:-}" == "restart" && -f /fixture-state/fail-restart ]]; then
-  exit 1
-fi
+[[ ! -f "fail-${1:-}" ]] || exit 1
 case "$*" in
-  'start bioBox.service'|'restart bioBox.service') touch /fixture-state/bioBox.active ;;
-  'stop bioBox.service') rm -f /fixture-state/bioBox.active ;;
+  'start bioBox.service'|'restart bioBox.service') touch bioBox.active ;;
+  'stop bioBox.service') rm -f bioBox.active ;;
 esac
-if [[ "${1:-}" == "daemon-reload" && -f /fixture-state/fail-reload-once ]]; then
-  rm /fixture-state/fail-reload-once
+if [[ "${1:-}" == "daemon-reload" && -f fail-reload-once ]]; then
+  rm fail-reload-once
   exit 1
 fi
 if [[ "${1:-}" == "is-active" ]]; then
   unit="${@: -1}"
-  if [[ "$unit" == "bioBox.service" && -f /fixture-state/bioBox.active ]]; then
+  if [[ "$unit" == "bioBox.service" && -f bioBox.active ]]; then
     exit 0
   fi
   if [[ "$unit" == "bb_service.service" ]]; then
-    if [[ -f /fixture-state/bb_service.active ]]; then
+    if [[ -f bb_service.active ]]; then
       exit 0
     fi
     exit 4
@@ -198,7 +197,7 @@ CTL
 }
 
 setup_world() {
-  local world=$1
+  local world=$1 app
   local mode=${2:-existing} # existing | empty
   local root="$out/$world"
   rm -rf "$root"
@@ -351,6 +350,7 @@ run_installer() {
     --setenv USER fixture
     --setenv LOGNAME fixture
     --unsetenv BIOBOX_PREFIX
+    --unsetenv BB_TEST_STATE_DIR
     --unsetenv XDG_CONFIG_HOME
     --setenv UV /fixture-bin/uv
     --setenv CUDA_HOME /opt/cuda-13.0
@@ -434,7 +434,7 @@ bb_test_install_cleanup() {
   if [[ $result == success ]]; then
     [[ ! -e "$root/bioBox/install_bioBox.sh" ]] || fail "$world kept completed installer"
   else
-    cmp example_files/install_bioBox.sh "$root/bioBox/install_bioBox.sh" || fail "$world lost installer"
+    cmp "$repo/example_files/install_bioBox.sh" "$root/bioBox/install_bioBox.sh" || fail "$world lost installer"
   fi
 }
 
@@ -448,6 +448,15 @@ assert_user_unit() {
     fail "user unit must not set User= (got $(grep -E '^[[:space:]]*User=' "$unit"))"
   fi
   grep -q 'WantedBy=default.target' "$unit" || fail "user unit should WantedBy=default.target"
+}
+
+bb_test_runtime_mv() {
+  if [[ "$OSTYPE" == darwin* ]]; then
+    # BSD mv -h 和 GNU mv -T 均替换链接本身。
+    mkdir -p "$1"
+    printf '%s\n' '#!/bin/bash' '[[ $1 == -T ]] || exit 2' 'exec /bin/mv -h "$2" "$3"' > "$1/mv"
+    chmod +x "$1/mv"
+  fi
 }
 
 # 只验证安装与环境自检边界，不执行系统服务、GPU 或下载命令。
@@ -485,13 +494,8 @@ ENVSTUB
   [[ ! -d "$PREFIX/releases/broken" && "$(current_of "$PREFIX/current")" == old ]] || fail "$suite changed current on failure"
   printf '%s\n' "$suite" > "$MARKER"
   ln -s releases/new "$PREFIX/previous"
-  if [[ "$OSTYPE" == darwin* ]]; then
-    # 测试目录内用 BSD mv -h 替代 GNU mv -T，均替换链接本身。
-    mkdir -p "$PKG/test-bin"
-    printf '%s\n' '#!/bin/bash' '[[ $1 == -T ]] || exit 2' 'exec /bin/mv -h "$2" "$3"' > "$PKG/test-bin/mv"
-    chmod +x "$PKG/test-bin/mv"
-    PATH="$PKG/test-bin:$PATH"
-  fi
+  bb_test_runtime_mv "$PKG/test-bin"
+  PATH="$PKG/test-bin:$PATH"
   cmd_rollback
   [[ "$(current_of "$PREFIX/current")" == new && "$(current_of "$PREFIX/previous")" == old ]] || fail "$suite failed to restore a verified environment"
   if ( cmd_rollback ); then
@@ -590,6 +594,129 @@ bb_test_install_inventory() (
 )
 bb_test_install_inventory
 
+# 从菜单 4 调用包内的真实安装脚本。只有服务管理、用户身份和套件 CLI 用夹具代替。
+bb_test_rollback_menu() (
+  local world="rollback_$1" mode=$2 suite release prefix cli
+  local root="$out/$world" input='4\nyes\n' rc=0 expected=1 actions="" active=yes
+  local first=old second=old link
+  setup_world "$world" existing
+  local app="$root/home/.bioBox" pkg="$root/pkg/bioBox" state="$root/state" log="$root/installer.log"
+  [[ "$app" == "$(cat "$root/binds/app_root")" && -f "$app/BUILD_INFO.txt" ]] || fail "invalid fixture prefix"
+  cd "$root"
+  if [[ "$1" != legacy_unowned ]]; then
+    printf 'runtimes=protenix pxdesign\n' >> "$app/BUILD_INFO.txt"
+  fi
+  touch "$state/bioBox.active" "$state/systemctl.log"
+  for suite in protenix pxdesign; do
+    prefix="$app/runtime/$suite"
+    mkdir -p "$pkg/runtime/$suite/scripts" "$prefix/bin"
+    cp "$repo/bb_suites/$suite/install_$suite.sh" "$pkg/runtime/$suite/"
+    cp "$repo/scripts/install_common.sh" "$pkg/runtime/$suite/scripts/"
+    for release in old prior; do
+      cli="$prefix/releases/$release/venv/bin/$suite"
+      mkdir -p "$(dirname "$cli")"
+      printf '#!/bin/bash\nexit 0\n' > "$cli"
+      chmod +x "$cli"
+    done
+    ln -s releases/prior "$prefix/previous"
+    ln -s "../current/venv/bin/$suite" "$prefix/bin/$suite-run"
+  done
+  prefix="$app/runtime/pxdesign"
+  cli="$prefix/releases/prior/venv/bin/pxdesign"
+  local stop='--user stop bioBox.service' start='--user start bioBox.service'
+  case "$1" in
+    cancel) input='4\nn\n'; expected=0 ;;
+    dangling) mv "$prefix/releases/prior" "$prefix/releases/moved" ;;
+    outside)
+      mkdir "$app/foreign"
+      mv "$prefix/releases/prior" "$app/foreign/prior"
+      ln -sfn ../../foreign/prior "$prefix/previous"
+      ;;
+    invalid) printf '#!/bin/bash\nexit 1\n' > "$cli" ;;
+    wrong_owner|legacy_unowned)
+      echo another > "$prefix/.installed_by"
+      if [[ "$1" == legacy_unowned ]]; then
+        # 没有套件清单的旧安装只选择安装标记匹配的目录。
+        first=prior expected=0 actions="$stop"$'\n'"$start"
+      fi
+      ;;
+    unknown) touch "$state/fail-is-active" ;;
+    stop_failed) touch "$state/fail-stop"; actions="$stop" ;;
+    ok|stopped|start_failed)
+      first=prior second=prior
+      actions="$stop"$'\n'"$start"
+      if [[ "$1" == start_failed ]]; then
+        touch "$state/fail-start"
+        active=no
+      else
+        expected=0
+      fi
+      ;;
+    partial|partial_stopped|restore_failed)
+      # 第二套件通过停服前检查，第一套件完成切换后再让第二套件失败。
+      cat > "$cli" <<'CLI'
+#!/bin/bash
+if [[ $(readlink "$APP_DIR/runtime/protenix/current") == releases/prior ]]; then
+  touch "$APP_DIR/failed-after-switch"
+  exit 1
+fi
+CLI
+      actions="$stop"$'\n'"$start"
+      if [[ "$1" == restore_failed ]]; then
+        printf '#!/bin/bash\nexit 1\n' > "$app/runtime/protenix/releases/old/venv/bin/protenix"
+        first=prior active=no actions="$stop"
+      fi
+      ;;
+  esac
+  if [[ "$1" == *stopped ]]; then
+    rm "$state/bioBox.active"
+    active=no actions=""
+  fi
+  if [[ "$mode" == --environment-only ]]; then
+    # 仅回退用例使用临时身份和前缀。完整测试仍走 bwrap。
+    bb_test_runtime_mv "$root/bin"
+    printf '%s\n' '#!/bin/bash' 'if [[ $1 == -u ]]; then echo 1000; else echo fixture; fi' > "$root/bin/id"
+    printf '%s\n' '#!/bin/bash' 'echo "fixture:x:1000:1000:fixture:$HOME:/bin/bash"' > "$root/bin/getent"
+    chmod +x "$root/bin/id" "$root/bin/getent"
+    printf '%b' "$input" | env -i HOME="$root/home" BIOBOX_PREFIX="$app" BB_TEST_STATE_DIR="$state" \
+      PATH="$root/bin:/usr/bin:/bin" bash "$pkg/install_bioBox.sh" >"$log" 2>&1 || rc=$?
+  else
+    run_installer "$world" "$input"
+    rc=$(cat "$root/installer.rc")
+  fi
+  [[ $rc == "$expected" ]] || fail "$world exit $rc: $(cat "$log")"
+  [[ "$(grep -v '^--user is-active ' "$state/systemctl.log" || true)" == "$actions" ]] || fail "$world service actions: $(cat "$state/systemctl.log")"
+  [[ "$active" == yes && -f "$state/bioBox.active" || "$active" == no && ! -f "$state/bioBox.active" ]] || fail "$world changed service state"
+  for suite in protenix pxdesign; do
+    prefix="$app/runtime/$suite"
+    release=$first
+    [[ "$suite" == protenix ]] || release=$second
+    [[ $(readlink "$prefix/current") == "releases/$release" ]] || fail "$world wrong $suite current"
+    if [[ $release == old ]]; then link=releases/prior; else link=releases/old; fi
+    if [[ "$1" == outside && "$suite" == pxdesign ]]; then link=../../foreign/prior; fi
+    [[ $(readlink "$prefix/previous") == "$link" ]] || fail "$world wrong $suite previous"
+  done
+  case "$1" in
+    partial*|restore_failed) [[ -f "$app/failed-after-switch" ]] || fail "$world did not reach the partial switch" ;;
+  esac
+  case "$1" in
+    partial*) grep -q '已恢复操作前的运行时' "$log" || fail "$world restore was not reported" ;;
+    restore_failed) grep -q '恢复不完整' "$log" || fail "$world missing recovery diagnostic" ;;
+    start_failed) grep -q '启动用户服务失败' "$log" || fail "$world missing start diagnostic" ;;
+    outside) grep -q 'previous 的版本路径无效' "$log" || fail "$world missed foreign link" ;;
+    ok|stopped) [[ $(grep -c '运行环境已安装，当前版本 prior' "$log") == 2 ]] || fail "$world wrong runtime summary" ;;
+  esac
+  cmp "$state/old-binary" "$app/bioBox"
+  cmp "$state/old-unit" "$root/home/.config/systemd/user/bioBox.service"
+  grep -qx keep-config-sentinel "$app/conf/config.yaml" || fail "$world changed config"
+  bb_test_install_cleanup "$world" retained
+)
+
+bb_rollback_cases=(partial partial_stopped restore_failed dangling outside invalid wrong_owner legacy_unowned
+  cancel ok stopped unknown stop_failed start_failed)
+for world in "${bb_rollback_cases[@]}"; do bb_test_rollback_menu "$world" "${1:-}"; done
+echo "PASS runtime rollback menu (${#bb_rollback_cases[@]} cases)"
+
 bb_test_resource_guidance() (
   local native="$out/resource_guidance/bioBox" log="$out/resource_guidance/stderr.log" rc
   mkdir -p "$(dirname "$native")"
@@ -686,7 +813,7 @@ cmp "$out/mixed_no_start/state/old-binary" "$app/bioBox" || fail "binary changed
 if grep -Eq '(^|[[:space:]])--user start bioBox.service$' "$out/mixed_no_start/state/systemctl.log"; then
   fail "mixed state started the service"
 fi
-grep -q 'not starting bioBox with a mixed runtime or binary' "$out/mixed_no_start/installer.log" || fail "missing mixed-state message"
+grep -Fq 'not starting bioBox with a mixed runtime, binary or BUILD_INFO.txt' "$out/mixed_no_start/installer.log" || fail "missing mixed-state message"
 
 # Case 3: clean new install as the regular user (no linger auth).
 setup_world clean_install_ok empty
@@ -1137,11 +1264,12 @@ for world in resource_missing resource_check_error; do
   bb_test_install_cleanup "$world" success
 done
 
+total_cases=$((42 + ${#bb_rollback_cases[@]}))
 {
   echo "fixture_only=true"
   echo "host_root_install=false"
-  echo "cases_passed=42"
+  echo "cases_passed=$total_cases"
 } > "$out/result.txt"
 
-echo "instance install/update legacy-preflight, config, linger, resource guidance, and restore fixtures PASS (42 cases)"
+echo "instance install/update legacy-preflight, config, linger, resource guidance, and restore fixtures PASS ($total_cases cases)"
 cat "$out/result.txt"

@@ -152,13 +152,24 @@ cmd_update() {
   say "升级完成：${cur} -> ${id}（回退：$0 rollback）"
 }
 
+# 只读检查，供停服前预检和实际切换共用。两个链接必须能在本套件内互换。
+bb_runtime_verify_previous() {
+  local link target
+  [[ -f "$MARKER" && ! -L "$MARKER" && "$(<"$MARKER")" == "$APP" ]] || die "安装标记与 $APP 不符"
+  for link in current previous; do
+    [[ -L "$PREFIX/$link" && -d "$PREFIX/$link" ]] || die "$link 未指向有效版本目录"
+    target=$(readlink "$PREFIX/$link")
+    [[ "$target" =~ ^releases/[^./][^/]*$ && ! -L "$PREFIX/$target" ]] || die "$link 的版本路径无效"
+  done
+  [[ ! "$PREFIX/current" -ef "$PREFIX/previous" ]] || die "当前版本与上一版本相同"
+  verify_release "$PREFIX/previous" || die "上一版本 $(link_target_name "$PREFIX/previous") 自检失败，不回退"
+}
+
 cmd_rollback() {
-  [[ -f "${MARKER}" && -L "${PREFIX}/current" ]] || die "${PREFIX} 下没有安装"
-  [[ -L "${PREFIX}/previous" && -d "${PREFIX}/previous/" ]] || die "没有可回退的上一版本"
   local cur prev
+  bb_runtime_verify_previous
   cur="$(link_target_name "${PREFIX}/current")"
   prev="$(link_target_name "${PREFIX}/previous")"
-  verify_release "${PREFIX}/releases/${prev}" || die "上一版本 ${prev} 自检失败，不回退"
   switch_link current "releases/${prev}"
   switch_link previous "releases/${cur}"
   say "已回退：${cur} -> ${prev}"
@@ -185,6 +196,11 @@ cmd_uninstall() {
 }
 
 cmd_status() {
+  if [[ "${1:-}" == --previous ]]; then
+    bb_runtime_verify_previous
+    say "上一版本 $(link_target_name "$PREFIX/previous") 自检通过。"
+    return 0
+  fi
   say "安装目录：${PREFIX}"
   if [[ ! -f "${MARKER}" || ! -L "${PREFIX}/current" ]]; then
     say "状态：未安装"
@@ -216,6 +232,7 @@ usage() {
   uninstall          卸载程序，保留配置和权重
   uninstall --purge  连同配置和权重一起删除
   status             查看安装状态
+  status --previous  只读检查上一版本能否回退
 安装、更新只准备并自检运行环境。资源由 bioBox 单独检查，缺少资源时对应功能暂不可用。
 USAGE
 }
@@ -226,7 +243,7 @@ main() {
     update)    cmd_update ;;
     rollback)  cmd_rollback ;;
     uninstall) shift; cmd_uninstall "${1:-}" ;;
-    status)    cmd_status ;;
+    status)    cmd_status "${2:-}" ;;
     -h|--help|help) usage ;;
     *) usage >&2; exit 2 ;;
   esac

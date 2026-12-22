@@ -45,6 +45,7 @@ cd ~/pxd_job
 
 ```bash
 ./install_pxdesign.sh update            # 在新版本解压目录里执行；配置和权重保留，失败不影响当前版本
+./install_pxdesign.sh status --previous # 只读检查上一版本能否回退
 ./install_pxdesign.sh rollback          # 回退上一版本
 ./install_pxdesign.sh status            # 版本、提交、是否可运行
 ./install_pxdesign.sh uninstall         # 卸载，保留配置和权重

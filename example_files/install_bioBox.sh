@@ -292,8 +292,8 @@ function runtime_installed() {
     [[ -f "${RUNTIME_DIR}/$1/.installed_by" && -L "${RUNTIME_DIR}/$1/current" ]]
 }
 
-function runtime_current() {
-    local link="${RUNTIME_DIR}/$1/current"
+function bb_install_runtime_version() {
+    local link="${RUNTIME_DIR}/$1/${2:-current}"
     if [[ -L "${link}" ]]; then
         basename "$(readlink "${link}")"
     fi
@@ -301,11 +301,10 @@ function runtime_current() {
 
 function snapshot_runtime_currents() {
     local app
-    RUNTIME_SNAPSHOT_APPS=()
+    RUNTIME_SNAPSHOT_APPS=("$@")
     RUNTIME_SNAPSHOT_CURRENTS=()
-    for app in "${RUNTIME_APPS[@]}"; do
-        RUNTIME_SNAPSHOT_APPS+=("${app}")
-        RUNTIME_SNAPSHOT_CURRENTS+=("$(runtime_current "${app}")")
+    for app in "$@"; do
+        RUNTIME_SNAPSHOT_CURRENTS+=("$(bb_install_runtime_version "$app")")
     done
 }
 
@@ -314,13 +313,13 @@ function restore_updated_runtimes() {
     for i in "${!RUNTIME_SNAPSHOT_APPS[@]}"; do
         app="${RUNTIME_SNAPSHOT_APPS[$i]}"
         before="${RUNTIME_SNAPSHOT_CURRENTS[$i]}"
-        now="$(runtime_current "${app}")"
+        now="$(bb_install_runtime_version "$app")"
         if [[ "${now}" == "${before}" ]]; then
             continue
         fi
-        if [[ -n "${before}" && -L "${RUNTIME_DIR}/${app}/previous" ]]; then
+        if [[ -n "$before" && -L "$RUNTIME_DIR/$app/previous" && "$(readlink "$RUNTIME_DIR/$app/previous")" == "releases/$before" ]]; then
             if ! runtime_cmd "${app}" rollback; then
-                echo "${app}: rollback after failed update did not succeed"
+                echo "$app 恢复到操作前的版本 $before 失败。" >&2
                 rc=1
             fi
         elif [[ -z "${before}" ]] && runtime_installed "${app}"; then
@@ -329,10 +328,10 @@ function restore_updated_runtimes() {
                 rc=1
             fi
         else
-            echo "${app}: current changed during a failed service update and cannot be restored"
+            echo "$app 当前版本已变化，无法恢复到操作前的版本 ${before:-无}。" >&2
             rc=1
         fi
-        now="$(runtime_current "${app}")"
+        now="$(bb_install_runtime_version "$app")"
         if [[ "${now}" != "${before}" ]]; then
             echo "${app}: current is ${now:-none}, wanted ${before:-none}"
             rc=1
@@ -440,7 +439,7 @@ function bb_install_report() {
         runtime_ok=0
         if runtime_installed "$app" && [[ -x "$RUNTIME_DIR/$app/current/venv/bin/$app" && -x "$RUNTIME_DIR/$app/bin/$app-run" ]]; then
             runtime_ok=1
-            echo "$app 运行环境已安装，当前版本 $(runtime_current "$app")。"
+            echo "$app 运行环境已安装，当前版本 $(bb_install_runtime_version "$app")。"
         else
             echo "$app 运行环境未就绪，对应功能暂不可用。"
         fi
@@ -765,7 +764,7 @@ function install() {
     local runtime_rc=0
     echo "开始安装 ${APP_NAME}：安装目录 ${APP_DIR}，用户单元 ${SYSTEMD_PATH}/${APP_NAME}.service，用户 ${INSTALL_USER}"
     owner_mkdir "${APP_DIR}" "${APP_DIR}/logs" "${APP_DIR}/conf" "${APP_DIR}/data"
-    snapshot_runtime_currents
+    snapshot_runtime_currents "${RUNTIME_APPS[@]}"
     install_runtimes || runtime_rc=$?
     if [[ $runtime_rc -ne 0 && $runtime_rc -ne $RESOURCE_NOT_READY_RC ]]; then
         echo "runtime installation failed; ${APP_NAME} binary/config unchanged"
@@ -800,7 +799,7 @@ function updateBinary() {
     BINARY_BAK=""
     UNIT_BAK=""
     systemctl_user stop "${APP_NAME}.service"
-    snapshot_runtime_currents
+    snapshot_runtime_currents "${RUNTIME_APPS[@]}"
     install_runtimes || runtime_rc=$?
     if [[ $runtime_rc -ne 0 && $runtime_rc -ne $RESOURCE_NOT_READY_RC ]]; then
         echo "运行时更新失败，主程序未替换。" >&2
@@ -848,13 +847,23 @@ function uninstall() {
     fi
 }
 
+function bb_install_runtime_links_match() {
+    local dir="$RUNTIME_DIR/$1"
+    if [[ -n "$2" && -n "$3" && -d "$dir/current" && -d "$dir/previous" &&
+          "$(readlink "$dir/current")" == "releases/$2" && "$(readlink "$dir/previous")" == "releases/$3" ]]; then
+        return 0
+    fi
+    echo "$1 运行时链接与预期不符，应为 current=$2、previous=$3。" >&2
+    return 1
+}
+
 function rollbackRuntime() {
-    local i app was_active=0 rc=0
-    local -a targets=()
+    local i app was_active=0 rc=0 restore_rc=0
+    local -a targets=() previous=()
     bb_install_load_runtimes installed || return 1
     for i in "${!RUNTIME_APPS[@]}"; do
         app=${RUNTIME_APPS[i]}
-        if [[ -L "$RUNTIME_DIR/$app/previous" ]]; then
+        if [[ -L "$RUNTIME_DIR/$app/previous" || -e "$RUNTIME_DIR/$app/previous" ]]; then
             targets+=("$app")
         fi
     done
@@ -864,14 +873,51 @@ function rollbackRuntime() {
     fi
     runtime_pkg_ok "${targets[@]}" || return 1
     bb_install_confirm "确认回退运行时（${targets[*]}）到上一版本？" || return 0
+    snapshot_runtime_currents "${targets[@]}"
+    for i in "${!targets[@]}"; do
+        app=${targets[i]}
+        previous[i]=$(bb_install_runtime_version "$app" previous)
+        if ! runtime_cmd "$app" status --previous </dev/null ||
+           ! bb_install_runtime_links_match "$app" "${RUNTIME_SNAPSHOT_CURRENTS[i]}" "${previous[i]}"; then
+            echo "$app 无法回退，服务和运行时保持原状。" >&2
+            return 1
+        fi
+    done
     if service_active; then
         was_active=1
-        systemctl_user stop "${APP_NAME}.service"
+        if ! systemctl_user stop "${APP_NAME}.service"; then
+            echo "停止用户服务失败，未切换运行时。" >&2
+            return 1
+        fi
+    elif [[ $? -ne 3 ]]; then
+        # is-active 返回 3 表示服务未运行。查询失败时不能当作已停服。
+        echo "无法确认用户服务状态，取消回退。" >&2
+        return 1
     fi
-    for app in "${targets[@]}"; do
-        runtime_cmd "$app" rollback || rc=1
+    for i in "${!targets[@]}"; do
+        app=${targets[i]}
+        if ! runtime_cmd "$app" rollback ||
+           ! bb_install_runtime_links_match "$app" "${previous[i]}" "${RUNTIME_SNAPSHOT_CURRENTS[i]}"; then
+            echo "$app 回退失败，正在恢复操作前的运行时。" >&2
+            rc=1
+            break
+        fi
     done
-    [[ $was_active -eq 1 ]] && systemctl_user start "${APP_NAME}.service"
+    if [[ $rc -ne 0 ]]; then
+        restore_updated_runtimes || restore_rc=1
+        for i in "${!targets[@]}"; do
+            bb_install_runtime_links_match "${targets[i]}" "${RUNTIME_SNAPSHOT_CURRENTS[i]}" "${previous[i]}" || restore_rc=1
+        done
+        if [[ $restore_rc -ne 0 ]]; then
+            echo "运行时恢复不完整，保持停服。请核对各套件的 current 和 previous 后再启动 $APP_NAME。" >&2
+            return 1
+        fi
+        echo "已恢复操作前的运行时，本次回退未完成。" >&2
+    fi
+    if [[ $was_active -eq 1 ]] && ! systemctl_user start "${APP_NAME}.service"; then
+        echo "运行时版本已核对，但启动用户服务失败。请用菜单 5 查看状态，避免重复回退。" >&2
+        return 1
+    fi
     BB_INSTALL_PENDING_APPS=()
     bb_install_report
     return "$rc"
