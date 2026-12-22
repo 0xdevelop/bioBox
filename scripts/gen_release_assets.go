@@ -1239,17 +1239,29 @@ func checkWorkflow() error {
 		"collect_public_release_assets.sh", "gen_release_assets.go complete",
 		"SHA256SUMS", "gh release download", "gh release upload",
 	}
+	majorTag := regexp.MustCompile(`^v[1-9][0-9]*$`)
+	var hasTagAction bool
 	var buildSteps []string
 	for name, j := range wf.Jobs {
 		for _, s := range j.Steps {
+			action, ref, _ := strings.Cut(s.Uses, "@")
+			switch action {
+			case "mathieudutour/github-tag-action":
+				if name != "release" || !majorTag.MatchString(ref) {
+					return errors.New("release must use a major tag of github-tag-action")
+				}
+				hasTagAction = true
+			case "actions/setup-go":
+				if name != "Build" || s.If != "" || !majorTag.MatchString(ref) || s.With["go-version-file"] != "go.mod" || s.With["go-version"] != "" {
+					return errors.New("Build must use a major tag of setup-go and read the Go version from go.mod")
+				}
+				buildSteps = append(buildSteps, action)
+			}
 			if strings.HasPrefix(s.Uses, bbReleaseUploadAction) {
 				if name != "Build" || s.If != "" || s.Uses != bbReleaseUploadAction+"latest" || s.With["path"] != bbReleaseUploadPath {
 					return fmt.Errorf("each Build runner must use Upload to Assets for %s", bbReleaseUploadPath)
 				}
 				buildSteps = append(buildSteps, s.Name)
-			}
-			if s.Uses == "actions/setup-go@v6" && s.With["go-version-file"] != "go.mod" {
-				return errors.New("CI must provision the actual service Go toolchain")
 			}
 			if s.Run == "" {
 				continue
@@ -1282,17 +1294,20 @@ func checkWorkflow() error {
 			}
 		}
 	}
+	if !hasTagAction {
+		return errors.New("release must use github-tag-action")
+	}
 	if !reflect.DeepEqual(buildSteps, []string{
+		"actions/setup-go",
 		`bash ./build.sh pack release "linux_$TARGET_ARCH"`,
 		`bash ./build.sh pack test "linux_$TARGET_ARCH"`,
 		`bash scripts/check_bundle_resources.sh "build/upload_tmp_dir/bioBox_linux_${TARGET_ARCH}_release_${version}.zip"`,
 		"Upload to Assets",
 	}) {
-		return fmt.Errorf("Build must pack release then test, smoke the release bundle and upload once, got %q", buildSteps)
+		return fmt.Errorf("Build must set up Go, pack release then test, smoke the release bundle and upload once, got %q", buildSteps)
 	}
 	text := string(b)
 	for _, required := range []string{
-		"mathieudutour/github-tag-action@v6.2",
 		"ncipollo/release-action@v1",
 		"bodyFile: changelog/${{ env.LATEST_TAG }}.md",
 		"check_native_build.sh",
