@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/0xdevelop/bioBox/bb_config"
+	"github.com/0xdevelop/bioBox/bb_custom_cmd/bb_user_unit"
 	"github.com/0xdevelop/xjbBox"
 )
 
@@ -90,6 +91,72 @@ fi
 	return root, unit, app
 }
 
+func bbTestUpdateProgram(name string) string {
+	return name + "\x00" + bb_user_unit.BBUserUnitCapability + "\x00"
+}
+
+func bbTestUpdateRelease(t *testing.T, configPath, program string) string {
+	t.Helper()
+	var bundle bytes.Buffer
+	z := zip.NewWriter(&bundle)
+	for name, data := range map[string]string{
+		"bioBox": program, "bioBox.service": "[Service]\nExecStart=__APP_DIR__/bioBox\nWorkingDirectory=__APP_DIR__\n",
+	} {
+		f, err := z.Create("bioBox/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.Write([]byte(data)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/latest" {
+			fmt.Fprintf(w, `{"tag_name":"v1.0.0","assets":[{"name":"pkg.zip","digest":"sha256:%x"}]}`, sha256.Sum256(bundle.Bytes()))
+			return
+		}
+		w.Write(bundle.Bytes())
+	}))
+	t.Cleanup(server.Close)
+	t.Setenv("UPDATE_RELEASE_API_URL", server.URL+"/latest")
+	config := "update:\n  upstream_url: " + server.URL + "/pkg.zip\n"
+	bbTestUpdateWrite(t, configPath, config)
+	return config
+}
+
+func TestBBUpdateRejectsUnmarkedTarget(t *testing.T) {
+	root, unit, app := bbTestUpdateInstance(t)
+	binary := filepath.Join(app.AppRunAsDir, app.AppName)
+	units := filepath.Join(root, "systemd", "user")
+	own, peer := filepath.Join(units, unit), filepath.Join(units, "bioBox.service")
+	files := map[string]string{
+		binary: bbTestUpdateProgram("current"),
+		own:    "ExecStart=" + binary + "\nWorkingDirectory=" + app.AppRunAsDir + "\n",
+		peer:   "ExecStart=/other/bioBox\nWorkingDirectory=/other\n",
+	}
+	for path, data := range files {
+		bbTestUpdateWrite(t, path, data)
+	}
+	files[app.AppConfigFilePath] = bbTestUpdateRelease(t, app.AppConfigFilePath, "legacy")
+	if err := runUpdate(updateOptions{assumeYes: true}, app); err == nil || !strings.Contains(err.Error(), unit) {
+		t.Fatalf("unmarked package: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "actions")); !os.IsNotExist(err) {
+		t.Fatalf("unmarked update changed service state: %v", err)
+	}
+	for path, want := range files {
+		if got, err := os.ReadFile(path); err != nil || string(got) != want {
+			t.Fatalf("unmarked update changed %s: %q %v", path, got, err)
+		}
+		if backups, err := filepath.Glob(path + ".bak_*"); err != nil || len(backups) != 0 {
+			t.Fatalf("unexpected backup %v: %v", backups, err)
+		}
+	}
+}
+
 func TestBBUpdateUnitOwnership(t *testing.T) {
 	root, unit, app := bbTestUpdateInstance(t)
 	write := func(path, data string) { bbTestUpdateWrite(t, path, data) }
@@ -98,11 +165,13 @@ func TestBBUpdateUnitOwnership(t *testing.T) {
 	binary := filepath.Join(dir, "bioBox")
 	backup := "bioBox.bak_2026-12-11_10-00-00"
 	write(binary, "current")
-	write(filepath.Join(dir, backup), "previous")
+	previous := bbTestUpdateProgram("previous")
+	write(filepath.Join(dir, backup), previous)
 	legacy := filepath.Join(units, "bioBox.service")
 	own := filepath.Join(units, unit)
 	content := "ExecStart=" + binary + "\nWorkingDirectory=" + dir + "\n"
-	write(legacy, "ExecStart=/other/bioBox\nWorkingDirectory=/other\n")
+	peerContent := "ExecStart=/other/bioBox\nWorkingDirectory=/other\n"
+	write(legacy, peerContent)
 	rollback := func() error {
 		return runRollback(updateOptions{assumeYes: true, backupName: backup}, app)
 	}
@@ -133,38 +202,13 @@ func TestBBUpdateUnitOwnership(t *testing.T) {
 		t.Fatalf("rollback service actions: %q %v", got, err)
 	}
 	t.Run("online update", func(t *testing.T) {
-		var bundle bytes.Buffer
-		z := zip.NewWriter(&bundle)
-		for name, data := range map[string]string{
-			"bioBox": "updated", "bioBox.service": "[Service]\nExecStart=__APP_DIR__/bioBox\nWorkingDirectory=__APP_DIR__\n",
-		} {
-			f, err := z.Create("bioBox/" + name)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := f.Write([]byte(data)); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if err := z.Close(); err != nil {
-			t.Fatal(err)
-		}
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/latest" {
-				fmt.Fprintf(w, `{"tag_name":"v1.0.0","assets":[{"name":"pkg.zip","digest":"sha256:%x"}]}`, sha256.Sum256(bundle.Bytes()))
-				return
-			}
-			w.Write(bundle.Bytes())
-		}))
-		defer server.Close()
-		t.Setenv("UPDATE_RELEASE_API_URL", server.URL+"/latest")
-		originalConfig := "update:\n  upstream_url: " + server.URL + "/pkg.zip\n"
-		write(app.AppConfigFilePath, originalConfig)
+		updated := bbTestUpdateProgram("updated")
+		originalConfig := bbTestUpdateRelease(t, app.AppConfigFilePath, updated)
 		write(filepath.Join(root, "fail-once"), "")
 		if err := runUpdate(updateOptions{assumeYes: true}, app); err == nil {
 			t.Fatal("update accepted failed restart")
 		}
-		for path, want := range map[string]string{own: content, binary: "previous", app.AppConfigFilePath: originalConfig} {
+		for path, want := range map[string]string{own: content, binary: previous, app.AppConfigFilePath: originalConfig} {
 			if got, err := os.ReadFile(path); err != nil || string(got) != want {
 				t.Fatalf("update did not restore %s: %q %v", path, got, err)
 			}
@@ -179,8 +223,8 @@ func TestBBUpdateUnitOwnership(t *testing.T) {
 		for path, want := range map[string]string{
 			filepath.Join(root, "actions"): "--user daemon-reload\n--user restart " + unit + "\n",
 			own:                            "[Service]\n" + content,
-			legacy:                         "ExecStart=/other/bioBox\nWorkingDirectory=/other\n",
-			binary:                         "updated",
+			legacy:                         peerContent,
+			binary:                         updated,
 		} {
 			got, err := os.ReadFile(path)
 			if err != nil || strings.TrimSpace(string(got)) != strings.TrimSpace(want) {
@@ -191,7 +235,7 @@ func TestBBUpdateUnitOwnership(t *testing.T) {
 			if err := rollbackAction([]string{"-y"}, app); err != nil {
 				t.Fatal(err)
 			}
-			for path, want := range map[string]string{binary: "previous", app.AppConfigFilePath: originalConfig} {
+			for path, want := range map[string]string{binary: previous, app.AppConfigFilePath: originalConfig} {
 				if got, err := os.ReadFile(path); err != nil || string(got) != want {
 					t.Fatalf("rollback after update: %s: %q %v", path, got, err)
 				}
@@ -200,7 +244,7 @@ func TestBBUpdateUnitOwnership(t *testing.T) {
 		if err := runUpdate(updateOptions{assumeYes: true}, app); err != nil {
 			t.Fatal(err)
 		}
-		if got, err := os.ReadFile(binary); err != nil || string(got) != "updated" {
+		if got, err := os.ReadFile(binary); err != nil || string(got) != updated {
 			t.Fatalf("second upgrade: %q %v", got, err)
 		}
 	})
@@ -208,6 +252,7 @@ func TestBBUpdateUnitOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(filepath.Join(root, "actions"), "")
+	write(filepath.Join(dir, backup), "legacy")
 	if err := rollback(); err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +263,7 @@ func TestBBUpdateUnitOwnership(t *testing.T) {
 }
 
 func TestBBRollbackLifecycle(t *testing.T) {
-	for _, scenario := range []string{"active", "inactive", "fail-once", "inactive-once", "fail", "unknown", "foreign", "missing-config-backup"} {
+	for _, scenario := range []string{"active", "inactive", "fail-once", "inactive-once", "fail", "unknown", "foreign", "legacy", "missing-config-backup"} {
 		t.Run(scenario, func(t *testing.T) {
 			root, unit, app := bbTestUpdateInstance(t)
 			const suffix = ".bak_2026-12-11_10-00-00"
@@ -234,8 +279,12 @@ func TestBBRollbackLifecycle(t *testing.T) {
 				return string(data)
 			}
 			write(filepath.Join(root, "systemd", "user", unit), "ExecStart="+exe+"\nWorkingDirectory="+app.AppRunAsDir+"\n")
-			write(exe, "A")
-			write(exe+suffix, "B")
+			current, previous := bbTestUpdateProgram("A"), bbTestUpdateProgram("B")
+			if scenario == "legacy" {
+				previous = "#!/bin/sh\n: > \"$XDG_CONFIG_HOME/probed\"\n"
+			}
+			write(exe, current)
+			write(exe+suffix, previous)
 			write(cfg, "A-config")
 			write(actions, "")
 			peer := filepath.Join(root, "peer")
@@ -250,13 +299,27 @@ func TestBBRollbackLifecycle(t *testing.T) {
 			write(filepath.Join(root, scenario), "")
 			rollback := func() error { return rollbackAction([]string{"-y"}, app) }
 			switch scenario {
-			case "unknown", "foreign":
-				if rollback() == nil || read(exe) != "A" || read(cfg) != "A-config" || read(peer) != "untouched" || read(actions) != "" {
+			case "unknown", "foreign", "legacy":
+				err := rollback()
+				if scenario == "legacy" {
+					if err == nil || !strings.Contains(err.Error(), unit) {
+						t.Fatalf("unmarked backup: %v", err)
+					}
+					if retry := rollbackAction([]string{"-y", filepath.Base(exe + suffix)}, app); retry == nil || !strings.Contains(retry.Error(), unit) {
+						t.Fatalf("explicit unmarked backup: %v", retry)
+					}
+				}
+				if err == nil || read(exe) != current || read(cfg) != "A-config" || read(peer) != "untouched" || read(actions) != "" {
 					t.Fatal("unsafe rollback was not rejected before mutation")
+				}
+				for _, pattern := range []string{exe + ".rollback_*", cfg + ".rollback_*", filepath.Join(root, "probed")} {
+					if paths, err := filepath.Glob(pattern); err != nil || len(paths) != 0 {
+						t.Fatalf("unexpected side effects: %v %v", paths, err)
+					}
 				}
 				return
 			case "fail":
-				if err := rollback(); err == nil || !strings.Contains(err.Error(), "恢复不完整") || read(exe) != "A" || read(cfg) != "A-config" {
+				if err := rollback(); err == nil || !strings.Contains(err.Error(), "恢复不完整") || read(exe) != current || read(cfg) != "A-config" {
 					t.Fatalf("persistent failure not reported or files not restored: %v", err)
 				}
 				if err := os.Remove(filepath.Join(root, "fail")); err != nil {
@@ -266,7 +329,7 @@ func TestBBRollbackLifecycle(t *testing.T) {
 				if rollback() == nil {
 					t.Fatal("failed restart accepted")
 				}
-				if read(exe) != "A" || read(cfg) != "A-config" || strings.Count(read(actions), "--user restart "+unit+"\n") != 2 {
+				if read(exe) != current || read(cfg) != "A-config" || strings.Count(read(actions), "--user restart "+unit+"\n") != 2 {
 					t.Fatalf("incomplete recovery: binary=%q config=%q actions=%q", read(exe), read(cfg), read(actions))
 				}
 				if _, err := os.Stat(filepath.Join(root, "inactive")); !os.IsNotExist(err) {
@@ -280,7 +343,7 @@ func TestBBRollbackLifecycle(t *testing.T) {
 			if scenario == "missing-config-backup" {
 				wantCfg = "A-config"
 			}
-			if read(exe) != "B" || read(cfg) != wantCfg {
+			if read(exe) != previous || read(cfg) != wantCfg {
 				t.Fatalf("did not reach B: %s %s", read(exe), read(cfg))
 			}
 			if scenario == "inactive" && strings.Contains(read(actions), "restart") {
@@ -291,7 +354,7 @@ func TestBBRollbackLifecycle(t *testing.T) {
 			if err := rollback(); err != nil {
 				t.Fatal(err)
 			}
-			if read(exe) != "B" || read(cfg) != "operator-change" || read(actions) != "" {
+			if read(exe) != previous || read(cfg) != "operator-change" || read(actions) != "" {
 				t.Fatalf("repeat changed the installation: %s %s %s", read(exe), read(cfg), read(actions))
 			}
 			if candidate, err := newestBinaryBackup(app.AppRunAsDir, app.AppName); err != nil || candidate != exe+suffix {
@@ -308,7 +371,7 @@ func TestBBRollbackLifecycle(t *testing.T) {
 				if err := rollbackAction([]string{"-y", filepath.Base(copies[0])}, app); err != nil {
 					t.Fatal(err)
 				}
-				if read(exe) != "A" || read(cfg) != "A-config" {
+				if read(exe) != current || read(cfg) != "A-config" {
 					t.Fatal("explicit backup did not restore the pair")
 				}
 			}

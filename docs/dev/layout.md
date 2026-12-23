@@ -46,7 +46,8 @@ git ls-tree --full-tree -rt HEAD | awk -F '\t' '{
 | `bb_common/bb_resource` | 在消费方启动前准备并校验资源文件 |
 | `bb_common/bb_structure_cartoon` | 业务 Web 和调试台共用的结构绘图源码。两端用 `file:` 引用本地包 `@biobox/structure-cartoon`，各自提供 Three.js 并维护自己的 `structure_stage.ts` |
 | `bb_config/` | 服务配置与缺省资源清单 |
-| `bb_custom_cmd/` | 自定义命令 |
+| `bb_custom_cmd/` | `version`、`update`、`rollback` 入口，负责程序和配置的替换与恢复 |
+| `bb_custom_cmd/bb_user_unit/` | 用户单元归属、目标程序兼容性、模板渲染和重启核验。父包传入执行 `systemctl --user` 的 Go 回调 |
 | `bb_docs/` | 只 embed `gen_api_docs.sh` 生成的 `api_methods.md`，内部契约不进包 |
 | `bb_frontend/` | 业务 Web 从 `src/index.ts` 启动，管理页仅 admin 可见 |
 | `bb_policy/` | 策略与周期维护调度 |

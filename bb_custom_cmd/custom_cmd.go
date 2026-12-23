@@ -5,6 +5,7 @@ import (
 	"os"
 
 	"github.com/0xdevelop/bioBox/bb_config"
+	"github.com/0xdevelop/bioBox/bb_custom_cmd/bb_user_unit"
 )
 
 var (
@@ -37,6 +38,7 @@ func versionAction(app *bb_config.ExtendApp) {
 	fmt.Printf("构  建  语  言 :  %s\n", app.GoVersion)
 	fmt.Printf("构  建  系  统 :  %s\n", app.PackageOS)
 	fmt.Printf("构 建 时 间 UTC:  %s\n", app.PackageTime)
+	fmt.Printf("用 户 单 元 能力:  %s\n", bb_user_unit.BBUserUnitCapability)
 }
 
 func HandleCustomCmds(args []string, sApp *bb_config.ExtendApp) {

@@ -85,6 +85,8 @@ unzip pxdesign_linux_arm64_release_v*.zip && cd pxdesign
 
 使用自定义前缀时，检查和每次操作都指定同一个独立绝对路径。目录不能互相嵌套，也不能通过符号链接指向另一套安装。新单元名为 `bioBox-<安装路径 SHA-256 的前 16 个十六进制字符>.service`。旧自定义安装若仍由 `bioBox.service` 唯一指向，继续沿用原名。
 
+按路径命名的单元只能交给声明支持这种命名的主程序维护。首次升级后，旧备份可能无法直接回退。检查方式和处理步骤见[跨版本接管](online_update.md#跨版本接管)。
+
 ```bash
 BIOBOX_PREFIX="$HOME/.bioBox-test" ./check_host_env.sh
 BIOBOX_PREFIX="$HOME/.bioBox-test" ./install_bioBox.sh

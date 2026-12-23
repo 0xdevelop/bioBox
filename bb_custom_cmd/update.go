@@ -113,12 +113,17 @@ func newestBinaryBackup(dir, appName string) (string, error) {
 }
 
 func bbUpdateSaveFile(src, dst string, mode os.FileMode) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
 	// 中断后留下的半份程序不能成为可执行的回退目标。
 	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
 	if err != nil {
 		return err
 	}
-	if err = bbUpdateCopyTo(src, out); err == nil && mode != 0600 {
+	if err = bbUpdateCopyTo(in, out); err == nil && mode != 0600 {
 		err = os.Chmod(dst, mode)
 	}
 	if err != nil {
@@ -128,13 +133,7 @@ func bbUpdateSaveFile(src, dst string, mode os.FileMode) error {
 	return nil
 }
 
-func bbUpdateCopyTo(src string, out *os.File) error {
-	in, err := os.Open(src)
-	if err != nil {
-		out.Close()
-		return err
-	}
-	defer in.Close()
+func bbUpdateCopyTo(in io.Reader, out *os.File) error {
 	if _, err := io.Copy(out, in); err != nil {
 		out.Close()
 		return err

@@ -25,9 +25,24 @@ update:
 
 请直接执行目标安装目录中的 `bioBox`。在线升级与回退按该二进制所在目录匹配[用户单元](install.md#安装)，不会根据 `BIOBOX_PREFIX` 改选另一套。只允许一个单元的启动程序和工作目录匹配，且用户管理器必须载入同一文件。未找到、重复匹配、加载状态不一致或状态正在切换时停止。升级在下载结束后再次核对。维护期间锁定本套安装目录，避免和安装菜单或另一个命令同时写入。
 
-普通用户不需要 sudo。若通过 sudo 执行且 `SUDO_USER` 为普通用户，会切回该用户并设置其 `XDG_RUNTIME_DIR` 再执行 `systemctl --user`。旧版二进制可能固定操作 `bioBox.service`，多套并存前请先用新版安装脚本菜单 2 更新旧程序。
+普通用户不需要 sudo。若通过 sudo 执行且 `SUDO_USER` 为普通用户，会切回该用户并设置其 `XDG_RUNTIME_DIR` 再执行 `systemctl --user`。
+
+在线更新按版本号判断是否需要下载。看到 `already latest; nothing to do` 表示跳过，即使同一版本号对应不同提交也不会替换文件。要换用已核实的同版本构建，请在该包的解压目录用菜单 2 更新，再核对安装目录中 `bioBox version` 的提交号。
 
 下载后按 Release 资产的 SHA-256 校验，失败时不替换程序。包内只取文件名恰好等于 `bioBox` 的程序。若包内有 `bioBox.service`，写入用户级单元目录并把 `__APP_DIR__` 换成安装前缀。当前二进制先复制为 `bioBox.bak_<时间戳>`。配置缺 `update` 项时先备份再只补缺失项。同一次升级的配置、服务单元和程序备份使用相同后缀，同秒重名时追加毫秒值。
+
+## 跨版本接管
+
+先用安装菜单 5 确认当前单元名。主程序换版后，下一条维护命令由换入的程序执行。旧版可能固定操作 `bioBox.service`，导致第二套程序重启或改写第一套的单元。
+
+| 实际管理本套程序的单元 | `update` 和 `rollback` 对目标程序的要求 |
+|---|---|
+| `bioBox.service` | 核实唯一归属后，允许旧版接管。沿用这个单元名的历史自定义前缀也适用。 |
+| `bioBox-<路径摘要>.service` | 目标必须声明 `bioBox.user-unit.by-prefix.v1`。缺少声明时，在备份、改配置和重启之前停止。显式指定备份和 `-y` 也不能跳过检查。 |
+
+已安装程序的 `bioBox version` 会显示自身的用户单元能力。检查目标时只读取二进制内的声明，不执行候选文件。声明只表示兼容性。在线升级仍校验发布包摘要，本地回退只选来源可信的备份。
+
+第一次从无声明版本升级后，该旧备份仍会保留。若按路径命名的单元提示无法接管，可以显式选择带声明的备份，或使用支持该能力的整合包，指定原 `BIOBOX_PREFIX` 走菜单 2。旧程序自身没有这项保护，多套并存前先用新版安装脚本更新，勿从第二套目录运行旧程序的在线升级或回退。
 
 ## 回退目标与失败恢复
 
@@ -65,7 +80,9 @@ flowchart TD
   verify -->|失败| leave[安装目录不动并退出]
   verify -->|通过| extract[解出同名二进制到缓存]
   extract --> recheck[复核单元归属和模板]
-  recheck --> bakBin[当前二进制备份为 bak_时间戳]
+  recheck --> compatible{目标支持本套单元?}
+  compatible -->|否| reject[停止替换，保留当前安装]
+  compatible -->|是| bakBin[当前二进制备份为 bak_时间戳]
   bakBin --> cfgMiss{配置缺 update 项?}
   cfgMiss -->|是| bakCfg[备份 config.yaml 后只补缺失项]
   cfgMiss -->|否| unit
@@ -87,7 +104,9 @@ flowchart TD
   same -->|否| confirm{已 -y 或终端确认 yes?}
   confirm -->|否| cancel[退出]
   confirm -->|是| identity[核对安装目录和用户单元]
-  identity --> safety[单独保留操作前的程序副本]
+  identity --> compatible{目标支持本套单元?}
+  compatible -->|否| reject[停止回退，保留当前安装]
+  compatible -->|是| safety[单独保留操作前的程序副本]
   safety --> cfgRestore{存在同戳 config 备份?}
   cfgRestore -->|是| bakCfg[先备份当前配置再还原]
   cfgRestore -->|否| repl
