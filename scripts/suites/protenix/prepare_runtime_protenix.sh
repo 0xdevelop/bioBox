@@ -63,18 +63,6 @@ resolve_src() {
   die "no Protenix source (set PROTENIX_SRC, or use a release package with src/protenix)"
 }
 
-run_step() {
-  local step="$1"; shift
-  local log="${LOG_DIR}/install_${step}.log"
-  echo "${TAG} step=${step}"
-  local rc=0
-  "$@" >"${log}" 2>&1 || rc=$?
-  if [[ ${rc} -ne 0 ]]; then
-    echo "${TAG} FAIL step=${step} rc=${rc} (see logs/install_${step}.log)" >&2
-    exit 1
-  fi
-}
-
 resolve_src_sha() {
   if [[ -n "${SRC_SHA:-}" ]]; then
     return 0
@@ -183,25 +171,25 @@ if [[ "${RECREATE_VENV:-0}" == "1" && -d "${VENV}" ]]; then
   rm -f "${READY_MARK}"
 fi
 if [[ ! -x "${VENV}/bin/python" ]]; then
-  run_step venv "$UV_BIN" venv --python "$BB_RUNTIME_PYTHON" --seed "$VENV"
+  bb_runtime_run_step "$TAG" "$LOG_DIR" venv "$UV_BIN" venv --python "$BB_RUNTIME_PYTHON" --seed "$VENV"
 fi
 PYV="$("${VENV}/bin/python" -c 'import sys;print("%d.%d.%d"%sys.version_info[:3])')"
 [[ "${PYV}" == 3.14.* ]] || die "venv python is ${PYV}, hard constraint requires 3.14 (RECREATE_VENV=1 to rebuild)"
 echo "${TAG} python=${PYV}"
 export VIRTUAL_ENV="${VENV}"
 
-run_step torch "${UV_BIN}" pip install --python "${VENV}/bin/python" \
+bb_runtime_run_step "$TAG" "$LOG_DIR" torch "${UV_BIN}" pip install --python "${VENV}/bin/python" \
   --index-url "${PYPI_INDEX_URL}" --extra-index-url "${TORCH_INDEX_URL}" --index-strategy unsafe-best-match \
   "${TORCH_SPEC[@]}"
 
-run_step build_tools "${UV_BIN}" pip install --python "${VENV}/bin/python" --index-url "${PYPI_INDEX_URL}" \
+bb_runtime_run_step "$TAG" "$LOG_DIR" build_tools "${UV_BIN}" pip install --python "${VENV}/bin/python" --index-url "${PYPI_INDEX_URL}" \
   setuptools wheel ninja packaging cython "numpy>=2.4.1,<2.5"
 
 stage_upstream_src
 
 NBI_ARGS=()
 for p in "${NO_BUILD_ISOLATION_PKGS[@]}"; do NBI_ARGS+=(--no-build-isolation-package "${p}"); done
-run_step protenix env DS_BUILD_OPS=0 "${UV_BIN}" pip install --python "${VENV}/bin/python" \
+bb_runtime_run_step "$TAG" "$LOG_DIR" protenix env DS_BUILD_OPS=0 "${UV_BIN}" pip install --python "${VENV}/bin/python" \
   --override "${OVERRIDES}" \
   --index-url "${PYPI_INDEX_URL}" --extra-index-url "${TORCH_INDEX_URL}" --index-strategy unsafe-best-match \
   "${NBI_ARGS[@]}" \
@@ -211,7 +199,7 @@ run_step protenix env DS_BUILD_OPS=0 "${UV_BIN}" pip install --python "${VENV}/b
 export PATH="${VENV}/bin:${CUDA_HOME}/bin:${PATH}"
 export LAYERNORM_TYPE="${LAYERNORM_TYPE:-torch}"
 echo "${TAG} LAYERNORM_TYPE=${LAYERNORM_TYPE}"
-run_step verify_import "${VENV}/bin/python" -c '
+bb_runtime_run_step "$TAG" "$LOG_DIR" verify_import "${VENV}/bin/python" -c '
 import torch, protenix, runner.batch_inference, cuequivariance_torch, cuequivariance_ops_torch, biotite, rdkit, gemmi
 assert torch.version.cuda and torch.version.cuda.startswith("13"), torch.version.cuda
 assert torch.cuda.is_available(), "torch.cuda.is_available() is False"
@@ -220,7 +208,7 @@ print("torch", torch.__version__, "cuda", torch.version.cuda, "device", torch.cu
 print("biotite", biotite.__version__, "rdkit", rdkit.__version__, "cuequivariance_ops_torch ok")
 '
 cat "${LOG_DIR}/install_verify_import.log"
-run_step verify_cli "${VENV}/bin/protenix" --help
+bb_runtime_run_step "$TAG" "$LOG_DIR" verify_cli "${VENV}/bin/protenix" --help
 "${UV_BIN}" pip freeze --python "${VENV}/bin/python" > "${PREFIX}/conf/pip-freeze.txt"
 echo "${TAG} freeze -> ${PREFIX}/conf/pip-freeze.txt"
 

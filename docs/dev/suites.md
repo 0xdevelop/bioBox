@@ -16,7 +16,7 @@ Protenix 与 PXDesign 的依赖、包装入口和安装脚本在 `bb_suites/`。
 - 根目录 `prepare_runtime.sh` 要求显式选择 `protenix`、`pxdesign` 或 `all`，只准备开发环境，不下载模型资源。两套环境默认分别位于 `bb_prefix/protenix/` 和 `bb_prefix/pxdesign/`。`build.sh` 的任何构建模式都不准备套件环境。
 - Linux 单产品包保留 `install_protenix.sh` / `install_pxdesign.sh`（`install|update|rollback|uninstall [--purge]|status [--previous]`）。`status` 检查当前版本，`status --previous` 只读检查回退目标。默认前缀分别是 `~/.local/share/protenix` 与 `~/.local/share/pxdesign`，可用 `PROTENIX_PREFIX` / `PXDESIGN_PREFIX` 覆盖，不需要 sudo。
 - 整合包的 `install_bioBox.sh` 按 `BUILD_INFO.txt` 选择套件，通过 `runtime/<suite>/install_<suite>.sh` 管理各自的运行环境。安装与更新读取解压包清单，状态查询与运行时回退读取已安装清单。
-- 内部准备脚本在仓库中为 `scripts/suites/<suite>/prepare_runtime_<suite>.sh`，打包后位于各套件的 `scripts/` 目录。`check_host_env.sh` 只做宿主检查，`prepare_runtime_tools.sh` 在系统项满足后按需准备用户工具。详见 [安装规则](install.md#宿主检查与安装)。
+- 内部准备脚本在仓库中为 `scripts/suites/<suite>/prepare_runtime_<suite>.sh`，打包后位于各套件的 `scripts/` 目录。`check_host_env.sh` 只做宿主检查，`prepare_runtime_tools.sh` 按需准备用户工具，并统一记录各套件的步骤和依赖下载进度。独立安装和整合更新共用 `install_common.sh` 的运行环境准备与切换逻辑。详见[安装进度与停服时机](install.md#安装进度与停服时机)。
 
 ## 资源准备入口
 

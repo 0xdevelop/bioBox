@@ -122,7 +122,7 @@ function bb_install_unit_loaded() {
         [[ "$load" == not-found && "$active" == inactive && -z "$file" ]]
     else
         if [[ "$1" == stable && "$active" != active && "$active" != inactive && "$active" != failed ]]; then
-            echo "用户单元状态不明确或正在切换，取消回退。" >&2
+            echo "用户单元状态不明确或正在切换，取消本次操作。" >&2
             return 1
         fi
         [[ "$load" == loaded && "$file" == "$SYSTEMD_PATH/$BB_INSTALL_UNIT" && "$dir" == "$APP_DIR" &&
@@ -497,15 +497,25 @@ function restore_previous_update() {
 # 安装或升级运行时。已有 conf/<app>.env 一律保留，不备份后覆盖。
 # 兼容仍会在环境安装前返回 10 的旧套件，不能把这种情况报告为已安装。
 function install_runtimes() {
-    local app rc=0
+    local app action id i rc=0
     BB_INSTALL_PENDING_APPS=()
     owner_mkdir "${RUNTIME_DIR}" || return 1
-    for app in "${RUNTIME_APPS[@]}"; do
+    for i in "${!RUNTIME_APPS[@]}"; do
+        app=${RUNTIME_APPS[i]}
         rc=0
-        if runtime_installed "${app}"; then
-            runtime_cmd "${app}" update || rc=$?
+        if runtime_installed "$app"; then action=update; else action=install; fi
+        if [[ "${1:-}" == --prepare ]]; then
+            id=$(runtime_cmd "$app" --prepare "$action") || rc=$?
+            if [[ $rc == 0 ]]; then
+                if [[ ! "$id" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ || ! -d "$RUNTIME_DIR/$app/releases/$id" ||
+                      -L "$RUNTIME_DIR/$app/releases/$id" ]]; then
+                    echo "$app 未返回有效的运行环境目录。" >&2
+                    return 1
+                fi
+                BB_INSTALL_PREPARED[i]="$id"
+            fi
         else
-            runtime_cmd "${app}" install || rc=$?
+            runtime_cmd "$app" "$action" || rc=$?
         fi
         if [[ ${rc} -eq ${RESOURCE_NOT_READY_RC} ]]; then
             BB_INSTALL_PENDING_APPS+=("$app")
@@ -517,6 +527,29 @@ function install_runtimes() {
         return ${RESOURCE_NOT_READY_RC}
     fi
     return 0
+}
+
+# 只清理本次尚未启用的候选目录。复用的当前版本和回退目标必须保留。
+function bb_install_discard_prepared() {
+    local i app id dir
+    for i in "${!BB_INSTALL_PREPARED[@]}"; do
+        app=${RUNTIME_APPS[i]}
+        id=${BB_INSTALL_PREPARED[i]}
+        dir="$RUNTIME_DIR/$app/releases/$id"
+        [[ "$id" != "${RUNTIME_SNAPSHOT_CURRENTS[i]}" && -d "$dir" && ! -L "$dir" ]] || continue
+        bb_install_runtime_dirs_ok "$app" || continue
+        [[ ! "$dir" -ef "$RUNTIME_DIR/$app/current" && ! "$dir" -ef "$RUNTIME_DIR/$app/previous" ]] || continue
+        as_owner rm -rf -- "$dir" || echo "未能清理 $app 的候选目录 $dir" >&2
+    done
+}
+
+function bb_install_activate_prepared() {
+    local i app
+    for i in "${!BB_INSTALL_PREPARED[@]}"; do
+        app=${RUNTIME_APPS[i]}
+        runtime_cmd "$app" --activate "${BB_INSTALL_PREPARED[i]}" "${RUNTIME_SNAPSHOT_CURRENTS[i]}" || return 1
+        unset 'BB_INSTALL_PREPARED[i]'
+    done
 }
 
 function bb_install_service_status_hint() {
@@ -822,12 +855,13 @@ function copy_file_as_owner() {
 # 停服、安装套件前固定主程序及其清单。子 shell 只清理本次副本，保留安装或更新的退出码。
 function bb_install_apply_package() (
     local staged
+    local -a BB_INSTALL_PREPARED=()
     bb_install_check_package || return 1
     bb_install_runtime_dirs_ok "${RUNTIME_APPS[@]}" || return 1
     bb_install_prepare_tools || return
     [[ -d "$APP_DIR" ]] || owner_mkdir "$APP_DIR" || return 1
     staged=$(mktemp -d "$APP_DIR/.$APP_NAME.XXXXXXXX") || return 1
-    trap 'rm -f -- "$staged/$APP_NAME" "$staged/BUILD_INFO.txt" "$staged/$UPDATE_LIST_NAME"; rmdir -- "$staged"' EXIT
+    trap 'bb_install_discard_prepared; rm -f -- "$staged/$APP_NAME" "$staged/BUILD_INFO.txt" "$staged/$UPDATE_LIST_NAME"; rmdir -- "$staged"' EXIT
     copy_file_as_owner "$SCRIPT_DIR/$APP_NAME" "$staged/$APP_NAME" 0755 || return 1
     copy_file_as_owner "$SCRIPT_DIR/BUILD_INFO.txt" "$staged/BUILD_INFO.txt" || return 1
     cp "$SCRIPT_DIR/$UPDATE_LIST_NAME" "$staged/$UPDATE_LIST_NAME" || return 1
@@ -977,20 +1011,36 @@ function updateBinary() {
         echo "update 不需要 root，也不会为升级去 sudo 或改动 lingering。继续以 ${INSTALL_USER} 更新用户前缀中的二进制和运行时。"
     fi
     echo "开始更新 ${APP_NAME}：安装目录 ${APP_DIR}，用户单元 ${SYSTEMD_PATH}/${BB_INSTALL_UNIT}，用户 ${INSTALL_USER}"
-    local runtime_rc=0 BB_INSTALL_INFO_BAK="" BB_INSTALL_INFO_NEW=0
+    local i app runtime_rc=0 BB_INSTALL_INFO_BAK="" BB_INSTALL_INFO_NEW=0
     if [[ -L "$APP_DIR/BUILD_INFO.txt" || ( -e "$APP_DIR/BUILD_INFO.txt" && ! -f "$APP_DIR/BUILD_INFO.txt" ) ]]; then
         echo "已安装的 BUILD_INFO.txt 不是普通文件，停止更新。" >&2
         return 1
     fi
-    bb_install_backup_timestamp || return 1
     BINARY_BAK=""
     UNIT_BAK=""
     bb_install_require_unit || return 1
-    systemctl_user stop "${BB_INSTALL_UNIT}"
     snapshot_runtime_currents "${RUNTIME_APPS[@]}"
-    install_runtimes || runtime_rc=$?
+    echo "准备各套件运行环境，准备完成后再停止服务并切换版本。"
+    install_runtimes --prepare || runtime_rc=$?
     if [[ $runtime_rc -ne 0 && $runtime_rc -ne $RESOURCE_NOT_READY_RC ]]; then
-        echo "运行时更新失败，主程序未替换。" >&2
+        echo "运行环境准备失败，未停止服务或切换版本。" >&2
+        return 1
+    fi
+    bb_install_runtime_dirs_ok "${RUNTIME_APPS[@]}" || return 1
+    for i in "${!BB_INSTALL_PREPARED[@]}"; do
+        app=${RUNTIME_APPS[i]}
+        if [[ "$(bb_install_runtime_version "$app")" != "${RUNTIME_SNAPSHOT_CURRENTS[i]}" ||
+              ! -d "$RUNTIME_DIR/$app/releases/${BB_INSTALL_PREPARED[i]}" ||
+              -L "$RUNTIME_DIR/$app/releases/${BB_INSTALL_PREPARED[i]}" ]]; then
+            echo "$app 运行环境在准备期间已变化，取消更新，未停止服务。" >&2
+            return 1
+        fi
+    done
+    bb_install_require_unit stable || return 1
+    bb_install_backup_timestamp || return 1
+    systemctl_user stop "${BB_INSTALL_UNIT}" || return 1
+    if ! bb_install_activate_prepared; then
+        echo "运行环境切换失败，主程序未替换。" >&2
         restore_previous_update
         return 1
     fi

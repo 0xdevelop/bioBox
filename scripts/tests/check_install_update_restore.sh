@@ -20,6 +20,17 @@ prefix_var=$(echo "$app" | tr 'a-z' 'A-Z')_PREFIX
 prefix=${!prefix_var}
 cmd=${1:-}
 current_of() { if [[ -L "$prefix/current" ]]; then basename "$(readlink "$prefix/current")"; fi; }
+if [[ "$cmd" == --prepare ]]; then
+  [[ ! -e "$prefix/fail-prepare" ]] || exit 42
+  [[ ! -e "$prefix/not-ready" ]] || exit 10
+  if [[ "$2" == update ]]; then target=new; else target=v1; fi
+  mkdir -p "$prefix/releases/$target"
+  printf '%s\n' "$target"
+  exit 0
+elif [[ "$cmd" == --activate ]]; then
+  [[ "$(current_of)" == "$3" && -d "$prefix/releases/$2" ]] || exit 43
+  if [[ -n "$3" ]]; then cmd=update; else cmd=install; fi
+fi
 case "$cmd" in
   install)
     if [[ -f "$prefix/not-ready" ]]; then exit 10; fi
@@ -487,9 +498,9 @@ bb_test_runtime_environment() (
   APP=$suite CLI=$suite PKG="$out/environment-$suite/pkg"
   export HOME="$out/environment-$suite/home"
   prefix_var="$(echo "$suite" | tr 'a-z' 'A-Z')_PREFIX"
-  export "$prefix_var=$out/environment-$suite/user"
+  export "$prefix_var=$out/environment-$suite/user/runtime/$suite"
   source "$repo/scripts/install_common.sh"
-  [[ "$PREFIX" == "$out/environment-$suite/user" ]] || fail "$suite escaped the test prefix"
+  [[ "$PREFIX" == "$out/environment-$suite/user/runtime/$suite" ]] || fail "$suite escaped the test prefix"
   mkdir -p "$PKG/scripts" "$PREFIX/releases/old"
   ln -s releases/old "$PREFIX/current"
   echo "version=fixture" > "$PKG/BUILD_INFO.txt"
@@ -504,7 +515,15 @@ env_file="${var%_PREFIX}_ENV_FILE"
 if [[ "$suite" == pxdesign ]]; then
   [[ "$PXDESIGN_DATA" == "${!var%/releases/*}/data" ]] || exit 42
 fi
+if [[ -n "${FIXTURE_FAIL_PREPARE:-}" ]]; then
+  mkdir -p "${!var}/logs"
+  echo 'failure details' > "${!var}/logs/install_deps.log"
+  exit 42
+fi
 mkdir -p "${!var}/venv/bin"
+if [[ -n "${BIOBOX_PREFIX:-}" ]]; then
+  ln -s "$BIOBOX_PREFIX/runtime/uv/python/python" "${!var}/venv/bin/python"
+fi
 printf '#!/bin/bash\nexit %s\n' "${FIXTURE_VERIFY_RC:-0}" > "${!var}/venv/bin/$suite"
 chmod +x "${!var}/venv/bin/$suite"
 ENVSTUB
@@ -527,10 +546,42 @@ ENVSTUB
   touch "$PREFIX/conf/$suite.env"
   echo 'commit=upgrade' >> "$PKG/BUILD_INFO.txt"
   touch "$PKG/bin/$suite-run"
-  cmd_update
+  main update
   [[ "$(current_of "$PREFIX/current")" == fixture-upgrade && "$(current_of "$PREFIX/previous")" == new ]] || fail "$suite wrong target after next upgrade"
   cmd_rollback
   [[ "$(current_of "$PREFIX/current")" == new && ! -L "$PREFIX/previous" ]] || fail "$suite failed rollback after upgrade"
+
+  # 整合包将同一对准备和启用函数拆开调用，在旧版仍运行时保护两个链接及命令入口。
+  local target
+  export BIOBOX_PREFIX="$out/environment-$suite/user"
+  cp "$repo/scripts/check_host_env.sh" "$PKG/scripts/"
+  mkdir -p "$BIOBOX_PREFIX/runtime/uv/python"
+  cp /usr/bin/true "$BIOBOX_PREFIX/runtime/uv/python/python"
+  ln -s releases/fixture-upgrade "$PREFIX/previous"
+  echo old > "$PREFIX/bin/$suite-run"
+  if ( export FIXTURE_FAIL_PREPARE=1; main --prepare update ); then fail 'preparation failure lost'; fi
+  grep -Fq 'failure details' "$PREFIX/logs/install_deps.log" || fail 'failed step log removed with release'
+  target="$(main --prepare update)"
+  [[ "$target" == fixture-upgrade-* && -f "$PREFIX/releases/$target/BUILD_INFO.txt" ]] || fail 'bad target'
+  [[ $(current_of "$PREFIX/current") == new && $(current_of "$PREFIX/previous") == fixture-upgrade &&
+     -e "$PREFIX/previous/venv/bin/$suite" && "$(<"$PREFIX/bin/$suite-run")" == old ]] || fail 'early switch'
+  if ( main --activate "$target" changed ); then fail 'old version changed during preparation'; fi
+  main --activate "$target" new
+  [[ $(current_of "$PREFIX/current") == "$target" && $(current_of "$PREFIX/previous") == new ]] || fail 'switch failed'
+
+  # 旧版仅写过配置和标记，没有 current 的实例需要在更新时首次安装套件。
+  PREFIX="$out/environment-$suite/legacy/runtime/$suite"
+  MARKER="$PREFIX/.installed_by"
+  export BIOBOX_PREFIX="${PREFIX%/runtime/*}"
+  mkdir -p "$PREFIX/conf" "$BIOBOX_PREFIX/runtime/uv/python"
+  cp /usr/bin/true "$BIOBOX_PREFIX/runtime/uv/python/python"
+  echo "$suite" > "$MARKER"
+  echo keep > "$PREFIX/conf/$suite.env"
+  target="$(main --prepare install)"
+  [[ "$target" == fixture-upgrade && ! -L "$PREFIX/current" && ! -e "$PREFIX/bin/$suite-run" ]] || fail 'early first install'
+  main --activate "$target" ""
+  [[ $(current_of "$PREFIX/current") == "$target" && "$(<"$PREFIX/conf/$suite.env")" == keep ]] || fail 'lost legacy configuration'
+  [[ "$(main --prepare update)" == "$target" ]] || fail 'did not reuse healthy version'
 )
 for suite in protenix pxdesign reader; do bb_test_runtime_environment "$suite"; done
 
@@ -548,6 +599,7 @@ bb_test_install_inventory() (
   linger_state() { echo no; }
   systemctl_user() {
     echo "$*" >> "$root/state/systemctl.log"
+    if [[ "$1" == stop && -f "$root/state/fail-stop" ]]; then return 1; fi
     if [[ "$1" == show ]]; then
       echo ActiveState=active
       printf 'LoadState=loaded\nFragmentPath=%s/bioBox.service\nWorkingDirectory=%s\nNeedDaemonReload=no\n' "$SYSTEMD_PATH" "$APP_DIR"
@@ -594,6 +646,27 @@ bb_test_install_inventory() (
   if bb_install_check_package 2>"$log"; then fail 'package repeats installed metadata'; fi
   cp "$root/list" "$SCRIPT_DIR/UPDATE_LIST.txt"
   bb_install_check_package
+  # 第二个套件准备失败，首个候选版本要清理，旧服务不能被停掉。
+  touch "$RUNTIME_DIR/protenix/fail-prepare"
+  if bb_install_apply_package >"$log" 2>&1; then fail 'failed preparation accepted'; fi
+  rm "$RUNTIME_DIR/protenix/fail-prepare"
+  grep -Fq '准备失败' "$log" || fail 'missing preparation diagnostic'
+  [[ ! -e "$RUNTIME_DIR/reader/releases/v1" && ! -e "$RUNTIME_DIR/reader/current" ]] || fail 'staged reader left behind'
+  [[ $(current_of "$RUNTIME_DIR/protenix/current") == old ]] || fail 'preparation changed current'
+  assert_no_side_effects "$world"
+  touch "$root/state/fail-stop"
+  if bb_install_apply_package >"$log" 2>&1; then fail 'stop failure accepted'; fi
+  rm "$root/state/fail-stop"
+  [[ ! -e "$RUNTIME_DIR/reporter/releases/v1" && ! -e "$RUNTIME_DIR/protenix/releases/new" &&
+     ! -e "$RUNTIME_DIR/reader/current" && $(current_of "$RUNTIME_DIR/protenix/current") == old ]] ||
+    fail 'stop failure left candidates or changed active runtimes'
+  touch "$RUNTIME_DIR/protenix/fail-update"
+  if bb_install_apply_package >"$log" 2>&1; then fail 'failed activation accepted'; fi
+  rm "$RUNTIME_DIR/protenix/fail-update"
+  grep -Fq '运行环境切换失败' "$log" || fail 'missing activation failure'
+  [[ ! -e "$RUNTIME_DIR/reader/current" && ! -e "$RUNTIME_DIR/reporter/releases/v1" &&
+     $(current_of "$RUNTIME_DIR/protenix/current") == old ]] || fail 'partial activation not restored'
+  grep -qx 'start bioBox.service' "$root/state/systemctl.log" || fail 'old service not restarted'
   touch "$root/state/fail-restart"
   if bb_install_apply_package >"$log" 2>&1; then fail 'restart failure accepted'; fi
   cmp "$before" "$installed_info" || fail 'previous runtime list not restored'
@@ -676,7 +749,7 @@ DATE
        tail -n "+$((lines+1))" "$state/systemctl.log" | grep -Ev '^(--user )?(show|is-active|is-enabled) '; then
       fail 'package check ran after preparation or service action'
     fi
-    diff -rq "$before/home" "$home" || fail 'bad package changed an installation or unit'
+    diff -rq --no-dereference "$before/home" "$home" || fail 'bad package changed an installation or unit'
     [[ -x "$pkg/install_bioBox.sh" && ! -f "$state/probed" ]] || fail 'lost installer or ran candidate'
   }
   mkdir -p "$second/conf" "$second/runtime"
@@ -1010,6 +1083,59 @@ RESOURCE_STUB
   [[ "$rc" == 1 ]] && grep -Fq '无法检查 fixture。' "$log" || fail "missing command lost its diagnostic"
 )
 bb_test_resource_guidance
+
+# 依赖管理器的输出会混入源地址和构建脚本输出，终端只能显示安全的进度字段。
+bb_test_runtime_progress() (
+  local dir="$out/runtime-progress" report="$out/runtime-progress.out" rc=0
+  mkdir -p "$dir"
+  source "$repo/scripts/prepare_runtime_tools.sh"
+  cat > "$dir/events" <<'EVENTS'
+Resolved 32 packages in 7.20s
+Downloading first-pkg (12.4MiB)
+Downloading second_pkg (523.6MiB)
+Downloading second_pkg (523.6MiB)
+ Downloaded first-pkg
+ Downloaded first-pkg
+Downloading https://private.invalid/private-token (7MiB)
+ Downloaded leak @ https://private.invalid/private-token
+Building file:///private-token
+   Updating https://private.invalid/private-token (0123456789abcdef0123456789abcdef01234567)
+   Building local-pkg @ file:///private-token
+      Built demo==1.2.3
+ Downloaded second_pkg
+Prepared 4 packages in 1m 2s
+Installed 4 packages in 42ms
+EVENTS
+  bb_runtime_run_step '[fixture]' "$dir" torch cat "$dir/events" >"$report" 2>&1
+  cmp "$dir/events" "$dir/install_torch.log" || fail 'step log changed'
+  [[ $(LC_ALL=C ls -ld "$dir/install_torch.log" | cut -c1-10) == -rw------- ]] || fail 'raw log not private'
+  grep -Fq 'first-pkg (12.4MiB)' "$report" || fail 'missing package and size'
+  [[ $(grep -c '正在下载 second_pkg' "$report") == 1 ]] || fail 'duplicate download'
+  grep -Fq 'Git 依赖，提交 0123456789ab' "$report" || fail 'missing git dependency'
+  grep -Fq '正在构建 local-pkg' "$report" || fail 'missing build'
+  grep -Fq '构建完成 demo==1.2.3' "$report" || fail 'missing version'
+  grep -Fq '2/2' "$report" || fail 'wrong observed download count'
+  grep -Fq '已安装 4' "$report" || fail 'missing install count'
+  [[ $(grep -c '下载完成 ' "$report") == 2 ]] || fail 'duplicate completion'
+  if grep -Eq 'private-token|https:|leak @' "$report"; then fail 'untrusted output in progress'; fi
+  printf 'Checked 1 package in 5ms\n' | bb_runtime_progress '[cached]' 1 >"$report"
+  grep -Fq '已检查 1' "$report" || fail 'cache hit missing'
+  if grep -q '下载' "$report"; then fail 'cache hit reported a download'; fi
+  { echo 'Downloading slow (1.1GiB)'; sleep 2; echo ' Downloaded slow'; } |
+    bb_runtime_progress '[wait]' 1 >"$report"
+  grep -Eq '等待.*slow' "$report" || fail 'silent download missing'
+  grep -q '1/1' "$report" || fail 'timer interrupted the stream'
+  bb_runtime_run_step '[fixture]' "$dir" deps bash -c 'echo "error: private-token" >&2; exit 42' >"$report" 2>&1 || rc=$?
+  [[ "$rc" != 0 ]] && grep -Fq 'rc=42' "$report" || fail 'lost installer failure'
+  grep -Fq 'private-token' "$dir/install_deps.log" || fail 'missing stderr in step log'
+  if grep -Fq 'private-token' "$report"; then fail 'unfiltered error in terminal'; fi
+  ln -s "$dir/events" "$dir/install_invalid.log"
+  if bb_runtime_run_step '[fixture]' "$dir" invalid touch "$dir/unexpected" >"$report" 2>&1; then
+    fail 'accepted symlink for raw log'
+  fi
+  [[ ! -e "$dir/unexpected" ]] || fail 'ran without a usable step log'
+)
+bb_test_runtime_progress
 
 if [[ ${1:-} == --environment-only ]]; then
   echo "runtime separation and resource guidance tests PASS (fixtures only)"

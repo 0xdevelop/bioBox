@@ -47,8 +47,10 @@ bb_prepare_runtime_release() {
   local id="$1" rel="${PREFIX}/releases/$1"
   # 和开发环境入口共用环境自检。安装时不启动传输，执行前仍须通过完整资源校验。
   local -x SKIP_WEIGHTS=1
+  [[ ! -L "$PREFIX/releases" && ! -L "$rel" ]] || die "版本目录不能是符号链接"
   if [[ -d "${rel}" ]]; then
-    [[ "$(link_target_name "${PREFIX}/current")" != "${id}" ]] || die "内部错误：不应重建当前版本 ${id}"
+    [[ ! "$rel" -ef "$PREFIX/current" && ! "$rel" -ef "$PREFIX/previous" ]] ||
+      die "拒绝重建正在使用或归属未确认的版本 ${id}"
     say "清理旧的同名版本目录 ${rel}"
     rm -rf "${rel}"
   fi
@@ -60,13 +62,24 @@ bb_prepare_runtime_release() {
     runtime_env+=("PXDESIGN_DATA=${PREFIX}/data")
   fi
   env "${runtime_env[@]}" bash "${PKG}/scripts/prepare_runtime_${APP}.sh" || rc=$?
+  if [[ $rc == 0 ]]; then
+    cp -f "${PKG}/BUILD_INFO.txt" "${rel}/BUILD_INFO.txt"
+    [[ -d "${PKG}/examples" ]] && cp -a "${PKG}/examples" "${rel}/examples"
+    verify_release "$rel" || rc=$?
+  fi
   if [[ ${rc} -ne 0 ]]; then
+    # 日志与半成品分开，失败后仍可查本套件最近一次失败的同名步骤。
+    local -a logs=("$rel/logs"/install_*.log)
+    if [[ ! -L "$rel/logs" && -f "${logs[0]}" ]]; then
+      if [[ ! -L "$PREFIX/logs" ]] && mkdir -p -m 700 "$PREFIX/logs" && mv -f "${logs[@]}" "$PREFIX/logs/"; then
+        say "失败步骤的日志已保留到 $PREFIX/logs/"
+      else
+        say "未能保留失败日志，请检查 $PREFIX/logs/ 的权限及剩余空间。"
+      fi
+    fi
     rm -rf "${rel}"
     die "版本 ${id} 运行环境准备失败（rc=${rc}），已删除半成品；当前版本未改动"
   fi
-  cp -f "${PKG}/BUILD_INFO.txt" "${rel}/BUILD_INFO.txt"
-  [[ -d "${PKG}/examples" ]] && cp -a "${PKG}/examples" "${rel}/examples"
-  verify_release "${rel}" || { rm -rf "${rel}"; die "版本 ${id} 自检失败，已删除；当前版本未改动"; }
 }
 
 verify_release() {
@@ -114,50 +127,61 @@ bb_runtime_check_host() (
   bb_host_check_system
 )
 
-cmd_install() {
-  [[ ! -f "${MARKER}" || ! -L "${PREFIX}/current" ]] || die "已安装在 ${PREFIX}，升级请用 update"
-  if [[ -d "${PREFIX}" && ! -f "${MARKER}" ]]; then
-    local extra
-    extra="$(find "${PREFIX}" -mindepth 1 -maxdepth 1 ! -name conf ! -name data | head -n1)"
-    [[ -z "${extra}" ]] || die "${PREFIX} 已存在且不是本工具安装的（发现 ${extra}），换一个目录或先清空"
+# 在最终目录建好虚拟环境，准备期间不改入口和版本链接。
+bb_runtime_prepare_change() {
+  local action=$1 cur=$2 extra
+  if [[ -L "$MARKER" || ( -f "$MARKER" && "$(<"$MARKER")" != "$APP" ) ]]; then
+    die "安装标记与套件不符，取消准备"
   fi
-  local id
-  id="$(pkg_release_id)"
+  if [[ "$action" == install ]]; then
+    [[ -z "$cur" ]] || die "已安装在 ${PREFIX}，升级请用 update"
+    if [[ -d "$PREFIX" && ! -f "$MARKER" ]]; then
+      extra="$(find "$PREFIX" -mindepth 1 -maxdepth 1 ! -name conf ! -name data -print -quit)"
+      [[ -z "$extra" ]] || die "$PREFIX 已存在且不是本工具安装的（发现 ${extra}），换一个目录或先清空"
+    fi
+  elif [[ "$action" == update ]]; then
+    [[ -f "$MARKER" && -n "$cur" ]] || die "$PREFIX 下没有安装，请先 install"
+  else
+    die "未知的运行环境操作"
+  fi
+  BB_RUNTIME_TARGET="$(pkg_release_id)"
+  [[ "$BB_RUNTIME_TARGET" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]] || die "版本目录名无效"
   bb_runtime_check_host
-  mkdir -p "${PREFIX}/releases"
-  echo "${APP}" > "${MARKER}"
+  if [[ "$action" == install ]]; then
+    mkdir -p "$PREFIX/releases"
+    echo "$APP" > "$MARKER"
+  fi
   write_conf_if_missing
-  bb_prepare_runtime_release "${id}"
-  install_entry
-  switch_link current "releases/${id}"
-  say "运行环境安装完成：${APP} ${id}，资源状态单独检查。"
-  say "命令入口：${PREFIX}/bin/${APP}-run"
-}
-
-cmd_update() {
-  [[ -f "${MARKER}" && -L "${PREFIX}/current" ]] || die "${PREFIX} 下没有安装，请先 install"
-  local id cur
-  id="$(pkg_release_id)"
-  bb_runtime_check_host
-  cur="$(link_target_name "${PREFIX}/current")"
-  if [[ "${id}" == "${cur}" ]] && verify_release "${PREFIX}/current"; then
-    write_conf_if_missing
-    install_entry
-    say "运行环境已是该版本 ${id}，资源状态单独检查。"
+  if [[ "$BB_RUNTIME_TARGET" == "$cur" ]] && verify_release "$PREFIX/current"; then
+    say "复用已自检的运行环境 $cur"
     return 0
   fi
-  if [[ "${id}" == "${cur}" ]]; then
-    # 同版本但当前目录已损坏：换个目录名重建，成功后再切换
-    id="${id}-$(date +%Y%m%d%H%M%S)"
-    say "当前版本不可运行，重建为 ${id}"
+  if [[ "$BB_RUNTIME_TARGET" == "$cur" || "$BB_RUNTIME_TARGET" == "$(link_target_name "$PREFIX/previous")" ]]; then
+    BB_RUNTIME_TARGET="$BB_RUNTIME_TARGET-$(date +%Y%m%d%H%M%S)-$$"
   fi
-  write_conf_if_missing
-  bb_prepare_runtime_release "${id}"
+  bb_prepare_runtime_release "$BB_RUNTIME_TARGET"
+}
+
+bb_runtime_activate() {
+  local id=$1 cur=$2
+  [[ -f "$MARKER" && ! -L "$MARKER" && "$(<"$MARKER")" == "$APP" && "$(link_target_name "$PREFIX/current")" == "$cur" ]] ||
+    die "准备期间安装归属或当前版本已变化，取消切换"
+  bb_runtime_check_target "releases/$id" "准备好的运行环境"
+  if [[ "$id" != "$cur" ]]; then
+    cmp -s "$PKG/BUILD_INFO.txt" "$PREFIX/releases/$id/BUILD_INFO.txt" ||
+      die "准备好的版本与安装包不符，取消切换"
+  fi
   install_entry
-  switch_link previous "releases/${cur}"
-  switch_link current "releases/${id}"
-  prune_releases
-  say "升级完成：${cur} -> ${id}（回退：$0 rollback）"
+  if [[ "$id" == "$cur" ]]; then return 0; fi
+  if [[ -n "$cur" ]]; then switch_link previous "releases/$cur"; fi
+  switch_link current "releases/$id"
+  if [[ -n "$cur" ]]; then
+    prune_releases
+    say "升级完成：$cur -> ${id}（回退：$0 rollback）"
+  else
+    say "运行环境安装完成：$APP ${id}，资源状态单独检查。"
+    say "命令入口：$PREFIX/bin/$APP-run"
+  fi
 }
 
 # 只允许本套件的真实版本目录，快照恢复也必须通过同样的路径检查。
@@ -273,9 +297,23 @@ USAGE
 }
 
 main() {
+  local BB_RUNTIME_TARGET cur
   case "${1:-}" in
-    install)   cmd_install ;;
-    update)    cmd_update ;;
+    install|update)
+      cur="$(link_target_name "$PREFIX/current")"
+      bb_runtime_prepare_change "$1" "$cur"
+      bb_runtime_activate "$BB_RUNTIME_TARGET" "$cur"
+      ;;
+    --prepare|--activate)
+      # 仅整合包更新拆开调用。准备阶段 stdout 只回传版本目录名。
+      [[ -n "${BIOBOX_PREFIX:-}" && "$PREFIX" == "$BIOBOX_PREFIX/runtime/$APP" ]] || die "安装目录与整合包不符"
+      if [[ "$1" == --prepare ]]; then
+        bb_runtime_prepare_change "$2" "$(link_target_name "$PREFIX/current")" >&2
+        printf '%s\n' "$BB_RUNTIME_TARGET"
+      else
+        bb_runtime_activate "$2" "$3"
+      fi
+      ;;
     rollback)  shift; cmd_rollback "$@" ;;
     uninstall) shift; cmd_uninstall "${1:-}" ;;
     status)    cmd_status "${2:-}" ;;

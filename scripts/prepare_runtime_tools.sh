@@ -3,6 +3,91 @@
 set -euo pipefail
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/check_host_env.sh"
 
+# 只从 uv 的普通文本中提取进度。并发下载会陆续报出新包，分母只统计已报告的包。
+bb_runtime_progress() {
+  local LC_ALL=C label=$1 interval=$2 started=$SECONDS last=$SECONDS
+  local line before rc name size action pending=' ' finished=' ' total=0 done=0
+  local download='^[[:space:]]*(Downloading|Downloaded) ([a-zA-Z0-9][a-zA-Z0-9._-]*)( \([0-9.]+[[:space:]]*([kKMGT]i?)?B\))?[[:space:]]*$'
+  local summary='^(Resolved|Prepared|Installed|Checked|Audited) ([0-9]+) packages?([[:space:]]|$)'
+  local build='^[[:space:]]*(Building|Built) ([a-zA-Z0-9][a-zA-Z0-9._-]*(==[a-zA-Z0-9.+_-]+)?)( @ .+)?$'
+  local source='^[[:space:]]*(Updating|Updated) [^[:space:]]+ \(([0-9a-f]{40})\)$'
+  while :; do
+    before=$SECONDS
+    rc=0
+    IFS= read -r -t "$interval" line || rc=$?
+    if (( rc != 0 )); then
+      # Bash 3 的 read 超时和 EOF 都返回 1，Linux Bash 超时返回大于 128 的值。
+      if (( rc == 1 && SECONDS - before < interval )); then break; fi
+      if (( rc > 1 && rc <= 128 )); then return "$rc"; fi
+    elif [[ "$line" =~ $download ]]; then
+      action=${BASH_REMATCH[1]} name=${BASH_REMATCH[2]} size=${BASH_REMATCH[3]:-}
+      if [[ "$finished" != *" $name "* ]]; then
+        if [[ "$pending" != *" $name "* ]]; then
+          pending+="$name "
+          total=$((total+1))
+          if [[ "$action" == Downloading ]]; then
+            echo "$label 正在下载 $name$size"
+            last=$SECONDS
+          fi
+        fi
+        if [[ "$action" == Downloaded ]]; then
+          pending=${pending/ $name / }
+          finished+="$name "
+          done=$((done+1))
+          echo "$label 下载完成 ${name}（$done/$total，按已报告的包计）"
+          last=$SECONDS
+        fi
+      fi
+    elif [[ "$line" =~ $build ]]; then
+      if [[ "${BASH_REMATCH[1]}" == Building ]]; then action=正在构建; else action=构建完成; fi
+      echo "$label $action ${BASH_REMATCH[2]}"
+      last=$SECONDS
+    elif [[ "$line" =~ $source ]]; then
+      if [[ "${BASH_REMATCH[1]}" == Updating ]]; then action=正在获取; else action=已获取; fi
+      echo "$label $action Git 依赖，提交 ${BASH_REMATCH[2]:0:12}"
+      last=$SECONDS
+    elif [[ "$line" =~ $summary ]]; then
+      case "${BASH_REMATCH[1]}" in
+        Resolved) action=已解析 ;;
+        Prepared) action=已准备 ;;
+        Installed) action=已安装 ;;
+        Checked|Audited) action=已检查 ;;
+      esac
+      echo "$label $action ${BASH_REMATCH[2]} 个依赖包"
+      last=$SECONDS
+    fi
+    if (( SECONDS - last >= interval )); then
+      if (( done < total )); then
+        echo "$label 已用 $((SECONDS-started)) 秒，下载完成 $done/$total，等待完成${pending% }"
+      else
+        echo "$label 已用 $((SECONDS-started)) 秒，等待新的进度消息"
+      fi
+      last=$SECONDS
+    fi
+  done
+}
+
+# 保留步骤的完整输出，终端只读进度。任一环节失败都中止准备。
+bb_runtime_run_step() {
+  local label="$1 step=$3" log="$2/install_$3.log" started=$SECONDS
+  local -a status
+  shift 3
+  echo "$label 开始，日志 $log" >&2
+  if [[ -L "$log" || ( -e "$log" && ! -f "$log" ) ]] || ! command install -m 0600 /dev/null "$log"; then
+    echo "$label 无法创建步骤日志，取消执行" >&2
+    return 1
+  fi
+  if "$@" 2>&1 | tee "$log" | bb_runtime_progress "$label" 15 >&2; then
+    echo "$label 完成，耗时 $((SECONDS-started)) 秒" >&2
+  else
+    status=("${PIPESTATUS[@]}")
+    echo "$label 失败，耗时 $((SECONDS-started)) 秒，命令 rc=${status[0]}" >&2
+    if (( status[1] != 0 )); then echo "$label 写入日志失败" >&2; fi
+    if (( status[2] != 0 )); then echo "$label 输出进度失败" >&2; fi
+    return 1
+  fi
+}
+
 bb_runtime_install_uv_python() {
   if [[ "$(id -u)" -eq 0 && ( -z "${SUDO_USER:-}" || "${SUDO_USER}" == "root" ) ]]; then
     log "refusing to install uv as root (uid=0) without SUDO_USER"

@@ -103,18 +103,6 @@ stage_upstream_src() {
   mv "${STAGE}.partial" "${STAGE}"
 }
 
-run_step() {
-  local step="$1"; shift
-  local log="${LOG_DIR}/install_${step}.log"
-  echo "${TAG} step=${step}"
-  local rc=0
-  "$@" >"${log}" 2>&1 || rc=$?
-  if [[ ${rc} -ne 0 ]]; then
-    echo "${TAG} FAIL step=${step} rc=${rc} (see logs/install_${step}.log)" >&2
-    exit 1
-  fi
-}
-
 
 # 归档回归只加载函数，禁止在 source 时执行准备动作。
 [[ "${BASH_SOURCE[0]}" == "$0" ]] || return 0
@@ -152,13 +140,13 @@ if [[ -x "${VENV}/bin/python" ]]; then
     echo "${TAG} moved old python ${v} venv aside"
   fi
 fi
-[[ -x "$VENV/bin/python" ]] || run_step venv "$UV_BIN" venv --python "$BB_RUNTIME_PYTHON" --seed "$VENV"
+[[ -x "$VENV/bin/python" ]] || bb_runtime_run_step "$TAG" "$LOG_DIR" venv "$UV_BIN" venv --python "$BB_RUNTIME_PYTHON" --seed "$VENV"
 export VIRTUAL_ENV="${VENV}"
 
-run_step torch "${UV_BIN}" pip install --python "${VENV}/bin/python" \
+bb_runtime_run_step "$TAG" "$LOG_DIR" torch "${UV_BIN}" pip install --python "${VENV}/bin/python" \
   --index-url "${PYPI_INDEX_URL}" --extra-index-url "${TORCH_INDEX_URL}" --index-strategy unsafe-best-match \
   "torch==2.14.1+cu130"
-run_step build_tools "${UV_BIN}" pip install --python "${VENV}/bin/python" --index-url "${PYPI_INDEX_URL}" \
+bb_runtime_run_step "$TAG" "$LOG_DIR" build_tools "${UV_BIN}" pip install --python "${VENV}/bin/python" --index-url "${PYPI_INDEX_URL}" \
   setuptools wheel ninja packaging cython "numpy>=2.0,<2.5"
 
 STAGE="${PREFIX}/src/pxdesign-${SRC_SHA:0:12}"
@@ -185,7 +173,7 @@ REQS=(
   einops natsort dm-tree posix_ipc
   -e "${STAGE}"
 )
-run_step deps env DS_BUILD_OPS=0 "${UV_BIN}" pip install --python "${VENV}/bin/python" \
+bb_runtime_run_step "$TAG" "$LOG_DIR" deps env DS_BUILD_OPS=0 "${UV_BIN}" pip install --python "${VENV}/bin/python" \
   --override "${OVERRIDES}" \
   --index-url "${PYPI_INDEX_URL}" --extra-index-url "${TORCH_INDEX_URL}" --index-strategy unsafe-best-match \
   --no-build-isolation-package deepspeed \
@@ -201,12 +189,12 @@ SITE_PKGS="$("${VENV}/bin/python" -c 'import sysconfig;print(sysconfig.get_paths
 if patch -p1 -d "${SITE_PKGS}" -R -s -f --dry-run -i "${PATCH_FILE}" >/dev/null 2>&1; then
   echo "${TAG} pxdbench patch already applied"
 else
-  run_step patch_pxdbench patch -p1 -d "${SITE_PKGS}" -N -f -i "${PATCH_FILE}"
+  bb_runtime_run_step "$TAG" "$LOG_DIR" patch_pxdbench patch -p1 -d "${SITE_PKGS}" -N -f -i "${PATCH_FILE}"
 fi
 
 export PATH="${VENV}/bin:${CUDA_HOME}/bin:${PATH}"
 export LAYERNORM_TYPE="${LAYERNORM_TYPE:-torch}"
-run_step verify_import "${VENV}/bin/python" -c '
+bb_runtime_run_step "$TAG" "$LOG_DIR" verify_import "${VENV}/bin/python" -c '
 import torch, jax, jax.numpy as jnp, colabdesign, protenix, pxdbench, pxdesign
 assert torch.cuda.is_available(), "torch.cuda.is_available() is False"
 print("torch", torch.__version__, torch.version.cuda, torch.cuda.get_device_name(0))
@@ -216,7 +204,7 @@ print("jax matmul", float((jnp.ones((256,256)) @ jnp.ones((256,256))).sum()))
 '
 cat "${LOG_DIR}/install_verify_import.log"
 [[ -x "${VENV}/bin/pxdesign" ]] || die "pxdesign console_script missing"
-run_step verify_cli "${VENV}/bin/pxdesign" pipeline --help
+bb_runtime_run_step "$TAG" "$LOG_DIR" verify_cli "${VENV}/bin/pxdesign" pipeline --help
 "${UV_BIN}" pip freeze --python "${VENV}/bin/python" > "${PREFIX}/conf/pip-freeze.txt"
 
 
