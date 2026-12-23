@@ -23,7 +23,7 @@
 `check_host_env.sh` 无参数或传 `check` 时只读，输出脱敏的检查结果。检测到缺项时返回非零状态，旧参数 `install` 会被拒绝。`prepare_runtime_tools.sh` 是开发准备和交付安装共用的内部脚本，在整合包中与 `install_bioBox.sh` 同级，在各套件包中位于 `scripts/` 下。
 
 - **驱动或 CUDA 检查失败时，先处理宿主环境。** 安装流程在准备用户工具前停止。即使 `nvcc --version` 显示 CUDA 13.x，也要单独确认 `nvidia-smi -L` 能列出 GPU。若该命令[返回 9](https://docs.nvidia.com/deploy/nvidia-smi/index.html)，驱动未加载。可用 `modinfo -k "$(uname -r)" nvidia` 核对当前内核的模块。查到模块只能说明模块存在。
-- **只缺 uv 或 Python 3.14 时，可继续运行安装脚本。** 单独检查仍返回非零。安装、更新或显式准备开发环境时会按需为普通用户补齐工具。已有可用的 uv 时直接复用。
+- **只缺本套 uv 或 Python 3.14 时，可继续运行安装脚本。** 单独检查仍返回非零。安装、更新或显式准备开发环境时只复用本套目录下的工具，缺什么补什么。全局 `uv` 或其他项目的虚拟环境通过检查，不能证明本套环境齐全。
 
 ### 宿主更新渠道
 
@@ -71,7 +71,7 @@ unzip pxdesign_linux_arm64_release_v*.zip && cd pxdesign
 
 - 用即将运行服务的普通用户执行安装脚本。不要用纯 root 登录安装。不自动创建专用用户。
 - NVIDIA 驱动与 CUDA 13 工具链（`nvidia-smi`、`nvcc`，默认 `CUDA_HOME=/usr/local/cuda-13.0`）由宿主提供。缺少系统项时检查失败，脚本不会自动执行 `apt`。
-- uv 与 Python 3.14 可由交付安装流程按需补齐。可用 `UV=/path/to/uv` 指定已有二进制。只读检查不会写入用户前缀。
+- 工具根目录为 `<安装前缀>/runtime/uv/`。检查只认其中的 `uv` 或 `bin/uv`、`python/` 下的托管解释器和本地 `cache/`。不会执行 `UV`、家目录或 `PATH` 中的其他 uv，也不沿用外部 Python 或缓存目录。只读检查不创建目录。安装使用 [Astral 指定目录安装](https://docs.astral.sh/uv/reference/installer/#unmanaged-installations)，不改用户的 shell 配置。
 - 创建 Python 环境时，uv/pip 可能需要联网。安装和更新不会下载模型资源，也不会修改资源下载开关。环境自检和资源检查分开进行，详见[计算套件](suites.md#资源准备入口)。
 
 ### 安装
@@ -81,7 +81,16 @@ unzip pxdesign_linux_arm64_release_v*.zip && cd pxdesign
 ./install_bioBox.sh
 ```
 
-默认前缀是 `$INSTALL_HOME/.bioBox`，可用 `BIOBOX_PREFIX` 覆盖。bioBox 固定使用用户级 systemd 服务，单元默认写到 `~/.config/systemd/user/bioBox.service`。普通用户直接执行脚本且设置了 `XDG_CONFIG_HOME` 时，单元位于 `$XDG_CONFIG_HOME/systemd/user/bioBox.service`。菜单 5 的 `user unit` 显示脚本实际检查的路径。
+默认前缀 `$INSTALL_HOME/.bioBox` 使用用户单元 `bioBox.service`。单元目录默认为 `~/.config/systemd/user/`。普通用户直接执行脚本且设置了 `XDG_CONFIG_HOME` 时使用 `$XDG_CONFIG_HOME/systemd/user/`。菜单 5 的 `user unit` 显示实际路径。
+
+使用自定义前缀时，检查和每次操作都指定同一个独立绝对路径。目录不能互相嵌套，也不能通过符号链接指向另一套安装。新单元名为 `bioBox-<安装路径 SHA-256 的前 16 个十六进制字符>.service`。旧自定义安装若仍由 `bioBox.service` 唯一指向，继续沿用原名。
+
+```bash
+BIOBOX_PREFIX="$HOME/.bioBox-test" ./check_host_env.sh
+BIOBOX_PREFIX="$HOME/.bioBox-test" ./install_bioBox.sh
+```
+
+**并行运行前先配置不同端口。** 服务名分开后，各进程仍在同一台主机监听。请提前在新前缀的 `conf/config.yaml` 配置空闲端口，核对存储、作业目录和工具路径均归本套所有。安装脚本保留已有配置，不分配端口。缺省端口仍为 `17168–17173`。
 
 安装时把 `ExecStart` 和 `WorkingDirectory` 写成已解析的绝对路径，用 `systemctl --user` 管理，不写 `User=`，`WantedBy=default.target`。未授权 linger 时，用户级单元只在该用户登录后启动，会话结束会停止。
 
@@ -93,14 +102,14 @@ sudo loginctl enable-linger "$USER"
 
 授权一次即可。也可以在首次安装时用该普通用户执行 `sudo ./install_bioBox.sh`。脚本取 `SUDO_USER` 作为属主，家目录、安装前缀、用户单元都落在该用户下，Python/uv 仍以该用户运行，并在这次授权下 `enable-linger`。sudo 只用于这次授权，不把文件写到 `/root`，也不改装系统级服务、不向 `/etc/systemd/system` 写单元。纯 root 且没有有效 `SUDO_USER` 会被拒绝。不要用 `User=root`。
 
-菜单 1、2、5 共用安装检查。主程序须可执行，用户单元的 `ExecStart` 和 `WorkingDirectory` 须指向同一安装前缀。停服或资源未就绪不影响已安装的判断。目录中仅有预置配置时，仍可首次安装。安装残缺或路径冲突时，菜单 1、2 停止操作，菜单 5 仍可查看服务和单元信息。
+五个菜单共用安装检查。主程序须可执行，`ExecStart` 和 `WorkingDirectory` 必须唯一且指向同一前缀，用户管理器加载的单元文件和工作目录也必须一致。服务停止或缺少资源不影响已安装的判断。只有预置配置时仍可首次安装。归属不明时停止操作，菜单 5 显示冲突，不引用其他实例的运行状态。请核对当前用户、前缀、单元文件和 `systemctl --user show` 的结果。
 
 | 菜单 | 作用 |
 |------|------|
 | 1 install | 首次安装时部署主程序和包内清单列出的套件，启用并启动用户服务。已安装时显示安装路径和当前版本，询问是否改为更新。确认后直接执行菜单 2。 |
 | 2 update | 未安装时提示先选 1 并退出。已安装时用当前解压包更新主程序、用户单元和清单列出的套件。准备环境时可能联网。更新后重启服务，保留配置和 linger 设置。 |
-| 3 uninstall | 确认后删除用户单元和整个安装目录，含配置、数据、日志、运行时和权重。关闭 linger 需另行授权。 |
-| 4 rollback | 只回退已安装清单中有 `previous` 的套件，保留主程序和配置。确认前检查解压目录中的套件安装脚本，确认后先自检所有目标。没有目标、取消或自检失败都不会停服。 |
+| 3 uninstall | 确认后只删除本套用户单元和整个安装目录，含配置、数据、日志、运行时和权重。同一用户还有其他 bioBox 单元时保留 linger。 |
+| 4 rollback | 只回退已安装清单中有 `previous` 的套件，保留主程序和配置。确认前检查套件安装脚本，确认后先自检所有目标。上一版本依赖其他目录的 Python 时拒绝回退。没有目标、取消或自检失败都不会停服。 |
 | 5 status | 查看安装路径、用户单元、服务运行状态、linger、运行环境和资源摘要。 |
 
 从菜单 1 转入更新或直接选 2 都只确认一次。在确认提示处拒绝、留空回车或遇到 EOF 时，脚本显示「已取消」，保留脚本并返回 `0`，没有执行更新。
@@ -156,7 +165,7 @@ sudo loginctl enable-linger "$USER"
 
 ### 服务状态与安装目录
 
-菜单 5 需要解压目录中仍有安装脚本。脚本已清理时，可直接用下列命令查服务，并使用安装目录中的主程序查看资源状态。
+菜单 5 需要解压目录中仍有安装脚本。脚本已清理时，可直接查服务。下列命令适用于默认安装，自定义安装请用安装报告的 `service status` 命令，或通过 `systemctl --user list-unit-files 'bioBox*.service'` 查找单元名后核对 `WorkingDirectory`。
 
 ```bash
 # 普通用户
@@ -179,7 +188,7 @@ systemctl --machine=<user>@.host --user status bioBox --no-pager
 | `example_test/`（旧版安装遗留） | 安装和更新均原地保留已有文件，新包不再向此目录写入示例。 |
 | `runtime/protenix/` | `bin/protenix-run`、`conf/protenix.env`、`data/`（权重与 CCD）、`releases/<版本>/venv`、`current`、`previous` |
 | `runtime/pxdesign/` | `bin/pxdesign-run`、`conf/pxdesign.env`、`data/`（权重、AF2/MPNN）、`releases/<版本>/venv`、`current`、`previous` |
-| `runtime/uv/` | uv 托管的 Python 解释器（venv 依赖它）与 uv 缓存 |
+| `runtime/uv/` | 本套 uv、托管的 Python 解释器（venv 依赖它）与缓存 |
 | `~/.config/systemd/user/bioBox.service` | 用户级 systemd 单元的默认路径。自定义路径见[安装](#安装)。 |
 
 当前 CLI 只在 bioBox 所在机器执行。`cli_cfg.protenix.host` 和 `cli_cfg.pxdesign.host` 均留空（`host: ""`），整合安装的 `binary` 指向本机 `<前缀>/runtime/<app>/bin/<app>-run`。`host` 非空时，`bb_cli_proc.Run` 拒绝启动对应命令，不会通过 SSH 分机执行。`protenix` 的 v2 需要授权权重，`cli_cfg.protenix.version_runtimes.v2.binary` 默认为空（未配置时直接拒绝，不回退 v1）。
@@ -198,7 +207,7 @@ systemctl --machine=<user>@.host --user status bioBox --no-pager
 - 未授权 linger 时，用户级单元只在该用户登录后启动，会话结束会停。
 - 开机未登录自启可用 `sudo loginctl enable-linger <普通用户>` 授权一次。脚本仅在以 sudo（带 `SUDO_USER`）首次安装时启用 linger。
 - 升级不需要 root，只用 `systemctl --user` 重启，也不改 lingering。
-- 卸程序、数据和用户单元不需要 root。只有要撤掉开机自启（`disable-linger`）时才再要一次明确授权。卸载时若未授权撤 linger，不得把「留下 linger、单元已删」说成开机自启已完全清除。
+- 卸程序、数据和用户单元不需要 root。`linger` 对整个用户生效。同一单元目录还存在其他 bioBox 单元时，即使用 sudo 卸载也保留该设置。最后一套仅在明确授权 sudo 卸载时执行 `disable-linger`。
 
 ## 配置
 

@@ -72,6 +72,14 @@ bb_prepare_runtime_release() {
 verify_release() {
   local rel="$1"
   [[ -x "${rel}/venv/bin/${CLI}" ]] || { echo "${TAG} 缺少 ${rel}/venv/bin/${CLI}" >&2; return 1; }
+  # 整合包同版本复用和回退也不能启动曾绑定其他安装的解释器。
+  if [[ -n "${BIOBOX_PREFIX:-}" ]]; then
+    source "$PKG/scripts/check_host_env.sh" || return 1
+    if [[ -L "$rel/venv" ]] || ! bb_host_python_path "$BIOBOX_PREFIX" "$rel/venv/bin/python" >/dev/null; then
+      echo "$TAG 虚拟环境未绑定本套托管的 Python。" >&2
+      return 1
+    fi
+  fi
   # 上游 import 时可能触发自定义内核，需与运行期一致的环境
   local help_args=(--help)
   [[ "${CLI}" == "pxdesign" ]] && help_args=(pipeline --help)

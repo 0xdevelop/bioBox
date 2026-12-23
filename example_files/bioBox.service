@@ -8,7 +8,7 @@ Type=simple
 # User-level systemd already runs as the installing user. Do not set User=.
 # ExecStart and WorkingDirectory are filled at install time with the resolved
 # absolute path (default: that regular user's ~/.bioBox). Do not use ~ or %h here.
-# Always a user unit (~/.config/systemd/user/bioBox.service), never /etc/systemd/system.
+# Installed as a user unit. Custom prefixes have distinct names in the same user unit directory.
 KillMode=control-group
 Restart=on-failure
 RestartSec=5s

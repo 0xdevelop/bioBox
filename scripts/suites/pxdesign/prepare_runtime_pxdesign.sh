@@ -120,7 +120,7 @@ run_step() {
 [[ "${BASH_SOURCE[0]}" == "$0" ]] || return 0
 
 source "$SCRIPTS_DIR/prepare_runtime_tools.sh"
-bb_runtime_prepare_tools "${BIOBOX_PREFIX:-$PREFIX}"
+bb_runtime_prepare_tools "${BIOBOX_PREFIX:-$PREFIX}" "$VENV"
 
 [[ -f "${OVERRIDES}" ]] || die "override file missing: ${OVERRIDES}"
 resolve_src
@@ -152,7 +152,7 @@ if [[ -x "${VENV}/bin/python" ]]; then
     echo "${TAG} moved old python ${v} venv aside"
   fi
 fi
-[[ -x "${VENV}/bin/python" ]] || run_step venv "${UV_BIN}" venv --python 3.14 --seed "${VENV}"
+[[ -x "$VENV/bin/python" ]] || run_step venv "$UV_BIN" venv --python "$BB_RUNTIME_PYTHON" --seed "$VENV"
 export VIRTUAL_ENV="${VENV}"
 
 run_step torch "${UV_BIN}" pip install --python "${VENV}/bin/python" \

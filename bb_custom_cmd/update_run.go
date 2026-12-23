@@ -1,6 +1,8 @@
 package bb_custom_cmd
 
 import (
+	"crypto/sha256"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -32,7 +34,6 @@ func refusePureRoot() error {
 	}
 	return nil
 }
-
 
 func reexecAsInstallUserIfRoot(args []string) error {
 	if os.Geteuid() != 0 {
@@ -138,22 +139,98 @@ func extractServiceTemplate(zipPath, serviceName string) (content []byte, ok boo
 	return b, true, nil
 }
 
-func userUnitPath(appName string) string {
+func bbUpdateUnitDir() (string, error) {
 	if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); xdg != "" {
-		return filepath.Join(xdg, "systemd", "user", appName+".service")
+		if !filepath.IsAbs(xdg) {
+			return "", fmt.Errorf("XDG_CONFIG_HOME must be absolute")
+		}
+		return filepath.Join(xdg, "systemd", "user"), nil
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return filepath.Join(".config", "systemd", "user", appName+".service")
+		return "", err
 	}
-	return filepath.Join(home, ".config", "systemd", "user", appName+".service")
+	return filepath.Join(home, ".config", "systemd", "user"), nil
 }
 
-func writeUserUnit(appDir, appName string, template []byte) error {
-	text := string(template)
-	text = strings.ReplaceAll(text, "__APP_DIR__", appDir)
+func bbUpdateUnitMatches(text, appDir, appName string) bool {
+	var start, work bool
+	for line := range strings.SplitSeq(text, "\n") {
+		key, _, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		switch strings.TrimSpace(key) {
+		case "ExecStart":
+			if start || line != "ExecStart="+filepath.Join(appDir, appName) {
+				return false
+			}
+			start = true
+		case "WorkingDirectory":
+			if work || line != "WorkingDirectory="+appDir {
+				return false
+			}
+			work = true
+		}
+	}
+	return start && work
+}
+
+// 同安装脚本核对旧版固定单元和按前缀命名的单元，只接受唯一且已由当前用户管理器加载的匹配项。
+func bbUpdateUserUnit(appDir, appName string) (string, error) {
+	dir, err := bbUpdateUnitDir()
+	if err != nil {
+		return "", err
+	}
+	digest := sha256.Sum256([]byte(appDir))
+	var dest string
+	for _, name := range []string{appName + ".service", fmt.Sprintf("%s-%x.service", appName, digest[:8])} {
+		path := filepath.Join(dir, name)
+		st, err := os.Lstat(path)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		if !st.Mode().IsRegular() {
+			continue
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return "", err
+		}
+		if bbUpdateUnitMatches(string(raw), appDir, appName) {
+			if dest != "" {
+				return "", fmt.Errorf("多个用户单元指向 %s，停止操作", appDir)
+			}
+			dest = path
+		}
+	}
+	if dest == "" {
+		return "", fmt.Errorf("没有与 %s 匹配的用户单元，停止操作", appDir)
+	}
+	return dest, bbUpdateCheckLoadedUnit(dest, filepath.Join(appDir, appName))
+}
+
+func bbUpdateCheckLoadedUnit(dest, exe string) error {
+	out, err := exec.Command("systemctl", "--user", "show", "-p", "LoadState,FragmentPath,WorkingDirectory,ExecStart,NeedDaemonReload", filepath.Base(dest)).Output()
+	if err != nil {
+		return fmt.Errorf("无法确认用户单元 %s 的归属: %w", dest, err)
+	}
+	state := "\n" + string(out) + "\n"
+	if !strings.Contains(state, "\nLoadState=loaded\n") || !strings.Contains(state, "\nNeedDaemonReload=no\n") ||
+		!strings.Contains(state, "\nFragmentPath="+dest+"\n") || !strings.Contains(state, "\nWorkingDirectory="+filepath.Dir(exe)+"\n") ||
+		!strings.Contains(state, "\nExecStart={ path="+exe+" ; ") {
+		return fmt.Errorf("用户管理器载入的单元与 %s 不一致，停止操作", dest)
+	}
+	return nil
+}
+
+func bbUpdateRenderUnit(appDir, appName string, template []byte) ([]byte, error) {
+	text := strings.ReplaceAll(string(template), "__APP_DIR__", appDir)
 	var b strings.Builder
-	for _, line := range strings.Split(text, "\n") {
+	for line := range strings.SplitSeq(text, "\n") {
 		trim := strings.TrimSpace(line)
 		if strings.HasPrefix(trim, "User=") {
 			continue
@@ -161,12 +238,10 @@ func writeUserUnit(appDir, appName string, template []byte) error {
 		b.WriteString(line)
 		b.WriteByte('\n')
 	}
-	dest := userUnitPath(appName)
-	if err := os.MkdirAll(filepath.Dir(dest), 0755); err != nil {
-		return err
+	if !bbUpdateUnitMatches(b.String(), appDir, appName) {
+		return nil, fmt.Errorf("更新包的用户单元与安装目录不符")
 	}
-	fmt.Printf("write user unit -> %s\n", dest)
-	return os.WriteFile(dest, []byte(b.String()), 0644)
+	return []byte(b.String()), nil
 }
 
 func systemctlUser(args ...string) error {
@@ -190,11 +265,14 @@ func systemctlUser(args ...string) error {
 	return cmd.Run()
 }
 
-func restartService(appName string) error {
+func restartService(unitPath, exe string) error {
 	if err := systemctlUser("daemon-reload"); err != nil {
-		fmt.Printf("daemon-reload warn: %v\n", err)
+		return fmt.Errorf("systemctl --user daemon-reload: %w", err)
 	}
-	if err := systemctlUser("restart", appName+".service"); err != nil {
+	if err := bbUpdateCheckLoadedUnit(unitPath, exe); err != nil {
+		return err
+	}
+	if err := systemctlUser("restart", filepath.Base(unitPath)); err != nil {
 		return fmt.Errorf("systemctl --user restart: %w", err)
 	}
 	return nil
@@ -300,8 +378,6 @@ func migrateUpdateConfig(configPath, defaultURL string, t time.Time) (bak string
 	return bak, nil
 }
 
-
-
 func replaceExecutable(candidate, dest string) error {
 	tmpPath := dest + ".new"
 	_ = os.Remove(tmpPath)
@@ -320,8 +396,7 @@ func replaceExecutable(candidate, dest string) error {
 	return nil
 }
 
-
-func runUpdate(opt updateOptions, app *bb_config.ExtendApp) error {
+func runUpdate(opt updateOptions, app *bb_config.ExtendApp) (err error) {
 	if err := refusePureRoot(); err != nil {
 		return err
 	}
@@ -333,6 +408,10 @@ func runUpdate(opt updateOptions, app *bb_config.ExtendApp) error {
 		return err
 	}
 	appDir := filepath.Dir(exe)
+	unitDest, err := bbUpdateUserUnit(appDir, app.AppName)
+	if err != nil {
+		return err
+	}
 	configPath := app.AppConfigFilePath
 	if configPath == "" {
 		configPath = filepath.Join(appDir, "conf", "config.yaml")
@@ -391,7 +470,25 @@ func runUpdate(opt updateOptions, app *bb_config.ExtendApp) error {
 	if err := os.Chmod(candidate, 0755); err != nil {
 		return err
 	}
+	unitTpl, hasUnit, err := extractServiceTemplate(zipPath, app.AppName+".service")
+	if err != nil {
+		return err
+	}
+	if hasUnit {
+		unitTpl, err = bbUpdateRenderUnit(appDir, app.AppName, unitTpl)
+		if err != nil {
+			return err
+		}
+	}
 
+	// 下载期间可能发生卸载或单元变更，写入前复核。
+	current, err := bbUpdateUserUnit(appDir, app.AppName)
+	if err != nil {
+		return err
+	}
+	if current != unitDest {
+		return fmt.Errorf("下载期间用户单元发生变化，停止更新")
+	}
 	bak := binaryBackupPath(appDir, app.AppName, now)
 	fmt.Printf("backup %s -> %s\n", exe, bak)
 	if err := copyFile(exe, bak, 0755); err != nil {
@@ -403,35 +500,39 @@ func runUpdate(opt updateOptions, app *bb_config.ExtendApp) error {
 		return err
 	}
 
-	if unitTpl, ok, err := extractServiceTemplate(zipPath, app.AppName+".service"); err != nil {
-		fmt.Printf("unit extract skipped: %v\n", err)
-	} else if ok {
-		unitDest := userUnitPath(app.AppName)
-		if st, err := os.Stat(unitDest); err == nil && !st.IsDir() {
-			unitBak := unitDest + ".bak_" + backupTimestamp(now)
-			_ = copyFile(unitDest, unitBak, 0644)
+	// 仅恢复本次更新写入的文件，沿用当前安装的单元名。
+	var unitBak string
+	defer func() {
+		if err == nil {
+			return
 		}
-		if err := writeUserUnit(appDir, app.AppName, unitTpl); err != nil {
-			fmt.Printf("unit write skipped: %v\n", err)
+		if cfgBak != "" {
+			err = errors.Join(err, copyFile(cfgBak, configPath, 0644))
+		}
+		if unitBak != "" {
+			err = errors.Join(err, copyFile(unitBak, unitDest, 0644), systemctlUser("daemon-reload"))
+		}
+	}()
+	if hasUnit {
+		path := uniquePath(unitDest + ".bak_" + backupTimestamp(now))
+		if err := copyFile(unitDest, path, 0644); err != nil {
+			return err
+		}
+		unitBak = path
+		fmt.Printf("write user unit -> %s\n", unitDest)
+		if err := os.WriteFile(unitDest, unitTpl, 0644); err != nil {
+			return err
 		}
 	}
 
 	fmt.Printf("install new binary -> %s\n", exe)
 	if err := replaceExecutable(candidate, exe); err != nil {
-		_ = copyFile(bak, exe, 0755)
-		if cfgBak != "" {
-			_ = copyFile(cfgBak, configPath, 0644)
-		}
-		return fmt.Errorf("replace binary failed, restored backup: %w", err)
+		return fmt.Errorf("replace binary failed: %w", err)
 	}
 
-	if err := restartService(app.AppName); err != nil {
+	if err := restartService(unitDest, exe); err != nil {
 		fmt.Printf("restart failed; restoring binary from %s\n", bak)
-		_ = copyFile(bak, exe, 0755)
-		if cfgBak != "" {
-			_ = copyFile(cfgBak, configPath, 0644)
-		}
-		return err
+		return errors.Join(err, replaceExecutable(bak, exe))
 	}
 	fmt.Printf("update done: %s -> %s; backup %s\n", app.Version, info.TagName, filepath.Base(bak))
 	return nil
@@ -462,6 +563,10 @@ func runRollback(opt updateOptions, app *bb_config.ExtendApp) error {
 		}
 	}
 	if err := confirmOrExit(opt.assumeYes, fmt.Sprintf("rollback %s using %s", app.AppName, filepath.Base(src))); err != nil {
+		return err
+	}
+	unitDest, err := bbUpdateUserUnit(appDir, app.AppName)
+	if err != nil {
 		return err
 	}
 
@@ -495,10 +600,9 @@ func runRollback(opt updateOptions, app *bb_config.ExtendApp) error {
 		_ = copyFile(safety, exe, 0755)
 		return fmt.Errorf("rollback binary failed, kept current via %s: %w", filepath.Base(safety), err)
 	}
-	if err := restartService(app.AppName); err != nil {
+	if err := restartService(unitDest, exe); err != nil {
 		fmt.Printf("restart failed; restoring pre-rollback binary from %s\n", safety)
-		_ = copyFile(safety, exe, 0755)
-		return err
+		return errors.Join(err, replaceExecutable(safety, exe))
 	}
 	fmt.Printf("rollback done using %s\n", filepath.Base(src))
 	return nil

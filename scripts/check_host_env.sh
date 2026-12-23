@@ -94,9 +94,9 @@ bb_host_system_guidance() {
 print_uv_instructions() {
   if [[ -z "$UV_BIN" ]]; then
     log "uv 官方安装说明 https://docs.astral.sh/uv/getting-started/installation/"
-    log "安装器会为当前用户安装 uv 和 Python 3.14。"
+    log "安装器会在本套安装目录内准备 uv 和 Python 3.14。"
   else
-    log "已找到 uv。安装器会复用它为当前用户安装 Python 3.14。"
+    log "已找到 uv。安装器会用它补齐本套目录内的 Python 3.14。"
   fi
 }
 
@@ -114,7 +114,7 @@ owner_home() {
 
 resolve_prefix() {
   local user home explicit
-  explicit="${HOST_ENV_PREFIX:-${BIOBOX_PREFIX:-${PROTENIX_PREFIX:-${PXDESIGN_PREFIX:-}}}}"
+  explicit="${HOST_ENV_PREFIX:-${BIOBOX_PREFIX:-}}"
   if [[ "$(id -u)" -eq 0 ]]; then
     if [[ -z "${SUDO_USER:-}" || "${SUDO_USER}" == "root" ]]; then
       if [[ -z "${explicit}" ]]; then
@@ -154,53 +154,28 @@ as_install_user() {
   fi
 }
 
-uv_has_python_314() {
-  local bin=$1
-  as_install_user env UV_PYTHON_INSTALL_DIR="${UV_PYTHON_INSTALL_DIR}" UV_CACHE_DIR="${UV_CACHE_DIR}" \
-    UV_OFFLINE=1 UV_PYTHON_DOWNLOADS=never UV_NO_CACHE=1 \
-    "${bin}" python find 3.14 >/dev/null 2>&1
+# 返回本套托管解释器的真实路径。虚拟环境里的 python 通常是指向它的链接。
+bb_host_python_path() {
+  local path
+  path=$(readlink -f "$2" 2>/dev/null) || return 1
+  [[ "$path" == "${1%/}/runtime/uv/python/"* && -f "$path" && -x "$path" ]] || return 1
+  printf '%s\n' "$path"
 }
 
-# Iterate candidates in-process (no process substitution) so this also works
-# in sandboxes where /dev/fd -> /proc/self/fd is unavailable.
+# 同时识别既有的两种本地布局。
 pick_uv() {
-  local cand first="" seen=""
+  local cand python
   UV_BIN=""
-  for cand in \
-    "${UV:-}" \
-    "${UV_INSTALL_DIR}/bin/uv" \
-    "${UV_INSTALL_DIR}/uv" \
-    "${PREFIX}/runtime/uv/bin/uv" \
-    "${HOME}/.local/bin/uv"; do
-    [[ -n "${cand}" && -x "${cand}" ]] || continue
-    case " ${seen} " in *" ${cand} "*) continue ;; esac
-    seen="${seen} ${cand}"
-    if uv_has_python_314 "${cand}"; then
-      UV_BIN="${cand}"
-      return 0
-    fi
-    if [[ -z "${first}" ]] && as_install_user "${cand}" --version >/dev/null 2>&1; then
-      first="${cand}"
-    fi
+  BB_RUNTIME_PYTHON=""
+  for cand in "$UV_INSTALL_DIR/uv" "$UV_INSTALL_DIR/bin/uv"; do
+    [[ -f "$cand" && -x "$cand" && ! -L "$cand" ]] || continue
+    as_install_user "$cand" --version >/dev/null 2>&1 || continue
+    UV_BIN="$cand"
+    python=$(as_install_user env UV_OFFLINE=1 UV_PYTHON_DOWNLOADS=never UV_NO_CACHE=1 \
+      "$cand" python find 3.14 --managed-python --no-project --no-config 2>/dev/null) || continue
+    BB_RUNTIME_PYTHON=$(bb_host_python_path "$PREFIX" "$python") && return 0
   done
-  if command -v uv >/dev/null 2>&1; then
-    cand="$(command -v uv)"
-    if [[ -n "${cand}" && -x "${cand}" ]]; then
-      case " ${seen} " in *" ${cand} "*) ;; *)
-        if uv_has_python_314 "${cand}"; then
-          UV_BIN="${cand}"
-          return 0
-        fi
-        if [[ -z "${first}" ]] && as_install_user "${cand}" --version >/dev/null 2>&1; then
-          first="${cand}"
-        fi
-      ;; esac
-    fi
-  fi
-  if [[ -n "${first}" ]]; then
-    UV_BIN="${first}"
-    return 1
-  fi
+  BB_RUNTIME_PYTHON=""
   return 1
 }
 
@@ -280,13 +255,24 @@ check_uv() {
 }
 
 bb_host_init() {
+  local path
   CUDA_HOME="${CUDA_HOME:-/usr/local/cuda-13.0}"
   map_product_arch || return 1
   bb_host_detect_system /
   resolve_prefix || return 1
-  UV_INSTALL_DIR="${UV_INSTALL_DIR:-$PREFIX/runtime/uv}"
-  UV_PYTHON_INSTALL_DIR="${UV_PYTHON_INSTALL_DIR:-$PREFIX/runtime/uv/python}"
-  UV_CACHE_DIR="${UV_CACHE_DIR:-$PREFIX/runtime/uv/cache}"
+  # 不继承调用者的工具、虚拟环境、缓存或 Python 搜索路径。
+  unset UV UV_PYTHON UV_CONFIG_FILE UV_PROJECT_ENVIRONMENT UV_UNMANAGED_INSTALL \
+    UV_SYSTEM_PYTHON UV_PYTHON_PREFERENCE UV_NO_MANAGED_PYTHON VIRTUAL_ENV CONDA_PREFIX PYTHONHOME PYTHONPATH
+  UV_INSTALL_DIR="${PREFIX%/}/runtime/uv"
+  export UV_PYTHON_INSTALL_DIR="$UV_INSTALL_DIR/python" UV_CACHE_DIR="$UV_INSTALL_DIR/cache"
+  export UV_NO_CONFIG=1 PYTHONNOUSERSITE=1
+  for path in "$PREFIX" "$PREFIX/runtime" "$UV_INSTALL_DIR" "$UV_INSTALL_DIR/bin" \
+    "$UV_INSTALL_DIR/uv" "$UV_INSTALL_DIR/bin/uv" "$UV_PYTHON_INSTALL_DIR" "$UV_CACHE_DIR"; do
+    if [[ -L "$path" ]]; then
+      log "本套工具路径包含符号链接，拒绝跨目录使用。"
+      return 1
+    fi
+  done
   log "product_arch=$PRODUCT_ARCH platform=$BB_HOST_PLATFORM${UBUNTU_VERSION:+ ubuntu=$UBUNTU_VERSION}"
 }
 

@@ -3,6 +3,8 @@
 set -e
 
 APP_NAME=bioBox
+BB_INSTALL_UNIT="$APP_NAME.service"
+BB_INSTALL_HAS_PEER=0
 configFIleName=config.yaml
 
 SCRIPT_DIR=$( cd -- "$( dirname "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )
@@ -58,10 +60,76 @@ function resolve_install_identity() {
     else
         SYSTEMD_PATH="${INSTALL_HOME}/.config/systemd/user"
     fi
+    bb_install_select_unit || return 1
     RUNTIME_DIR="${APP_DIR}/runtime"
     export APP_DIR
-    export UV_PYTHON_INSTALL_DIR="${RUNTIME_DIR}/uv/python"
-    export UV_CACHE_DIR="${RUNTIME_DIR}/uv/cache"
+}
+
+# 只认安装器写入的唯一一对启动路径，拒绝链接、重置或重复指令。
+function bb_install_unit_matches() {
+    [[ -f "$1" && ! -L "$1" ]] && awk -v dir="$APP_DIR" -v exe="$APP_DIR/$APP_NAME" '
+        /^[[:space:]]*ExecStart[[:space:]]*=/ { starts++; start = ($0 == "ExecStart=" exe) }
+        /^[[:space:]]*WorkingDirectory[[:space:]]*=/ { dirs++; work = ($0 == "WorkingDirectory=" dir) }
+        END { exit !(starts == 1 && dirs == 1 && start && work) }
+    ' "$1"
+}
+
+function bb_install_select_unit() {
+    local legacy="$APP_NAME.service" digest peer dir
+    APP_DIR="${APP_DIR%/}"
+    if [[ "$APP_DIR" != /* || "$APP_DIR" == / || "$APP_DIR" =~ [[:space:]%\\\|\&] ||
+          "$SYSTEMD_PATH" != /* ||
+          "$INSTALL_HOME/" == "$APP_DIR/"* || "$SYSTEMD_PATH/" == "$APP_DIR/"* ||
+          "$(realpath "$APP_DIR" 2>/dev/null || realpath -m "$APP_DIR")" != "$APP_DIR" ]]; then
+        echo "拒绝不安全的安装目录，请指定独立、无链接的绝对路径。" >&2
+        return 1
+    fi
+    BB_INSTALL_UNIT="$legacy"
+    if [[ "$APP_DIR" != "$INSTALL_HOME/.$APP_NAME" ]] && ! bb_install_unit_matches "$SYSTEMD_PATH/$legacy"; then
+        digest=$(printf '%s' "$APP_DIR" | sha256sum) || return 1
+        BB_INSTALL_UNIT="$APP_NAME-${digest:0:16}.service"
+    fi
+    # 卸载父目录会连带删除子安装。linger 影响该用户的所有服务。
+    BB_INSTALL_HAS_PEER=0
+    for peer in "$SYSTEMD_PATH/$legacy" "$SYSTEMD_PATH/$APP_NAME-"*.service; do
+        [[ "$peer" != "$SYSTEMD_PATH/$BB_INSTALL_UNIT" && -f "$peer" ]] || continue
+        BB_INSTALL_HAS_PEER=1
+        dir=$(sed -n 's/^WorkingDirectory=//p' "$peer") || return 1
+        if [[ "$dir" == /* && ( "$dir/" == "$APP_DIR/"* || "$APP_DIR/" == "$dir/"* ) ]]; then
+            echo "安装路径冲突：$APP_DIR 与 $peer 的目录重叠。" >&2
+            return 1
+        fi
+    done
+}
+
+# XDG 配置目录和用户管理器实际载入的单元可能不同。
+function bb_install_unit_loaded() {
+    local state load="" active="" file="" dir="" start="" reload="" key value
+    state=$(systemctl_user show -p LoadState,ActiveState,FragmentPath,WorkingDirectory,ExecStart,NeedDaemonReload "$BB_INSTALL_UNIT") || return 1
+    while IFS='=' read -r key value; do
+        case "$key" in
+            LoadState) load="$value" ;;
+            ActiveState) active="$value" ;;
+            FragmentPath) file="$value" ;;
+            WorkingDirectory) dir="$value" ;;
+            ExecStart) start="$value" ;;
+            NeedDaemonReload) reload="$value" ;;
+        esac
+    done <<< "$state"
+    if [[ "$1" == absent ]]; then
+        [[ "$load" == not-found && "$active" == inactive && -z "$file" ]]
+    else
+        [[ "$load" == loaded && "$file" == "$SYSTEMD_PATH/$BB_INSTALL_UNIT" && "$dir" == "$APP_DIR" &&
+           "$start" == "{ path=$APP_DIR/$APP_NAME ; "* && "$reload" == no ]]
+    fi
+}
+
+function bb_install_require_unit() {
+    local unit="$SYSTEMD_PATH/$BB_INSTALL_UNIT"
+    if ! bb_install_unit_matches "$unit" || ! bb_install_unit_loaded installed; then
+        echo "安装路径冲突或服务归属未确认：请核对 $unit、用户管理器与 BIOBOX_PREFIX=$APP_DIR" >&2
+        return 1
+    fi
 }
 
 function as_owner() {
@@ -77,26 +145,26 @@ function as_owner() {
 }
 
 function systemctl_user() {
-    local unit_file="${SYSTEMD_PATH}/${APP_NAME}.service"
+    local unit_file="${SYSTEMD_PATH}/${BB_INSTALL_UNIT}"
     case "${1:-}" in
         stop)
-            echo "停止用户级单元 ${APP_NAME}.service（${unit_file}）"
+            echo "停止用户级单元 ${BB_INSTALL_UNIT}（${unit_file}）"
             ;;
         start)
-            echo "启动用户级单元 ${APP_NAME}.service（${unit_file}）"
+            echo "启动用户级单元 ${BB_INSTALL_UNIT}（${unit_file}）"
             ;;
         enable)
-            echo "启用用户级单元 ${APP_NAME}.service（${unit_file}）"
+            echo "启用用户级单元 ${BB_INSTALL_UNIT}（${unit_file}）"
             ;;
         disable)
             if [[ "${2:-}" == "--now" ]]; then
-                echo "停止并禁用用户级单元 ${APP_NAME}.service（${unit_file}）"
+                echo "停止并禁用用户级单元 ${BB_INSTALL_UNIT}（${unit_file}）"
             else
-                echo "禁用用户级单元 ${APP_NAME}.service（${unit_file}）"
+                echo "禁用用户级单元 ${BB_INSTALL_UNIT}（${unit_file}）"
             fi
             ;;
         restart)
-            echo "重启用户级单元 ${APP_NAME}.service（${unit_file}）"
+            echo "重启用户级单元 ${BB_INSTALL_UNIT}（${unit_file}）"
             ;;
         daemon-reload)
             echo "重新加载用户级 systemd（daemon-reload），单元目录：${SYSTEMD_PATH}"
@@ -126,14 +194,15 @@ function owner_mkdir() {
 
 function write_user_unit() {
     local src="${SCRIPT_DIR}/${APP_NAME}.service"
-    local dest="${SYSTEMD_PATH}/${APP_NAME}.service"
+    local dest="${SYSTEMD_PATH}/${BB_INSTALL_UNIT}"
     local tmp rc=0
     [[ -f "${src}" ]] || { echo "missing unit template: ${src}"; return 1; }
     echo "写入用户单元文件：${dest}（模板：${src}，ExecStart/WorkingDirectory=${APP_DIR}）"
     tmp=$(mktemp "${TMPDIR:-/tmp}/${APP_NAME}.unit.XXXXXX") || return 1
-    if sed -e "s|__APP_DIR__|${APP_DIR}|g" -e '/^[[:space:]]*User=/d' "${src}" > "${tmp}" && [[ -s "$tmp" ]]; then
+    if sed -e "s|__APP_DIR__|${APP_DIR}|g" -e '/^[[:space:]]*User=/d' "${src}" > "${tmp}" && bb_install_unit_matches "$tmp"; then
         copy_file_as_owner "$tmp" "$dest" 0644 || rc=1
     else
+        echo "用户单元模板无法绑定到本次安装目录。" >&2
         rc=1
     fi
     rm -f "${tmp}"
@@ -162,7 +231,7 @@ function print_boot_autostart_note() {
     local linger
     linger=$(linger_state)
     echo
-    echo "已安装用户级 systemd 单元：${SYSTEMD_PATH}/${APP_NAME}.service"
+    echo "已安装用户级 systemd 单元：${SYSTEMD_PATH}/${BB_INSTALL_UNIT}"
     echo "单元里的 ExecStart / WorkingDirectory 已写成该普通用户下的绝对路径：${APP_DIR}"
     if [[ "${linger}" == "yes" ]]; then
         echo "当前已对该用户开启 lingering。这次授权只需一次：之后机器断电再开机，用户级单元也会在未登录时拉起服务，不必再授权。"
@@ -256,6 +325,16 @@ function bb_install_load_runtimes() {
     fi
 }
 
+function bb_install_runtime_dirs_ok() {
+    local app
+    for app in "$@"; do
+        if [[ -L "$RUNTIME_DIR" || -L "$RUNTIME_DIR/$app" || -L "$RUNTIME_DIR/$app/releases" ]]; then
+            echo "运行时目录含符号链接，无法确认 $app 归属。" >&2
+            return 1
+        fi
+    done
+}
+
 function runtime_pkg_ok() {
     local app file
     for app in "$@"; do
@@ -274,7 +353,7 @@ function bb_install_prepare_tools() {
         return 1
     }
     as_owner env HOST_ENV_PREFIX="${APP_DIR}" BIOBOX_PREFIX="${APP_DIR}" \
-        CUDA_HOME="${CUDA_HOME:-/usr/local/cuda-13.0}" UV="${UV:-}" \
+        CUDA_HOME="${CUDA_HOME:-/usr/local/cuda-13.0}" \
         bash "$tools" prepare
 }
 
@@ -357,10 +436,10 @@ function restore_previous_update() {
         BINARY_BAK=""
     fi
     if [[ -n "${UNIT_BAK:-}" ]]; then
-        echo "恢复备份用户单元 ${UNIT_BAK} → ${SYSTEMD_PATH}/${APP_NAME}.service"
-        mv -f "${UNIT_BAK}" "${SYSTEMD_PATH}/${APP_NAME}.service"
+        echo "恢复备份用户单元 ${UNIT_BAK} → ${SYSTEMD_PATH}/${BB_INSTALL_UNIT}"
+        mv -f "${UNIT_BAK}" "${SYSTEMD_PATH}/${BB_INSTALL_UNIT}"
         if [[ "$(id -u)" -eq 0 ]]; then
-            chown "${INSTALL_USER}:${INSTALL_GROUP}" "${SYSTEMD_PATH}/${APP_NAME}.service"
+            chown "${INSTALL_USER}:${INSTALL_GROUP}" "${SYSTEMD_PATH}/${BB_INSTALL_UNIT}"
         fi
         UNIT_BAK=""
         systemctl_user daemon-reload
@@ -370,7 +449,8 @@ function restore_previous_update() {
         return 1
     fi
     echo "runtimes restored; restarting previous service"
-    systemctl_user start "${APP_NAME}.service"
+    bb_install_require_unit || return 1
+    systemctl_user start "${BB_INSTALL_UNIT}"
 }
 
 # 安装或升级运行时。已有 conf/<app>.env 一律保留，不备份后覆盖。
@@ -400,9 +480,9 @@ function install_runtimes() {
 
 function bb_install_service_status_hint() {
     if [[ "$(id -u)" -eq 0 ]]; then
-        echo "service status: systemctl --machine=${INSTALL_USER}@.host --user status ${APP_NAME} --no-pager"
+        echo "service status: systemctl --machine=${INSTALL_USER}@.host --user status ${BB_INSTALL_UNIT%.service} --no-pager"
     else
-        echo "service status: systemctl --user status ${APP_NAME} --no-pager"
+        echo "service status: systemctl --user status ${BB_INSTALL_UNIT%.service} --no-pager"
     fi
 }
 
@@ -410,14 +490,14 @@ function bb_install_report() {
     local i app set_id attempt runtime_ok summary_rc env_key
     echo
     if service_active; then
-        echo "用户级服务 ${APP_NAME}.service 正在运行。"
+        echo "用户级服务 ${BB_INSTALL_UNIT} 正在运行。"
         # 首次启动由服务生成配置。状态查询不与服务抢写默认配置。
         for attempt in {1..20}; do
             [[ -s "$APP_DIR/conf/config.yaml" ]] && break
             sleep 0.1
         done
     else
-        echo "未确认 ${APP_NAME}.service 正在运行。"
+        echo "未确认 ${BB_INSTALL_UNIT} 正在运行。"
     fi
     bb_install_service_status_hint
     for i in "${!RUNTIME_APPS[@]}"; do
@@ -588,28 +668,26 @@ function legacy_identity_preflight() {
 }
 
 function service_active() {
-    systemctl_user is-active --quiet "${APP_NAME}.service" 2>/dev/null
+    systemctl_user is-active --quiet "${BB_INSTALL_UNIT}" 2>/dev/null
 }
 
 function bb_install_detect() {
-    local binary="${APP_DIR}/${APP_NAME}" unit="${SYSTEMD_PATH}/${APP_NAME}.service" app
+    local binary="${APP_DIR}/${APP_NAME}" unit="${SYSTEMD_PATH}/${BB_INSTALL_UNIT}" app
     BB_INSTALL_STATE=incomplete
     if [[ -e "$binary" || -L "$binary" || -e "$unit" || -L "$unit" ]]; then
         if [[ ! -f "$binary" || ! -s "$binary" || ! -x "$binary" || -L "$binary" ]]; then
             echo "安装不完整：主程序缺失或不可用 $binary" >&2
         elif [[ ! -f "$unit" || -L "$unit" ]]; then
             echo "安装不完整：用户单元缺失或不可用 $unit" >&2
-        elif ! grep -Fxq "ExecStart=$binary" "$unit" || ! grep -Fxq "WorkingDirectory=$APP_DIR" "$unit"; then
-            echo "安装路径冲突：请核对 $unit 与 BIOBOX_PREFIX=$APP_DIR" >&2
-        else
+        elif bb_install_require_unit; then
             BB_INSTALL_STATE=installed
             echo "已安装 ${APP_NAME}，目录 $APP_DIR"
             as_owner "$binary" version </dev/null || echo "无法读取当前主程序版本" >&2
         fi
-        return
+        return 0
     fi
-    if service_active; then
-        echo "安装路径冲突：${APP_NAME}.service 正在运行，请核对 $APP_DIR 和 $unit" >&2
+    if ! bb_install_unit_loaded absent; then
+        echo "无法确认 $BB_INSTALL_UNIT 未被占用，请核对用户管理器和 $unit" >&2
         return
     fi
     # 当前包可能增减套件，残留安装按本地标记判断。
@@ -622,6 +700,9 @@ function bb_install_detect() {
     done
     BB_INSTALL_STATE=absent
     echo "未安装 ${APP_NAME}，目录 $APP_DIR"
+    if [[ "$BB_INSTALL_HAS_PEER" == 1 ]]; then
+        echo "该用户还有其他 bioBox 单元。并行运行前请在本套 conf/config.yaml 配置独立端口。"
+    fi
 }
 
 function bb_install_confirm() {
@@ -720,10 +801,10 @@ function apply_update_list() {
             fi
         fi
         if [[ "${rel}" == "${APP_NAME}.service" ]]; then
-            if [[ "${backup_unit}" -eq 1 && -f "${SYSTEMD_PATH}/${APP_NAME}.service" && -z "${UNIT_BAK:-}" ]]; then
-                backup="${SYSTEMD_PATH}/${APP_NAME}.service.bak_${TIMESTAMP}"
-                echo "备份用户单元 ${SYSTEMD_PATH}/${APP_NAME}.service → ${backup}"
-                cp -f "${SYSTEMD_PATH}/${APP_NAME}.service" "$backup" || return 1
+            if [[ "${backup_unit}" -eq 1 && -f "${SYSTEMD_PATH}/${BB_INSTALL_UNIT}" && -z "${UNIT_BAK:-}" ]]; then
+                backup="${SYSTEMD_PATH}/${BB_INSTALL_UNIT}.bak_${TIMESTAMP}"
+                echo "备份用户单元 ${SYSTEMD_PATH}/${BB_INSTALL_UNIT} → ${backup}"
+                cp -f "${SYSTEMD_PATH}/${BB_INSTALL_UNIT}" "$backup" || return 1
                 UNIT_BAK="$backup"
             fi
             write_user_unit || return 1
@@ -762,7 +843,7 @@ function apply_update_list() {
 
 function install() {
     local runtime_rc=0
-    echo "开始安装 ${APP_NAME}：安装目录 ${APP_DIR}，用户单元 ${SYSTEMD_PATH}/${APP_NAME}.service，用户 ${INSTALL_USER}"
+    echo "开始安装 ${APP_NAME}：安装目录 ${APP_DIR}，用户单元 ${SYSTEMD_PATH}/${BB_INSTALL_UNIT}，用户 ${INSTALL_USER}"
     owner_mkdir "${APP_DIR}" "${APP_DIR}/logs" "${APP_DIR}/conf" "${APP_DIR}/data"
     snapshot_runtime_currents "${RUNTIME_APPS[@]}"
     install_runtimes || runtime_rc=$?
@@ -772,14 +853,20 @@ function install() {
         return 1
     fi
 
+    # 环境准备可能耗时，写入前确认仍无同名单元。
+    if [[ -e "$SYSTEMD_PATH/$BB_INSTALL_UNIT" || -L "$SYSTEMD_PATH/$BB_INSTALL_UNIT" ]] || ! bb_install_unit_loaded absent; then
+        echo "准备期间用户单元状态发生变化，停止安装。" >&2
+        return 1
+    fi
     apply_update_list 0
     if [[ "${HAVE_BOOT_AUTH}" -eq 1 ]]; then
         echo "enable-linger ${INSTALL_USER}（授权开机未登录自启）"
         loginctl enable-linger "${INSTALL_USER}"
     fi
     systemctl_user daemon-reload
-    systemctl_user enable "${APP_NAME}.service"
-    systemctl_user start "${APP_NAME}.service"
+    bb_install_require_unit
+    systemctl_user enable "${BB_INSTALL_UNIT}"
+    systemctl_user start "${BB_INSTALL_UNIT}"
     print_boot_autostart_note
     bb_install_report
     return "$runtime_rc"
@@ -789,7 +876,7 @@ function updateBinary() {
     if [[ "${HAVE_BOOT_AUTH}" -eq 1 ]]; then
         echo "update 不需要 root，也不会为升级去 sudo 或改动 lingering。继续以 ${INSTALL_USER} 更新用户前缀中的二进制和运行时。"
     fi
-    echo "开始更新 ${APP_NAME}：安装目录 ${APP_DIR}，用户单元 ${SYSTEMD_PATH}/${APP_NAME}.service，用户 ${INSTALL_USER}"
+    echo "开始更新 ${APP_NAME}：安装目录 ${APP_DIR}，用户单元 ${SYSTEMD_PATH}/${BB_INSTALL_UNIT}，用户 ${INSTALL_USER}"
     local runtime_rc=0 BB_INSTALL_INFO_BAK="" BB_INSTALL_INFO_NEW=0
     if [[ -L "$APP_DIR/BUILD_INFO.txt" || ( -e "$APP_DIR/BUILD_INFO.txt" && ! -f "$APP_DIR/BUILD_INFO.txt" ) ]]; then
         echo "已安装的 BUILD_INFO.txt 不是普通文件，停止更新。" >&2
@@ -798,7 +885,8 @@ function updateBinary() {
     TIMESTAMP=$(date +"%Y-%m-%d_%H-%M-%S")
     BINARY_BAK=""
     UNIT_BAK=""
-    systemctl_user stop "${APP_NAME}.service"
+    bb_install_require_unit || return 1
+    systemctl_user stop "${BB_INSTALL_UNIT}"
     snapshot_runtime_currents "${RUNTIME_APPS[@]}"
     install_runtimes || runtime_rc=$?
     if [[ $runtime_rc -ne 0 && $runtime_rc -ne $RESOURCE_NOT_READY_RC ]]; then
@@ -809,12 +897,15 @@ function updateBinary() {
 
     BINARY_BAK="${APP_DIR}/${APP_NAME}.bak_${TIMESTAMP}"
     echo "备份旧二进制 ${APP_DIR}/${APP_NAME} → ${BINARY_BAK}"
-    if ! mv "${APP_DIR}/${APP_NAME}" "$BINARY_BAK"; then
+    if ! bb_install_require_unit; then
+        restore_updated_runtimes || echo "runtime restore incomplete" >&2
+        return 1
+    elif ! mv "${APP_DIR}/${APP_NAME}" "$BINARY_BAK"; then
         BINARY_BAK=""
         echo "主程序备份失败。" >&2
     elif ! apply_update_list 1; then
         echo "更新清单执行失败。" >&2
-    elif ! systemctl_user daemon-reload || ! systemctl_user restart "${APP_NAME}.service"; then
+    elif ! systemctl_user daemon-reload || ! bb_install_require_unit || ! systemctl_user restart "${BB_INSTALL_UNIT}"; then
         echo "用户单元重载或重启失败。" >&2
     else
         if [[ -n "$BB_INSTALL_INFO_BAK" ]]; then
@@ -828,17 +919,18 @@ function updateBinary() {
 }
 
 function uninstall() {
-    echo "开始卸载 ${APP_NAME}：将停止并禁用用户级单元 ${SYSTEMD_PATH}/${APP_NAME}.service，并删除安装目录 ${APP_DIR}"
-    if systemctl_user is-active --quiet "${APP_NAME}.service" 2>/dev/null || systemctl_user is-enabled --quiet "${APP_NAME}.service" 2>/dev/null; then
-        systemctl_user disable --now "${APP_NAME}.service"
-    fi
-    echo "删除用户单元文件：${SYSTEMD_PATH}/${APP_NAME}.service"
-    rm -f "${SYSTEMD_PATH}/${APP_NAME}.service"
+    bb_install_require_unit || return 1
+    echo "开始卸载 ${APP_NAME}：将停止并禁用用户级单元 ${SYSTEMD_PATH}/${BB_INSTALL_UNIT}，并删除安装目录 ${APP_DIR}"
+    systemctl_user disable --now "${BB_INSTALL_UNIT}" || return 1
+    echo "删除用户单元文件：${SYSTEMD_PATH}/${BB_INSTALL_UNIT}"
+    rm -f "${SYSTEMD_PATH}/${BB_INSTALL_UNIT}"
     systemctl_user daemon-reload
     echo "删除安装目录：${APP_DIR}（程序、数据、日志、runtime 和权重）"
     rm -rf "${APP_DIR}"
     echo "uninstall ${APP_NAME} success (program, data, and user unit removed from ${APP_DIR})"
-    if [[ "${HAVE_BOOT_AUTH}" -eq 1 ]]; then
+    if [[ "$BB_INSTALL_HAS_PEER" == 1 ]]; then
+        echo "同一用户还有其他 bioBox 单元，保留该用户的 linger 设置。"
+    elif [[ "${HAVE_BOOT_AUTH}" -eq 1 ]]; then
         echo "disable-linger ${INSTALL_USER}（撤掉开机未登录自启）"
         loginctl disable-linger "${INSTALL_USER}"
         echo "已用这次明确授权关闭 lingering（disable-linger ${INSTALL_USER}）。"
@@ -872,6 +964,7 @@ function rollbackRuntime() {
         return 0
     fi
     runtime_pkg_ok "${targets[@]}" || return 1
+    bb_install_runtime_dirs_ok "${targets[@]}" || return 1
     bb_install_confirm "确认回退运行时（${targets[*]}）到上一版本？" || return 0
     snapshot_runtime_currents "${targets[@]}"
     for i in "${!targets[@]}"; do
@@ -883,9 +976,10 @@ function rollbackRuntime() {
             return 1
         fi
     done
+    bb_install_require_unit || return 1
     if service_active; then
         was_active=1
-        if ! systemctl_user stop "${APP_NAME}.service"; then
+        if ! systemctl_user stop "${BB_INSTALL_UNIT}"; then
             echo "停止用户服务失败，未切换运行时。" >&2
             return 1
         fi
@@ -914,7 +1008,7 @@ function rollbackRuntime() {
         fi
         echo "已恢复操作前的运行时，本次回退未完成。" >&2
     fi
-    if [[ $was_active -eq 1 ]] && ! systemctl_user start "${APP_NAME}.service"; then
+    if [[ $was_active -eq 1 ]] && ! { bb_install_require_unit && systemctl_user start "${BB_INSTALL_UNIT}"; }; then
         echo "运行时版本已核对，但启动用户服务失败。请用菜单 5 查看状态，避免重复回退。" >&2
         return 1
     fi
@@ -927,8 +1021,10 @@ function status() {
     bb_install_detect
     echo "install user: ${INSTALL_USER}"
     echo "install dir: ${APP_DIR}"
-    echo "user unit: ${SYSTEMD_PATH}/${APP_NAME}.service"
-    systemctl_user is-active "${APP_NAME}.service" || true
+    echo "user unit: ${SYSTEMD_PATH}/${BB_INSTALL_UNIT}"
+    [[ "$BB_INSTALL_STATE" != incomplete ]] || return 1
+    [[ "$BB_INSTALL_STATE" == installed ]] || return 0
+    systemctl_user is-active "${BB_INSTALL_UNIT}" || true
     local linger
     linger=$(linger_state)
     if [[ "${linger}" == "yes" ]]; then
@@ -938,13 +1034,9 @@ function status() {
     else
         echo "linger: unknown (could not query loginctl; not assuming boot autostart is enabled)"
     fi
-    if [[ "$BB_INSTALL_STATE" == installed ]]; then
-        BB_INSTALL_PENDING_APPS=()
-        bb_install_load_runtimes installed || return 1
-        bb_install_report
-    else
-        bb_install_service_status_hint
-    fi
+    BB_INSTALL_PENDING_APPS=()
+    bb_install_load_runtimes installed || return 1
+    bb_install_report
 }
 
 [[ "${BASH_SOURCE[0]}" == "$0" ]] || return 0
@@ -977,6 +1069,7 @@ case "$choose" in
         *) exit 1 ;;
     esac
     bb_install_check_package
+    bb_install_runtime_dirs_ok "${RUNTIME_APPS[@]}"
     bb_install_prepare_tools
     if [[ "$BB_INSTALL_STATE" == installed ]]; then
         updateBinary
@@ -984,13 +1077,15 @@ case "$choose" in
         install
     fi
     ;;
-3)
+3|4)
+    bb_install_detect
+    [[ "$BB_INSTALL_STATE" == installed ]] || exit 1
+    if [[ "$choose" == 4 ]]; then
+        rollbackRuntime
+        exit $?
+    fi
     bb_install_confirm "确认卸载 ${APP_NAME} 并删除整个 ${APP_DIR}（含配置、数据和权重）？" || exit 0
     uninstall
-    ;;
-4)
-    rollbackRuntime
-    exit $?
     ;;
 5)
     status

@@ -23,7 +23,6 @@ else
   PREFIX="${PROTENIX_PREFIX:-${ROOT}/bb_prefix/protenix}"
 fi
 
-PY_REQ="${PROTENIX_PYTHON:-3.14}"
 if [[ -n "${PROTENIX_OVERRIDES:-}" ]]; then
   OVERRIDES="${PROTENIX_OVERRIDES}"
 elif [[ -f "${ROOT}/bb_suites/protenix/deps.txt" ]]; then
@@ -122,7 +121,7 @@ stage_upstream_src() {
 [[ "${BASH_SOURCE[0]}" == "$0" ]] || return 0
 
 source "$SCRIPTS_DIR/prepare_runtime_tools.sh"
-bb_runtime_prepare_tools "${BIOBOX_PREFIX:-$PREFIX}"
+bb_runtime_prepare_tools "${BIOBOX_PREFIX:-$PREFIX}" "$VENV"
 
 [[ -f "${OVERRIDES}" ]] || die "override file missing: ${OVERRIDES}"
 resolve_src
@@ -184,7 +183,7 @@ if [[ "${RECREATE_VENV:-0}" == "1" && -d "${VENV}" ]]; then
   rm -f "${READY_MARK}"
 fi
 if [[ ! -x "${VENV}/bin/python" ]]; then
-  run_step venv "${UV_BIN}" venv --python "${PY_REQ}" --seed "${VENV}"
+  run_step venv "$UV_BIN" venv --python "$BB_RUNTIME_PYTHON" --seed "$VENV"
 fi
 PYV="$("${VENV}/bin/python" -c 'import sys;print("%d.%d.%d"%sys.version_info[:3])')"
 [[ "${PYV}" == 3.14.* ]] || die "venv python is ${PYV}, hard constraint requires 3.14 (RECREATE_VENV=1 to rebuild)"

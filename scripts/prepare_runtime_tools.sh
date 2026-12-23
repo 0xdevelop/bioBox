@@ -10,39 +10,32 @@ bb_runtime_install_uv_python() {
   fi
   as_install_user mkdir -p "${UV_INSTALL_DIR}" "${UV_PYTHON_INSTALL_DIR}" "${UV_CACHE_DIR}" || return 1
   if [[ -z "${UV_BIN}" || ! -x "${UV_BIN}" ]]; then
-    log "installing user tools"
-    as_install_user env UV_INSTALL_DIR="${UV_INSTALL_DIR}" UV_NO_MODIFY_PATH=1 \
+    log "安装本套目录内的 uv"
+    as_install_user env UV_UNMANAGED_INSTALL="$UV_INSTALL_DIR" \
       bash -o pipefail -c 'curl -LsSf https://astral.sh/uv/install.sh | sh' || return 1
-    if [[ -x "${UV_INSTALL_DIR}/bin/uv" ]]; then
-      UV_BIN="${UV_INSTALL_DIR}/bin/uv"
-    elif [[ -x "${UV_INSTALL_DIR}/uv" ]]; then
-      UV_BIN="${UV_INSTALL_DIR}/uv"
-    else
-      log "uv executable missing after setup"
-      return 1
-    fi
+    pick_uv && return 0
+    [[ -n "$UV_BIN" ]] || { log "uv executable missing after setup"; return 1; }
   fi
   log "installing Python 3.14"
-  as_install_user env UV_PYTHON_INSTALL_DIR="${UV_PYTHON_INSTALL_DIR}" UV_CACHE_DIR="${UV_CACHE_DIR}" \
-    "${UV_BIN}" python install 3.14 || return 1
-  if ! uv_has_python_314 "${UV_BIN}"; then
-    log "uv is installed but still cannot resolve Python 3.14"
-    return 1
-  fi
-  log "Python 3.14 ready"
+  as_install_user "$UV_BIN" python install 3.14 --no-bin
 }
 
 # 检测系统条件通过后才允许写入用户工具目录，调用方复用选中的 uv。
 bb_runtime_prepare_tools() {
   local PREFIX INSTALL_USER
-  local HOST_ENV_PREFIX="$1"
+  local HOST_ENV_PREFIX="$1" venv="${2:-}"
   bb_host_init || return 1
   bb_host_check_system || return 1
+  if [[ -n "$venv" && ( -L "$venv" || -e "$venv/bin/python" || -L "$venv/bin/python" ) ]]; then
+    if [[ -L "$venv" ]] || ! bb_host_python_path "$PREFIX" "$venv/bin/python" >/dev/null; then
+      log "已有虚拟环境未使用本套托管的 Python。请保留原目录，移开该虚拟环境后重新准备。"
+      return 1
+    fi
+  fi
   if ! check_uv; then
     bb_runtime_install_uv_python || return 1
     check_uv || return 1
   fi
-  export UV_PYTHON_INSTALL_DIR UV_CACHE_DIR
 }
 
 # prepare 会先查状态。只接收 stdout 的状态，确认提示和错误直接显示在终端。

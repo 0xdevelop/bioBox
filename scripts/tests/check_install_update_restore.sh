@@ -114,13 +114,21 @@ if [[ "${1:-}" == "show" ]]; then
     printf 'LoadState=not-found\nActiveState=inactive\nUnitFileState=\n'
     exit 0
   fi
-  printf 'LoadState=loaded\nActiveState=active\nUnitFileState=enabled\n'
+  file="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$unit"
+  if [[ ! -f "$file" ]]; then
+    printf 'LoadState=not-found\nActiveState=inactive\n'
+    exit 0
+  fi
+  printf 'LoadState=loaded\nNeedDaemonReload=no\nFragmentPath=%s\n' "$file"
+  if [[ -e override ]]; then echo 'ExecStart={ path=/foreign/bioBox ; }'; else sed -n 's/^ExecStart=\(.*\)$/ExecStart={ path=\1 ; }/p' "$file"; fi
+  if [[ -e foreign ]]; then echo WorkingDirectory=/foreign; else grep '^WorkingDirectory=' "$file"; fi
   exit 0
 fi
 [[ ! -f "fail-${1:-}" ]] || exit 1
-case "$*" in
-  'start bioBox.service'|'restart bioBox.service') touch bioBox.active ;;
-  'stop bioBox.service') rm -f bioBox.active ;;
+unit="${@: -1}"
+case "$1" in
+  start|restart) touch "${unit%.service}.active" ;;
+  stop|disable) rm -f "${unit%.service}.active" ;;
 esac
 if [[ "${1:-}" == "daemon-reload" && -f fail-reload-once ]]; then
   rm fail-reload-once
@@ -128,7 +136,7 @@ if [[ "${1:-}" == "daemon-reload" && -f fail-reload-once ]]; then
 fi
 if [[ "${1:-}" == "is-active" ]]; then
   unit="${@: -1}"
-  if [[ "$unit" == "bioBox.service" && -f bioBox.active ]]; then
+  if [[ "$unit" == bioBox*.service && -f "${unit%.service}.active" ]]; then
     exit 0
   fi
   if [[ "$unit" == "bb_service.service" ]]; then
@@ -152,9 +160,10 @@ write_loginctl_stub() {
   cat > "$dest" <<'CTL'
 #!/bin/bash
 set -euo pipefail
-printf '%s\n' "$*" >> /fixture-state/loginctl.log
+cd "${BB_TEST_STATE_DIR:-/fixture-state}"
+printf '%s\n' "$*" >> loginctl.log
 if [[ "${1:-}" == "show-user" ]]; then
-  if [[ -f /fixture-state/linger ]]; then
+  if [[ -f linger ]]; then
     echo "yes"
   else
     echo "no"
@@ -162,11 +171,11 @@ if [[ "${1:-}" == "show-user" ]]; then
   exit 0
 fi
 if [[ "${1:-}" == "enable-linger" ]]; then
-  echo "${2:-}" > /fixture-state/linger
+  echo "${2:-}" > linger
   exit 0
 fi
 if [[ "${1:-}" == "disable-linger" ]]; then
-  rm -f /fixture-state/linger
+  rm -f linger
   exit 0
 fi
 exit 0
@@ -179,7 +188,8 @@ write_runuser_stub() {
   cat > "$dest" <<'CTL'
 #!/bin/bash
 set -euo pipefail
-printf '%s\n' "$*" >> /fixture-state/runuser.log
+log="${BB_TEST_STATE_DIR:-/fixture-state}/runuser.log"
+printf '%s\n' "$*" >> "$log"
 # runuser -u user -- cmd...
 if [[ "${1:-}" == "-u" ]]; then
   shift
@@ -188,7 +198,7 @@ if [[ "${1:-}" == "-u" ]]; then
   if [[ "${1:-}" == "--" ]]; then
     shift
   fi
-  echo "as_user=$user" >> /fixture-state/runuser.log
+  echo "as_user=$user" >> "$log"
   exec "$@"
 fi
 exec "$@"
@@ -280,16 +290,20 @@ BINARY
   write_systemctl_stub "$bindir/systemctl"
   write_loginctl_stub "$bindir/loginctl"
   write_runuser_stub "$bindir/runuser"
-  cat > "$bindir/uv" <<'UVSTUB'
+  mkdir -p "$app_root/runtime/uv/python"
+  cp /usr/bin/true "$app_root/runtime/uv/python/python3.14"
+  cat > "$app_root/runtime/uv/uv" <<'UVSTUB'
 #!/bin/bash
 if [[ "${1:-}" == "--version" ]]; then echo "uv 0.0.0-fixture"; exit 0; fi
 if [[ "${1:-}" == "python" && "${2:-}" == "find" && "${3:-}" == "3.14" ]]; then
-  echo "/fixture-bin/python3.14"
+  echo "$UV_PYTHON_INSTALL_DIR/python3.14"
   exit 0
 fi
 exit 0
 UVSTUB
-  chmod a+x "$bindir/uv"
+  chmod a+x "$app_root/runtime/uv/uv"
+  printf '#!/bin/bash\nexit 91\n' > "$bindir/curl"
+  chmod a+x "$bindir/curl"
   cat > "$bindir/nvidia-smi" <<'SMISTUB'
 #!/bin/bash
 if [[ "${1:-}" == "-L" ]]; then
@@ -352,7 +366,6 @@ run_installer() {
     --unsetenv BIOBOX_PREFIX
     --unsetenv BB_TEST_STATE_DIR
     --unsetenv XDG_CONFIG_HOME
-    --setenv UV /fixture-bin/uv
     --setenv CUDA_HOME /opt/cuda-13.0
     --setenv TMPDIR /tmp
     --unsetenv TEMP
@@ -462,6 +475,7 @@ bb_test_runtime_mv() {
 # 只验证安装与环境自检边界，不执行系统服务、GPU 或下载命令。
 bb_test_runtime_environment() (
   local suite=$1 prefix_var
+  unset BIOBOX_PREFIX
   APP=$suite CLI=$suite PKG="$out/environment-$suite/pkg"
   export HOME="$out/environment-$suite/home"
   prefix_var="$(echo "$suite" | tr 'a-z' 'A-Z')_PREFIX"
@@ -518,6 +532,10 @@ bb_test_install_inventory() (
   linger_state() { echo no; }
   systemctl_user() {
     echo "$*" >> "$root/state/systemctl.log"
+    if [[ "$1" == show ]]; then
+      printf 'LoadState=loaded\nFragmentPath=%s/bioBox.service\nWorkingDirectory=%s\nNeedDaemonReload=no\n' "$SYSTEMD_PATH" "$APP_DIR"
+      echo "ExecStart={ path=$APP_DIR/bioBox ; }"
+    fi
     [[ "$1" != restart || ! -f "$root/state/fail-restart" ]]
   }
   local pkg_info="$SCRIPT_DIR/BUILD_INFO.txt" installed_info="$APP_DIR/BUILD_INFO.txt"
@@ -594,6 +612,76 @@ bb_test_install_inventory() (
 )
 bb_test_install_inventory
 
+bb_test_install_identity() {
+  printf '%s\n' '#!/bin/bash' 'if [[ $1 != -u ]]; then echo fixture; elif [[ $# == 1 && -n "$SUDO_USER" ]]; then echo 0; else echo 1000; fi' > "$1/bin/id"
+  printf '%s\n' '#!/bin/bash' 'echo "fixture:x:1000:1000:fixture:$HOME:/bin/bash"' > "$1/bin/getent"
+  chmod +x "$1/bin/id" "$1/bin/getent"
+}
+
+# 同一个用户管理两个独立前缀。所有命令只对本用例的文件和模拟服务生效。
+bb_test_install_instances() (
+  local root="$out/instances" pkg="$out/instances/pkg/bioBox" state="$out/instances/state"
+  local home="$root/home" units="$root/home/.config/systemd/user" log="$root/installer.log"
+  local first="$home/.bioBox" second="$home/second" unit action
+  setup_world instances existing
+  bb_test_install_identity "$root"
+  printf '%s\n' '#!/bin/bash' 'case "$1" in -s) echo Linux ;; -m) echo aarch64 ;; esac' > "$root/bin/uname"
+  chmod +x "$root/bin/uname"
+  printf 'ExecStart=%s/bioBox\nWorkingDirectory=%s\n' "$first" "$first" > "$units/bioBox.service"
+  cp "$units/bioBox.service" "$state/old-unit"
+  touch "$state/bioBox.active"
+  bb_test_instance_menu() {
+    cp "$repo/example_files/install_bioBox.sh" "$pkg/"
+    printf '%b' "$2" | env -i HOME="$home" BIOBOX_PREFIX="$1" BB_TEST_STATE_DIR="$state" SUDO_USER="${3:-}" \
+      CUDA_HOME="$root/cuda" PATH="$root/bin:/usr/bin:/bin:/sbin" bash "$pkg/install_bioBox.sh" >"$log" 2>&1
+  }
+  mkdir -p "$second/conf" "$second/runtime"
+  cp -R "$first/runtime/uv" "$second/runtime/"
+  echo second > "$second/conf/config.yaml"
+  bb_test_instance_menu "$second" '1\n' || fail "second install: $(cat "$log")"
+  unit=$(basename "$units"/bioBox-*.service)
+  assert_user_unit "$units/$unit" "$second"
+  grep -Fxq -- "--user start $unit" "$state/systemctl.log" || fail "wrong second start"
+  bb_test_instance_menu "$second" '2\nyes\n' || fail "second update: $(cat "$log")"
+  grep -Fxq -- "--user restart $unit" "$state/systemctl.log" || fail "wrong second restart"
+  bb_test_instance_menu "$second" '5\n' || fail 'second status'
+  grep -Fq "status ${unit%.service} --no-pager" "$log" || fail 'status hint targets another unit'
+  cp "$units/$unit" "$state/own-unit"
+  for action in 3 4 5; do
+    cp "$state/old-unit" "$units/$unit"
+    if bb_test_instance_menu "$second" "$action\nyes\n"; then fail "wrong unit accepted by menu $action"; fi
+    cp "$state/own-unit" "$units/$unit"
+    touch "$state/foreign"
+    if bb_test_instance_menu "$second" "$action\nyes\n"; then fail "foreign service accepted by menu $action"; fi
+    rm "$state/foreign"
+    touch "$state/override"
+    if bb_test_instance_menu "$second" "$action\nyes\n"; then fail "foreign ExecStart accepted by menu $action"; fi
+    rm "$state/override"
+  done
+  [[ -f "$state/${unit%.service}.active" && -x "$second/bioBox" ]] || fail 'conflict mutated second instance'
+  if bb_test_instance_menu "$second/nested" '1\n'; then fail 'nested prefix accepted'; fi
+  bb_test_instance_menu "$second" '4\nyes\n' || fail "second rollback: $(cat "$log")"
+  [[ $(current_of "$second/runtime/protenix/current") == v1 ]] || fail 'wrong rollback target'
+  touch "$state/linger"
+  bb_test_instance_menu "$second" '3\nyes\n' fixture || fail "second uninstall: $(cat "$log")"
+  [[ -f "$state/linger" ]] || fail 'disabled lingering for peer'
+  [[ ! -e "$second" && ! -e "$units/$unit" && -e "$state/bioBox.active" ]] || fail 'uninstall crossed prefixes'
+  cmp "$state/old-unit" "$units/bioBox.service"
+  cmp "$state/old-binary" "$first/bioBox"
+  if grep -Eq '^--user (stop|start|restart|enable|disable).* bioBox\.service$' "$state/systemctl.log"; then fail 'touched default service'; fi
+
+  # 旧自定义前缀仍使用原单元。禁止把改过的工作目录当作可卸载的安装。
+  mv "$first" "$second"
+  printf 'ExecStart=%s/bioBox\nWorkingDirectory=%s\n' "$second" "$second" > "$units/bioBox.service"
+  bb_test_instance_menu "$second" '5\n' || fail "legacy status: $(cat "$log")"
+  grep -Fq 'status bioBox --no-pager' "$log" || fail 'lost legacy unit'
+  echo 'WorkingDirectory=/foreign' >> "$units/bioBox.service"
+  if bb_test_instance_menu "$second" '3\nyes\n'; then fail 'duplicate directory accepted'; fi
+  [[ -x "$second/bioBox" ]] || fail 'deleted ambiguous installation'
+  echo 'PASS independent installs, conflicting units and legacy prefix'
+)
+bb_test_install_instances
+
 # 从菜单 4 调用包内的真实安装脚本。只有服务管理、用户身份和套件 CLI 用夹具代替。
 bb_test_rollback_menu() (
   local world="rollback_$1" mode=$2 suite release prefix cli
@@ -611,10 +699,11 @@ bb_test_rollback_menu() (
     prefix="$app/runtime/$suite"
     mkdir -p "$pkg/runtime/$suite/scripts" "$prefix/bin"
     cp "$repo/bb_suites/$suite/install_$suite.sh" "$pkg/runtime/$suite/"
-    cp "$repo/scripts/install_common.sh" "$pkg/runtime/$suite/scripts/"
+    cp "$repo/scripts/install_common.sh" "$repo/scripts/check_host_env.sh" "$pkg/runtime/$suite/scripts/"
     for release in old prior; do
       cli="$prefix/releases/$release/venv/bin/$suite"
       mkdir -p "$(dirname "$cli")"
+      ln -s ../../../../../uv/python/python3.14 "$(dirname "$cli")/python"
       printf '#!/bin/bash\nexit 0\n' > "$cli"
       chmod +x "$cli"
     done
@@ -633,6 +722,7 @@ bb_test_rollback_menu() (
       ln -sfn ../../foreign/prior "$prefix/previous"
       ;;
     invalid) printf '#!/bin/bash\nexit 1\n' > "$cli" ;;
+    foreign_python) ln -sfn /usr/bin/true "$(dirname "$cli")/python" ;;
     wrong_owner|legacy_unowned)
       echo another > "$prefix/.installed_by"
       if [[ "$1" == legacy_unowned ]]; then
@@ -675,9 +765,9 @@ CLI
   if [[ "$mode" == --environment-only ]]; then
     # 仅回退用例使用临时身份和前缀。完整测试仍走 bwrap。
     bb_test_runtime_mv "$root/bin"
-    printf '%s\n' '#!/bin/bash' 'if [[ $1 == -u ]]; then echo 1000; else echo fixture; fi' > "$root/bin/id"
-    printf '%s\n' '#!/bin/bash' 'echo "fixture:x:1000:1000:fixture:$HOME:/bin/bash"' > "$root/bin/getent"
-    chmod +x "$root/bin/id" "$root/bin/getent"
+    bb_test_install_identity "$root"
+    printf 'ExecStart=%s/bioBox\nWorkingDirectory=%s\n' "$app" "$app" > "$root/home/.config/systemd/user/bioBox.service"
+    cp "$root/home/.config/systemd/user/bioBox.service" "$state/old-unit"
     printf '%b' "$input" | env -i HOME="$root/home" BIOBOX_PREFIX="$app" BB_TEST_STATE_DIR="$state" \
       PATH="$root/bin:/usr/bin:/bin" bash "$pkg/install_bioBox.sh" >"$log" 2>&1 || rc=$?
   else
@@ -685,7 +775,7 @@ CLI
     rc=$(cat "$root/installer.rc")
   fi
   [[ $rc == "$expected" ]] || fail "$world exit $rc: $(cat "$log")"
-  [[ "$(grep -v '^--user is-active ' "$state/systemctl.log" || true)" == "$actions" ]] || fail "$world service actions: $(cat "$state/systemctl.log")"
+  [[ "$(grep -Ev '^--user (is-active|show) ' "$state/systemctl.log" || true)" == "$actions" ]] || fail "$world service actions: $(cat "$state/systemctl.log")"
   [[ "$active" == yes && -f "$state/bioBox.active" || "$active" == no && ! -f "$state/bioBox.active" ]] || fail "$world changed service state"
   for suite in protenix pxdesign; do
     prefix="$app/runtime/$suite"
@@ -704,6 +794,7 @@ CLI
     restore_failed) grep -q '恢复不完整' "$log" || fail "$world missing recovery diagnostic" ;;
     start_failed) grep -q '启动用户服务失败' "$log" || fail "$world missing start diagnostic" ;;
     outside) grep -q 'previous 的版本路径无效' "$log" || fail "$world missed foreign link" ;;
+    foreign_python) grep -q '未绑定本套托管的 Python' "$log" || fail "$world missed foreign Python" ;;
     ok|stopped) [[ $(grep -c '运行环境已安装，当前版本 prior' "$log") == 2 ]] || fail "$world wrong runtime summary" ;;
   esac
   cmp "$state/old-binary" "$app/bioBox"
@@ -712,7 +803,7 @@ CLI
   bb_test_install_cleanup "$world" retained
 )
 
-bb_rollback_cases=(partial partial_stopped restore_failed dangling outside invalid wrong_owner legacy_unowned
+bb_rollback_cases=(partial partial_stopped restore_failed dangling outside foreign_python invalid wrong_owner legacy_unowned
   cancel ok stopped unknown stop_failed start_failed)
 for world in "${bb_rollback_cases[@]}"; do bb_test_rollback_menu "$world" "${1:-}"; done
 echo "PASS runtime rollback menu (${#bb_rollback_cases[@]} cases)"

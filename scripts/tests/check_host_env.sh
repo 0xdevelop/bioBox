@@ -31,10 +31,22 @@ fi
 printf 'ID=ubuntu\nVERSION_ID="24.04"\n' > "$out/etc/os-release"
 cat > "${out}/bin/uv" <<'UVSTUB'
 #!/bin/bash
+if [[ $0 != */runtime/uv/* ]]; then
+  touch "$HOME/uv-attempt"
+fi
 if [[ "${1:-}" == "--version" ]]; then echo "uv 0.0.0-fixture"; exit 0; fi
+if [[ "$1 $2 $3" == 'python install 3.14' && "$*" == *--no-bin* ]]; then
+  mkdir -p "$UV_PYTHON_INSTALL_DIR"
+  cp /usr/bin/true "$UV_PYTHON_INSTALL_DIR/python-3.14"
+  exit 0
+fi
 if [[ "${1:-}" == "python" && "${2:-}" == "find" && "${3:-}" == "3.14" ]]; then
   [[ "${UV_OFFLINE:-}" == 1 && "${UV_PYTHON_DOWNLOADS:-}" == never ]] || exit 1
+  [[ "$*" == *--managed-python* && -z "$VIRTUAL_ENV" && -z "$UV_PYTHON" ]] || exit 1
+  [[ "$UV_CACHE_DIR" == "${UV_PYTHON_INSTALL_DIR%/python}/cache" ]] || exit 1
   [[ ! -f "$HOME/no-python" ]] || exit 1
+  if [[ -f "$HOME/outside" ]]; then echo /usr/bin/true; exit 0; fi
+  [[ -x "$UV_PYTHON_INSTALL_DIR/python-3.14" ]] || exit 1
   echo "${UV_PYTHON_INSTALL_DIR:-/tmp}/python-3.14"
   exit 0
 fi
@@ -74,9 +86,27 @@ STUB
 chmod +x "$out/portable/"*
 bb_test_host_fixture() {
   env -i PATH="$out/portable:$out/bin:/usr/bin:/bin" HOME="$out/home" \
-    HOST_ENV_PREFIX="$out/private-prefix" CUDA_HOME="$out/cuda" UV="$out/bin/uv" \
+    HOST_ENV_PREFIX="$out/private-prefix" CUDA_HOME="$out/cuda" UV="$out/foreign/uv" \
+    UV_INSTALL_DIR="$out/foreign" UV_PYTHON_INSTALL_DIR="$out/foreign/python" UV_CACHE_DIR="$out/foreign/cache" \
+    VIRTUAL_ENV="$out/foreign" UV_PYTHON="$out/foreign/python" \
     bash "$@"
 }
+tools="$out/private-prefix/runtime/uv"
+mkdir -p "$out/foreign" "$out/home/.local/bin"
+cp "$out/bin/uv" "$out/foreign/uv"
+cp "$out/bin/uv" "$out/home/.local/bin/uv"
+if bb_test_host_fixture "$SRC" check >"$out/report" 2>&1; then fail 'external uv accepted'; fi
+[[ ! -e "$out/home/uv-attempt" && ! -e "$out/private-prefix" ]] || fail 'external uv executed or prefix created'
+mkdir -p "$tools/bin" "$tools/python"
+cp /usr/bin/true "$tools/python/python-3.14"
+ln -s "$out/foreign/uv" "$tools/bin/uv"
+if bb_test_host_fixture "$SRC" check >"$out/report" 2>&1; then fail 'foreign uv symlink'; fi
+[[ ! -e "$out/home/uv-attempt" ]] || fail 'executed linked external uv'
+rm "$tools/bin/uv"
+cp "$out/bin/uv" "$tools/bin/uv"
+touch "$out/home/outside"
+if bb_test_host_fixture "$SRC" check >"$out/report" 2>&1; then fail 'external Python accepted'; fi
+rm "$out/home/outside"
 bb_test_host_fixture "$SRC" check >"$out/report" 2>&1 || fail 'portable check'
 grep -q 'all required host checks passed' "$out/report" || fail 'missing summary'
 if grep -Eq 'GPU-fixture|UUID|private-prefix|/bin/uv|/bin/nvcc|python-3.14' "$out/report"; then
@@ -166,10 +196,21 @@ if bb_test_host_fixture "$ROOT/scripts/prepare_runtime_tools.sh" prepare >"$out/
   fail 'preparation ignored unavailable device'
 fi
 grep -q 'NVIDIA driver or device: unavailable' "$out/blocked" || fail 'missed driver failure'
-[[ ! -e "$out/private-prefix" && ! -e "$out/home/network-attempt" && ! -e "$out/home/uv-attempt" ]] || fail 'unexpected setup side effect'
+[[ ! -e "$tools/cache" && ! -e "$out/home/network-attempt" && ! -e "$out/home/uv-attempt" ]] || fail 'unexpected setup side effect'
 mv "$out/portable/original-uv" "$out/bin/uv"
 mv "$out/portable/nvidia-smi" "$out/empty/"
 bb_test_host_fixture "$SRC" check >"$out/restored" 2>&1 || fail 'fixture state leaked across host checks'
+mv "$out/private-prefix" "$out/prefix"
+cat > "$out/portable/curl" <<'STUB'
+#!/bin/bash
+echo 'cp "$HOME/../bin/uv" "$UV_UNMANAGED_INSTALL/uv"'
+STUB
+bb_test_host_fixture "$ROOT/scripts/prepare_runtime_tools.sh" prepare >"$out/prepare" 2>&1 || fail 'local tool preparation failed'
+[[ -x "$tools/uv" && -x "$tools/python/python-3.14" && ! -e "$out/foreign/python" ]] || fail 'wrong installation root'
+bb_test_host_fixture "$SRC" check >"$out/after" 2>&1 || fail 'local uv not reused'
+mv "$tools/cache" "$out/empty/cache"
+ln -s "$out/foreign" "$tools/cache"
+if bb_test_host_fixture "$ROOT/scripts/prepare_runtime_tools.sh" prepare >"$out/redirect" 2>&1; then fail 'foreign cache symlink'; fi
 echo 'portable host tests PASS (fixtures only)'
 [[ "${1:-}" == --portable ]] && exit 0
 command -v bwrap >/dev/null 2>&1 || { echo 'bwrap is required for the Linux isolation tests' >&2; exit 1; }
@@ -218,6 +259,7 @@ if grep -q 'sudo apt install' "${out}/ok.log"; then
   fail "ok check should not print apt install"
 fi
 
+mv "$out/prefix" "$out/empty/prefix"
 rc="$(run_check /usr/bin:/bin /tmp/out/cuda-missing "" "${out}/miss.log")"
 [[ "${rc}" -ne 0 ]] || fail "missing deps should be non-zero: $(cat "${out}/miss.log")"
 grep -q 'ubuntu-drivers' "${out}/miss.log" || fail "missing official ubuntu-drivers instruction: $(cat "${out}/miss.log")"

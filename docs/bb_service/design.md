@@ -40,6 +40,8 @@
 
 ## 安装布局
 
+2026-12-23，bioBox 原会话 `f9e6b552-65de-4bf5-a7f6-1f5bc4afa69a`，断点 `5f1f24e8`。用户要求「成套独立啊要。不管用户还是啥 要么彻底隔离」。安装目录决定操作哪套程序和运行环境，系统用户决定由谁管理。服务归属不明时拒绝操作。并行部署需要为每套实例单独配置端口和数据路径，详见[安装](../dev/install.md#安装)。
+
 - 独立模式（单产品包 `install_<app>.sh`）：安装目录默认 `~/.local/share/<app>`（`<APP>_PREFIX` 覆盖），不需要 sudo
 - 整合包由运行服务的普通用户通过 `install_bioBox.sh` 安装。安装前缀默认为 `$INSTALL_HOME/.bioBox`，可用 `BIOBOX_PREFIX` 覆盖。安装脚本调用包内 `runtime/<app>/install_<app>.sh` 并显式传入 `<APP>_PREFIX`，运行时位于 `<安装前缀>/runtime/<app>/`，uv 托管的 Python 与缓存位于 `<安装前缀>/runtime/uv/`。用户身份与权限见 [安装规则](../dev/install.md#前缀与身份)。
 - Python 环境和权重不打进 ZIP。安装时用 uv/pip 现场建 venv，通过环境自检后保留。服务启动时按套件检查资源，缺件只限制相关功能。成员可查询 [resource.availability](ability_resource.md)，入队和执行前分别复查。资源准备权限和下载策略仍由管理员控制。`WEIGHTS_REUSE_FROM` 已退役。
