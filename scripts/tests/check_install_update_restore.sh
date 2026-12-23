@@ -544,6 +544,7 @@ bb_test_install_inventory() (
   SYSTEMD_PATH="$root/home/.config/systemd/user"
   INSTALL_USER=fixture HAVE_BOOT_AUTH=0
   id() { [[ "$1" == -u ]] && echo 1000; }
+  bb_install_prepare_tools() { :; }
   linger_state() { echo no; }
   systemctl_user() {
     echo "$*" >> "$root/state/systemctl.log"
@@ -594,15 +595,15 @@ bb_test_install_inventory() (
   cp "$root/list" "$SCRIPT_DIR/UPDATE_LIST.txt"
   bb_install_check_package
   touch "$root/state/fail-restart"
-  if updateBinary >"$log" 2>&1; then fail 'restart failure accepted'; fi
+  if bb_install_apply_package >"$log" 2>&1; then fail 'restart failure accepted'; fi
   cmp "$before" "$installed_info" || fail 'previous runtime list not restored'
   cmp "$root/state/old-binary" "$APP_DIR/bioBox" || fail 'previous binary not restored'
   [[ ! -e "$RUNTIME_DIR/reader/current" ]] || fail 'new runtime not undone'
   rm "$installed_info"
-  if updateBinary >"$log" 2>&1; then fail 'restart failure accepted on legacy instance'; fi
+  if bb_install_apply_package >"$log" 2>&1; then fail 'restart failure accepted on legacy instance'; fi
   [[ ! -e "$installed_info" ]] || fail 'failed update left a new list on a legacy instance'
   rm "$root/state/fail-restart"
-  updateBinary >"$log" 2>&1
+  bb_install_apply_package >"$log" 2>&1
   cmp "$pkg_info" "$installed_info" || fail 'new runtime list not installed'
   grep -q 'reader.files  资源校验通过' "$log" || fail 'missing added resource check'
   grep -q 'protenix.v1  资源校验通过' "$log" || fail 'host env leaked into status'
@@ -642,7 +643,7 @@ bb_test_install_identity() {
 bb_test_install_instances() (
   local root="$out/instances" pkg="$out/instances/pkg/bioBox" state="$out/instances/state"
   local home="$root/home" units="$root/home/.config/systemd/user" log="$root/installer.log"
-  local first="$home/.bioBox" second="$home/second" unit action
+  local first="$home/.bioBox" second="$home/second" unit action digest
   setup_world instances existing
   bb_test_install_identity "$root"
   printf '%s\n' '#!/bin/bash' 'case "$1" in -s) echo Linux ;; -m) echo aarch64 ;; esac' > "$root/bin/uname"
@@ -664,14 +665,72 @@ DATE
     printf '%b' "$2" | env -i HOME="$home" BIOBOX_PREFIX="$1" BB_TEST_STATE_DIR="$state" SUDO_USER="${3:-}" \
       CUDA_HOME="$root/cuda" PATH="$root/bin:/usr/bin:/bin:/sbin" bash "$pkg/install_bioBox.sh" >"$log" 2>&1
   }
+  bb_test_instance_reject_package() {
+    local before lines=0
+    before=$(mktemp -d "$root/before.XXXXXXXX")
+    cp -R "$home" "$before/home"
+    if [[ -f "$state/systemctl.log" ]]; then lines=$(wc -l < "$state/systemctl.log"); fi
+    if bb_test_instance_menu "$second" "$1"; then fail "accepted incompatible package: $2"; fi
+    grep -Fq "$2" "$log" || fail "wrong rejection: $(cat "$log")"
+    if grep -Eq 'host-env|开始更新|开始安装' "$log" ||
+       tail -n "+$((lines+1))" "$state/systemctl.log" | grep -Ev '^(--user )?(show|is-active|is-enabled) '; then
+      fail 'package check ran after preparation or service action'
+    fi
+    diff -rq "$before/home" "$home" || fail 'bad package changed an installation or unit'
+    [[ -x "$pkg/install_bioBox.sh" && ! -f "$state/probed" ]] || fail 'lost installer or ran candidate'
+  }
   mkdir -p "$second/conf" "$second/runtime"
   cp -R "$first/runtime/uv" "$second/runtime/"
   echo second > "$second/conf/config.yaml"
+  cp "$pkg/BUILD_INFO.txt" "$state/legacy-info"
+  bb_test_instance_reject_package '1\n' '无法确认包内主程序支持'
+  echo 'user_unit_by_prefix_binary_sha256=invalid' >> "$pkg/BUILD_INFO.txt"
+  bb_test_instance_reject_package '1\n' '摘要重复或无效'
+  cp "$state/legacy-info" "$pkg/BUILD_INFO.txt"
+  digest=$(sha256sum < "$pkg/bioBox")
+  printf 'user_unit_by_prefix_binary_sha256=%s\n' "${digest%% *}" >> "$pkg/BUILD_INFO.txt"
+  cp "$pkg/BUILD_INFO.txt" "$state/valid-info"
+  printf 'user_unit_by_prefix_binary_sha256=%s\n' "${digest%% *}" >> "$pkg/BUILD_INFO.txt"
+  bb_test_instance_reject_package '1\n' '摘要重复或无效'
+  cp "$state/valid-info" "$pkg/BUILD_INFO.txt"
   bb_test_instance_menu "$second" '1\n' || fail "second install: $(cat "$log")"
   unit=$(basename "$units"/bioBox-*.service)
   assert_user_unit "$units/$unit" "$second"
   grep -Fxq -- "--user start $unit" "$state/systemctl.log" || fail "wrong second start"
+  cp "$pkg/bioBox" "$state/valid-program"
+  printf '%s\n' '#!/bin/bash' ': > "$BB_TEST_STATE_DIR/probed"' > "$pkg/bioBox"
+  bb_test_instance_reject_package '1\nyes\n' 'SHA-256 摘要不符'
+  bb_test_instance_reject_package '2\nyes\n' 'SHA-256 摘要不符'
+  cp "$state/legacy-info" "$pkg/BUILD_INFO.txt"
+  bb_test_instance_reject_package '2\nyes\n' '无法确认包内主程序支持'
+  cp "$state/valid-info" "$pkg/BUILD_INFO.txt"
+  cp "$state/valid-program" "$pkg/bioBox"
+  # 预检之后换包，停服前仍要拒绝。套件开始安装后只能使用已核验的副本。
+  cp "$pkg/prepare_runtime_tools.sh" "$state/prepare"
+  printf '%s\n' '#!/bin/bash' 'echo swapped > "$(dirname "$0")/bioBox"' > "$pkg/prepare_runtime_tools.sh"
+  bb_test_instance_reject_package '2\nyes\n' 'SHA-256 摘要不符'
+  cp "$state/valid-program" "$pkg/bioBox"
+  printf '%s\n' '#!/bin/bash' 'echo version=other > "$(dirname "$0")/BUILD_INFO.txt"' > "$pkg/prepare_runtime_tools.sh"
+  bb_test_instance_reject_package '2\nyes\n' 'BUILD_INFO.txt 或 UPDATE_LIST.txt 已变化'
+  cp "$state/prepare" "$pkg/prepare_runtime_tools.sh"
+  cp "$state/valid-info" "$pkg/BUILD_INFO.txt"
+  local stub="$pkg/runtime/protenix/install_protenix.sh"
+  cp "$stub" "$state/runtime-stub"
+  cp "$pkg/UPDATE_LIST.txt" "$state/valid-list"
+  {
+    echo 'echo swapped > "$(dirname "$0")/../../bioBox"'
+    echo 'echo version=other > "$(dirname "$0")/../../BUILD_INFO.txt"'
+    echo 'echo bioBox > "$(dirname "$0")/../../UPDATE_LIST.txt"'
+    cat "$state/runtime-stub"
+  } > "$stub"
   bb_test_instance_menu "$second" '2\nyes\n' || fail "second update: $(cat "$log")"
+  grep -Fxq swapped "$pkg/bioBox" || fail 'unpacked program was not changed during update'
+  cmp "$state/valid-program" "$second/bioBox" || fail 'installed a different program after preflight'
+  cmp "$state/valid-info" "$second/BUILD_INFO.txt" || fail 'installed different metadata after preflight'
+  cp "$state/runtime-stub" "$stub"
+  cp "$state/valid-list" "$pkg/UPDATE_LIST.txt"
+  cp "$state/valid-program" "$pkg/bioBox"
+  cp "$state/valid-info" "$pkg/BUILD_INFO.txt"
   grep -Fxq -- "--user restart $unit" "$state/systemctl.log" || fail "wrong second restart"
   bb_test_instance_menu "$second" '5\n' || fail 'second status'
   grep -Fq "status ${unit%.service} --no-pager" "$log" || fail 'status hint targets another unit'
@@ -721,6 +780,12 @@ DATE
   printf 'ExecStart=%s/bioBox\nWorkingDirectory=%s\n' "$second" "$second" > "$units/bioBox.service"
   bb_test_instance_menu "$second" '5\n' || fail "legacy status: $(cat "$log")"
   grep -Fq 'status bioBox --no-pager' "$log" || fail 'lost legacy unit'
+  echo 'different program' >> "$pkg/bioBox"
+  bb_test_instance_reject_package '2\nyes\n' 'SHA-256 摘要不符'
+  cp "$state/valid-program" "$pkg/bioBox"
+  cp "$state/legacy-info" "$pkg/BUILD_INFO.txt"
+  bb_test_instance_menu "$second" '2\nyes\n' || fail "legacy fixed unit update: $(cat "$log")"
+  grep -Fxq -- '--user restart bioBox.service' "$state/systemctl.log" || fail 'lost legacy service on update'
   echo 'WorkingDirectory=/foreign' >> "$units/bioBox.service"
   if bb_test_instance_menu "$second" '3\nyes\n'; then fail 'duplicate directory accepted'; fi
   [[ -x "$second/bioBox" ]] || fail 'deleted ambiguous installation'

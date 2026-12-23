@@ -54,8 +54,8 @@ func TestBBUserUnitTargetRecord(t *testing.T) {
 		{BBUserUnitCapability, false},
 		{strings.TrimSuffix(bbUserUnitRecord, "\x00"), false},
 	} {
-		if got, err := bbUserUnitDeclared(strings.NewReader(tc.data)); err != nil || got != tc.want {
-			t.Fatalf("record length=%d: got %v error %v", len(tc.data), got, err)
+		if err := BBUserUnitCheckPrefixTarget(strings.NewReader(tc.data)); (err == nil) != tc.want {
+			t.Fatalf("record length=%d: want compatible=%t, error %v", len(tc.data), tc.want, err)
 		}
 	}
 	file, err := os.CreateTemp(t.TempDir(), "unreadable")
@@ -65,7 +65,7 @@ func TestBBUserUnitTargetRecord(t *testing.T) {
 	if err := file.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := bbUserUnitDeclared(file); ok || !errors.Is(err, os.ErrClosed) {
-		t.Fatalf("read failure accepted: %t %v", ok, err)
+	if err := BBUserUnitCheckPrefixTarget(file); !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("read failure lost: %v", err)
 	}
 }

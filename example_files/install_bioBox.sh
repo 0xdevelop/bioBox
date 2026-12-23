@@ -4,6 +4,8 @@ set -e
 
 APP_NAME=bioBox
 BB_INSTALL_UNIT="$APP_NAME.service"
+BB_INSTALL_UNIT_BINARY_SHA256=""
+BB_INSTALL_LIST_HASHES=""
 BB_INSTALL_HAS_PEER=0
 configFIleName=config.yaml
 
@@ -759,6 +761,25 @@ function bb_install_confirm() {
 UPDATE_LIST_NAME=UPDATE_LIST.txt
 UPDATE_NOTES_NAME=UPDATE_NOTES.txt
 
+# 固定单元兼容未记录主程序摘要的旧包。新包在打包时核验声明并记录主程序 SHA-256。
+function bb_install_verify_unit_binary() {
+    local binary=$1 actual
+    if [[ ! -f "$binary" || ! -s "$binary" || -L "$binary" ]]; then
+        echo "安装包主程序缺失、为空或是链接，停止安装或更新。" >&2
+        return 1
+    fi
+    if [[ -z "$BB_INSTALL_UNIT_BINARY_SHA256" ]]; then
+        [[ "$BB_INSTALL_UNIT" == "$APP_NAME.service" ]] && return 0
+        echo "BUILD_INFO.txt 缺少主程序摘要，无法确认包内主程序支持 $BB_INSTALL_UNIT。请完整解压支持按目录命名单元的新版整合包后重试。" >&2
+        return 1
+    fi
+    actual=$(sha256sum < "$binary") || return 1
+    if [[ "${actual%% *}" != "$BB_INSTALL_UNIT_BINARY_SHA256" ]]; then
+        echo "主程序与 BUILD_INFO.txt 中的 SHA-256 摘要不符。请重新解压同一份整合包，勿混用文件。" >&2
+        return 1
+    fi
+}
+
 function bb_install_check_package() {
     local file
     for file in "$APP_NAME" "$APP_NAME.service" "$UPDATE_LIST_NAME" "$UPDATE_NOTES_NAME" BUILD_INFO.txt; do
@@ -767,12 +788,24 @@ function bb_install_check_package() {
             return 1
         fi
     done
+    BB_INSTALL_LIST_HASHES=$(cd "$SCRIPT_DIR" && sha256sum BUILD_INFO.txt "$UPDATE_LIST_NAME") || return 1
     bb_install_load_runtimes package || return 1
     runtime_pkg_ok "${RUNTIME_APPS[@]}" || return 1
     if ! awk '{ sub(/\r$/, "") } $0 == "BUILD_INFO.txt" { n++ } END { exit n != 1 }' "$SCRIPT_DIR/$UPDATE_LIST_NAME"; then
         echo "$UPDATE_LIST_NAME 必须包含且只包含一条 BUILD_INFO.txt。" >&2
         return 1
     fi
+    BB_INSTALL_UNIT_BINARY_SHA256=$(LC_ALL=C awk -F= '
+        $1 == "user_unit_by_prefix_binary_sha256" {
+            sub(/\r$/, "")
+            if (++count != 1 || NF != 2 || length($2) != 64 || $2 ~ /[^0-9a-f]/) exit 1
+            print $2
+        }
+    ' "$SCRIPT_DIR/BUILD_INFO.txt") || {
+        echo "BUILD_INFO.txt 的主程序摘要重复或无效，停止安装或更新。" >&2
+        return 1
+    }
+    bb_install_verify_unit_binary "$SCRIPT_DIR/$APP_NAME"
 }
 
 function copy_file_as_owner() {
@@ -785,6 +818,30 @@ function copy_file_as_owner() {
         chmod "${mode}" "${dest}"
     fi
 }
+
+# 停服、安装套件前固定主程序及其清单。子 shell 只清理本次副本，保留安装或更新的退出码。
+function bb_install_apply_package() (
+    local staged
+    bb_install_check_package || return 1
+    bb_install_runtime_dirs_ok "${RUNTIME_APPS[@]}" || return 1
+    bb_install_prepare_tools || return
+    [[ -d "$APP_DIR" ]] || owner_mkdir "$APP_DIR" || return 1
+    staged=$(mktemp -d "$APP_DIR/.$APP_NAME.XXXXXXXX") || return 1
+    trap 'rm -f -- "$staged/$APP_NAME" "$staged/BUILD_INFO.txt" "$staged/$UPDATE_LIST_NAME"; rmdir -- "$staged"' EXIT
+    copy_file_as_owner "$SCRIPT_DIR/$APP_NAME" "$staged/$APP_NAME" 0755 || return 1
+    copy_file_as_owner "$SCRIPT_DIR/BUILD_INFO.txt" "$staged/BUILD_INFO.txt" || return 1
+    cp "$SCRIPT_DIR/$UPDATE_LIST_NAME" "$staged/$UPDATE_LIST_NAME" || return 1
+    bb_install_verify_unit_binary "$staged/$APP_NAME" || return 1
+    if ! (cd "$staged" && sha256sum --quiet -c - <<< "$BB_INSTALL_LIST_HASHES"); then
+        echo "准备期间 BUILD_INFO.txt 或 $UPDATE_LIST_NAME 已变化，请完整解压同一份整合包后重试。" >&2
+        return 1
+    fi
+    case "$BB_INSTALL_STATE" in
+        installed) updateBinary "$staged" ;;
+        absent) install "$staged" ;;
+        *) return 1 ;;
+    esac
+)
 
 function update_rel_protected() {
     local rel=$1
@@ -808,10 +865,10 @@ function update_rel_safe() {
 }
 
 # 按发布包 UPDATE_LIST.txt 更新必要文件。配置类即使被误写入清单也不覆盖。
-# $1=1 时，备份本次要替换的用户单元和主程序清单，失败时随二进制恢复。
+# $1=1 时备份用户单元和主程序清单，失败时随二进制恢复。$2 是经复核的暂存目录。
 function apply_update_list() {
-    local backup_unit=${1:-0}
-    local list="${SCRIPT_DIR}/${UPDATE_LIST_NAME}"
+    local backup_unit=${1:-0} staged=$2
+    local list="$staged/$UPDATE_LIST_NAME"
     local notes="${SCRIPT_DIR}/${UPDATE_NOTES_NAME}"
     local line rel mode backup
     local saw_binary=0
@@ -861,21 +918,25 @@ function apply_update_list() {
             copy_tree_as_owner "${SCRIPT_DIR}/${rel}" "${APP_DIR}/${rel}"
             continue
         fi
+        if [[ "$rel" == "$APP_NAME" || "$rel" == BUILD_INFO.txt ]]; then
+            if [[ "$rel" == "$APP_NAME" ]]; then
+                [[ "$saw_binary" == 0 ]] || continue
+                saw_binary=1
+            fi
+            echo "更新文件 ${SCRIPT_DIR}/${rel} → ${APP_DIR}/${rel}"
+            mv -f "$staged/$rel" "$APP_DIR/$rel" || return 1
+            continue
+        fi
         [[ -f "${SCRIPT_DIR}/${rel}" ]] || { echo "update list file missing in package: ${rel}"; return 1; }
         mode=0644
-        if [[ "${rel}" == "${APP_NAME}" ]]; then
-            mode=0755
-            saw_binary=1
-        elif [[ "$rel" == example_datas/bbcall.sh ]]; then
-            mode=0755
-        fi
+        if [[ "$rel" == example_datas/bbcall.sh ]]; then mode=0755; fi
         echo "更新文件 ${SCRIPT_DIR}/${rel} → ${APP_DIR}/${rel}"
         copy_file_as_owner "${SCRIPT_DIR}/${rel}" "${APP_DIR}/${rel}" "${mode}" || return 1
     done < "${list}"
     if [[ "${saw_binary}" -ne 1 ]]; then
         echo "${UPDATE_LIST_NAME} 未列出二进制 ${APP_NAME}，仍更新二进制。"
         echo "更新文件 ${SCRIPT_DIR}/${APP_NAME} → ${APP_DIR}/${APP_NAME}"
-        copy_file_as_owner "${SCRIPT_DIR}/${APP_NAME}" "${APP_DIR}/${APP_NAME}" 0755 || return 1
+        mv -f "$staged/$APP_NAME" "$APP_DIR/$APP_NAME" || return 1
     fi
     echo "已按 ${UPDATE_LIST_NAME} 更新必要文件。配置不自动覆盖，说明见 ${notes}"
 }
@@ -897,7 +958,7 @@ function install() {
         echo "准备期间用户单元状态发生变化，停止安装。" >&2
         return 1
     fi
-    apply_update_list 0
+    apply_update_list 0 "$1" || return 1
     if [[ "${HAVE_BOOT_AUTH}" -eq 1 ]]; then
         echo "enable-linger ${INSTALL_USER}（授权开机未登录自启）"
         loginctl enable-linger "${INSTALL_USER}"
@@ -942,7 +1003,7 @@ function updateBinary() {
     elif ! mv "${APP_DIR}/${APP_NAME}" "$BINARY_BAK"; then
         BINARY_BAK=""
         echo "主程序备份失败。" >&2
-    elif ! apply_update_list 1; then
+    elif ! apply_update_list 1 "$1"; then
         echo "更新清单执行失败。" >&2
     elif ! systemctl_user daemon-reload || ! bb_install_require_unit || ! systemctl_user restart "${BB_INSTALL_UNIT}"; then
         echo "用户单元重载或重启失败。" >&2
@@ -1127,14 +1188,7 @@ case "$choose" in
             ;;
         *) exit 1 ;;
     esac
-    bb_install_check_package
-    bb_install_runtime_dirs_ok "${RUNTIME_APPS[@]}"
-    bb_install_prepare_tools
-    if [[ "$BB_INSTALL_STATE" == installed ]]; then
-        updateBinary
-    else
-        install
-    fi
+    bb_install_apply_package
     ;;
 3|4)
     bb_install_detect

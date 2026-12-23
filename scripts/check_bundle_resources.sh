@@ -19,6 +19,7 @@ done
 cmp example_files/install_bioBox.sh "$root/install_bioBox.sh"
 source "$root/install_bioBox.sh"
 bb_install_check_package
+[[ -n "$BB_INSTALL_UNIT_BINARY_SHA256" ]] || { echo 'bundle missing user_unit_by_prefix_binary_sha256' >&2; exit 1; }
 # version 显示提交前十位。完整提交已由上传检查读取 ELF 内的 Go 构建信息核对。
 "$root/bioBox" version > "$stage/version.txt"
 awk '

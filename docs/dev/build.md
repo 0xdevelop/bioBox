@@ -41,6 +41,8 @@ git submodule update --init --recursive
 
 `pack` 在 `build/<mode>/` 组装各包，将 ZIP 写入 `build/upload_tmp_dir/`。每次 `pack` 都调用构建工具并重新生成 ZIP。Actions 仍传 `FORCE_PACK=1`，本地无需额外设置。整合包保留安装脚本、用户级 systemd 单元、`runtime/`、宿主检测脚本和 [`example_datas/`](#包内示例)。打包只收集安装材料，目标机上的安装与验收另行进行。
 
+整合包主程序编译完成后，`bb_pack_service` 调用 `scripts/gen_release_assets.go unit-binary`。生成器将打开的主程序交给 `bb_user_unit.BBUserUnitCheckPrefixTarget` 检查[用户单元声明](online_update.md#跨版本接管)，检查失败即停止打包。通过后从同一文件计算 SHA-256，写入 `BUILD_INFO.txt` 的 `user_unit_by_prefix_binary_sha256`。交叉编译时无需执行目标程序，安装机无需 Go。
+
 交叉编译 Linux 包时，默认编译器为 `x86_64-linux-gnu-gcc` / `aarch64-linux-gnu-gcc`，可用 `CC_linux_amd64` / `CC_linux_arm64` 指定。SDK 构建脚本通过编译器的 `-print-prog-name` 选择配套的 `ar` 和 `nm`，用于合并静态归档和检查符号。`tmp/`、`build/`、`bb_prefix/`、前端 `dist/` 和 `node_modules/` 都是可再生成产物，不进 git。
 
 ### 开发环境准备

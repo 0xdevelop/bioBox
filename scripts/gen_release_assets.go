@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/0xdevelop/bioBox/bb_build"
+	"github.com/0xdevelop/bioBox/bb_custom_cmd/bb_user_unit"
 	"gopkg.in/yaml.v3"
 )
 
@@ -61,7 +62,7 @@ func main() {
 }
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: go run scripts/gen_release_assets.go version|check-upload|arch|aggregate|verify|complete|uploaded|self-test [flags]")
+		return errors.New("usage: go run scripts/gen_release_assets.go version|unit-binary|check-upload|arch|aggregate|verify|complete|uploaded|self-test [flags]")
 	}
 	var err error
 	bbReleaseConfig, err = bb_build.LoadBuildConfig(bb_build.BuildTemplate, false)
@@ -93,6 +94,16 @@ func run(args []string) error {
 		return err
 	}
 	switch args[0] {
+	case "unit-binary":
+		if *dir == "" {
+			return errors.New("unit-binary requires --dir pointing to the service bundle")
+		}
+		program, err := fileAsset(*dir, bbReleaseConfig.Project.Name, bb_user_unit.BBUserUnitCheckPrefixTarget)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Printf("user_unit_by_prefix_binary_sha256=%s\n", program.SHA256)
+		return err
 	case "version":
 		if *tag != "" && *tag != v {
 			return errors.New("tag does not equal configured project.version")
@@ -363,7 +374,9 @@ func bbReleaseInventory(d string, want []string, pattern string) error {
 	}
 	return nil
 }
-func fileAsset(d, n string) (asset, error) {
+
+// 校验回调只按偏移读取，随后从同一个已打开文件的起点计算摘要。
+func fileAsset(d, n string, checks ...func(io.ReaderAt) error) (asset, error) {
 	f, err := os.Open(filepath.Join(d, n))
 	if err != nil {
 		return asset{}, err
@@ -375,6 +388,11 @@ func fileAsset(d, n string) (asset, error) {
 	}
 	if !st.Mode().IsRegular() {
 		return asset{}, errors.New("asset must be regular file")
+	}
+	for _, check := range checks {
+		if err := check(f); err != nil {
+			return asset{}, fmt.Errorf("%s: %w", n, err)
+		}
 	}
 	h := sha256.New()
 	size, err := io.Copy(h, f)
@@ -1359,6 +1377,17 @@ func selfTest() error {
 		}
 	}
 	if err = assert("binary/non-ELF-rejected", checkBinary([]byte("fixture"), "arm64", c) != nil); err != nil {
+		return err
+	}
+	unitProgram := []byte("fixture\x00" + bb_user_unit.BBUserUnitCapability + "\x00tail")
+	must(os.WriteFile(filepath.Join(root, "bioBox"), unitProgram, 0644))
+	checked, e := fileAsset(root, "bioBox", bb_user_unit.BBUserUnitCheckPrefixTarget)
+	if err = assert("binary/unit-program-digest", e == nil && checked.SHA256 == fmt.Sprintf("%x", sha256.Sum256(unitProgram))); err != nil {
+		return err
+	}
+	must(os.WriteFile(filepath.Join(root, "bioBox"), []byte(bb_user_unit.BBUserUnitCapability), 0644))
+	checked, e = fileAsset(root, "bioBox", bb_user_unit.BBUserUnitCheckPrefixTarget)
+	if err = assert("binary/unit-plain-text-rejected", e != nil && checked.SHA256 == ""); err != nil {
 		return err
 	}
 	self, e := os.Executable()

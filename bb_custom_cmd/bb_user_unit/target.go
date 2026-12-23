@@ -26,31 +26,27 @@ func (u *BBUserUnit) OpenTarget(path string) (*os.File, error) {
 	if filepath.Base(u.path) == filepath.Base(u.exe)+".service" {
 		return target, nil
 	}
-	ok, err := bbUserUnitDeclared(target)
-	if err != nil || !ok {
+	if err := BBUserUnitCheckPrefixTarget(target); err != nil {
 		target.Close()
-		if err != nil {
-			return nil, fmt.Errorf("无法读取目标程序 %s 的用户单元声明: %w", path, err)
-		}
-		return nil, fmt.Errorf("目标程序 %s 未声明支持按安装目录命名的用户单元 %s，已停止替换。请选用声明 %s 的备份，或使用支持此能力的安装包在原目录执行菜单 2 更新", filepath.Base(path), filepath.Base(u.path), BBUserUnitCapability)
+		return nil, fmt.Errorf("目标程序 %s 无法接管用户单元 %s，已停止替换。%w。请选用兼容的备份或完整安装包", filepath.Base(path), filepath.Base(u.path), err)
 	}
 	return target, nil
 }
 
-// 分块读取并保留跨块匹配所需的重叠部分，不移动后续复制的文件位置。
-func bbUserUnitDeclared(target io.ReaderAt) (bool, error) {
+// BBUserUnitCheckPrefixTarget 检查按目录命名单元所需的声明，不改变后续摘要计算或复制的读取位置。
+func BBUserUnitCheckPrefixTarget(target io.ReaderAt) error {
 	buf := make([]byte, bbUserUnitReadSize)
 	const stride = bbUserUnitReadSize - len(bbUserUnitRecord) + 1
 	for offset := int64(0); ; offset += int64(stride) {
 		n, err := target.ReadAt(buf, offset)
 		if err != nil && err != io.EOF {
-			return false, err
+			return fmt.Errorf("无法读取用户单元声明: %w", err)
 		}
 		if bytes.Contains(buf[:n], []byte(bbUserUnitRecord)) {
-			return true, nil
+			return nil
 		}
 		if err == io.EOF {
-			return false, nil
+			return fmt.Errorf("未声明支持按安装目录命名的用户单元 %s", BBUserUnitCapability)
 		}
 	}
 }

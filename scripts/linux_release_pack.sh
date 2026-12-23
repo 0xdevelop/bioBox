@@ -172,6 +172,7 @@ commit_head=${BB_BUILD_HEAD}
 dirty=${BB_BUILD_DIRTY}
 build_time=${BB_BUILD_TIME}
 SBINFO
+  go run scripts/gen_release_assets.go unit-binary --dir "$bundle" >> "$bundle/BUILD_INFO.txt"
   # 复制已打包的套件并记录检查项。空值表示只检查运行环境。
   for product in ${PRODUCT_NAMES}; do
     up="$(echo "$product" | tr 'a-z' 'A-Z')"
