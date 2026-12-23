@@ -52,11 +52,8 @@ case "$cmd" in
     fi
     [[ -L "$prefix/previous" ]] || exit 1
     prev=$(basename "$(readlink "$prefix/previous")")
-    cur=$(current_of)
     ln -sfn "releases/${prev}" "$prefix/current"
-    if [[ -n "$cur" ]]; then
-      ln -sfn "releases/${cur}" "$prefix/previous"
-    fi
+    rm "$prefix/previous"
     if [[ -n "${APP_DIR:-}" ]]; then
       echo "fixture $app rolled back" >> "$APP_DIR/events.log"
     fi
@@ -120,12 +117,23 @@ if [[ "${1:-}" == "show" ]]; then
     exit 0
   fi
   printf 'LoadState=loaded\nNeedDaemonReload=no\nFragmentPath=%s\n' "$file"
+  if [[ -e activating ]]; then echo ActiveState=activating
+  elif [[ -f "${unit%.service}.active" ]]; then echo ActiveState=active
+  else echo ActiveState=inactive; fi
   if [[ -e override ]]; then echo 'ExecStart={ path=/foreign/bioBox ; }'; else sed -n 's/^ExecStart=\(.*\)$/ExecStart={ path=\1 ; }/p' "$file"; fi
   if [[ -e foreign ]]; then echo WorkingDirectory=/foreign; else grep '^WorkingDirectory=' "$file"; fi
   exit 0
 fi
 [[ ! -f "fail-${1:-}" ]] || exit 1
 unit="${@: -1}"
+if [[ "$1" == start && -f fail-start-once ]]; then
+  rm fail-start-once
+  exit 1
+fi
+if [[ "$1" == start && -f inactive-once ]]; then
+  rm inactive-once
+  exit 0
+fi
 case "$1" in
   start|restart) touch "${unit%.service}.active" ;;
   stop|disable) rm -f "${unit%.service}.active" ;;
@@ -467,7 +475,7 @@ bb_test_runtime_mv() {
   if [[ "$OSTYPE" == darwin* ]]; then
     # BSD mv -h 和 GNU mv -T 均替换链接本身。
     mkdir -p "$1"
-    printf '%s\n' '#!/bin/bash' '[[ $1 == -T ]] || exit 2' 'exec /bin/mv -h "$2" "$3"' > "$1/mv"
+    printf '%s\n' '#!/bin/bash' '[[ $1 == -T ]] || exec /bin/mv "$@"' 'exec /bin/mv -h "$2" "$3"' > "$1/mv"
     chmod +x "$1/mv"
   fi
 }
@@ -511,11 +519,18 @@ ENVSTUB
   bb_test_runtime_mv "$PKG/test-bin"
   PATH="$PKG/test-bin:$PATH"
   cmd_rollback
-  [[ "$(current_of "$PREFIX/current")" == new && "$(current_of "$PREFIX/previous")" == old ]] || fail "$suite failed to restore a verified environment"
-  if ( cmd_rollback ); then
-    fail "$suite restored a broken environment"
-  fi
-  [[ "$(current_of "$PREFIX/current")" == new ]] || fail "$suite changed current on failed rollback"
+  [[ "$(current_of "$PREFIX/current")" == new && ! -L "$PREFIX/previous" && -d "$PREFIX/releases/old" ]] || fail "$suite did not consume the target"
+  cmd_rollback
+  [[ "$(current_of "$PREFIX/current")" == new ]] || fail "$suite flipped on repeated rollback"
+  bb_runtime_check_host() { :; }
+  mkdir -p "$PKG/bin" "$PREFIX/conf"
+  touch "$PREFIX/conf/$suite.env"
+  echo 'commit=upgrade' >> "$PKG/BUILD_INFO.txt"
+  touch "$PKG/bin/$suite-run"
+  cmd_update
+  [[ "$(current_of "$PREFIX/current")" == fixture-upgrade && "$(current_of "$PREFIX/previous")" == new ]] || fail "$suite wrong target after next upgrade"
+  cmd_rollback
+  [[ "$(current_of "$PREFIX/current")" == new && ! -L "$PREFIX/previous" ]] || fail "$suite failed rollback after upgrade"
 )
 for suite in protenix pxdesign reader; do bb_test_runtime_environment "$suite"; done
 
@@ -533,6 +548,7 @@ bb_test_install_inventory() (
   systemctl_user() {
     echo "$*" >> "$root/state/systemctl.log"
     if [[ "$1" == show ]]; then
+      echo ActiveState=active
       printf 'LoadState=loaded\nFragmentPath=%s/bioBox.service\nWorkingDirectory=%s\nNeedDaemonReload=no\n' "$SYSTEMD_PATH" "$APP_DIR"
       echo "ExecStart={ path=$APP_DIR/bioBox ; }"
     fi
@@ -616,6 +632,10 @@ bb_test_install_identity() {
   printf '%s\n' '#!/bin/bash' 'if [[ $1 != -u ]]; then echo fixture; elif [[ $# == 1 && -n "$SUDO_USER" ]]; then echo 0; else echo 1000; fi' > "$1/bin/id"
   printf '%s\n' '#!/bin/bash' 'echo "fixture:x:1000:1000:fixture:$HOME:/bin/bash"' > "$1/bin/getent"
   chmod +x "$1/bin/id" "$1/bin/getent"
+  if [[ "$OSTYPE" == darwin* ]]; then
+    printf '%s\n' '#!/bin/bash' '[[ "$*" == "-n 9" && ! -f "$BB_TEST_STATE_DIR/locked" ]]' > "$1/bin/flock"
+    chmod +x "$1/bin/flock"
+  fi
 }
 
 # 同一个用户管理两个独立前缀。所有命令只对本用例的文件和模拟服务生效。
@@ -630,6 +650,15 @@ bb_test_install_instances() (
   printf 'ExecStart=%s/bioBox\nWorkingDirectory=%s\n' "$first" "$first" > "$units/bioBox.service"
   cp "$units/bioBox.service" "$state/old-unit"
   touch "$state/bioBox.active"
+  cat > "$root/bin/date" <<'DATE'
+#!/bin/bash
+case "$1" in
+  +%Y-%m-%d_%H-%M-%S) echo 2026-12-23_12-00-00 ;;
+  +%s%3N) echo 1797998400001 ;;
+  *) exec /bin/date "$@" ;;
+esac
+DATE
+  chmod +x "$root/bin/date"
   bb_test_instance_menu() {
     cp "$repo/example_files/install_bioBox.sh" "$pkg/"
     printf '%b' "$2" | env -i HOME="$home" BIOBOX_PREFIX="$1" BB_TEST_STATE_DIR="$state" SUDO_USER="${3:-}" \
@@ -660,8 +689,25 @@ bb_test_install_instances() (
   done
   [[ -f "$state/${unit%.service}.active" && -x "$second/bioBox" ]] || fail 'conflict mutated second instance'
   if bb_test_instance_menu "$second/nested" '1\n'; then fail 'nested prefix accepted'; fi
+  if [[ "$OSTYPE" == darwin* ]]; then
+    touch "$state/locked"
+  else
+    exec 8< "$second"
+    flock -n 8
+  fi
+  if bb_test_instance_menu "$second" '4\nyes\n'; then fail 'allowed a concurrent rollback'; fi
+  grep -q '无法锁定安装目录' "$log" || fail 'missing lock diagnostic'
+  [[ $(current_of "$second/runtime/protenix/current") == new && -e "$state/${unit%.service}.active" ]] || fail 'lock conflict changed instance'
+  if [[ "$OSTYPE" == darwin* ]]; then rm "$state/locked"; else exec 8<&-; fi
   bb_test_instance_menu "$second" '4\nyes\n' || fail "second rollback: $(cat "$log")"
   [[ $(current_of "$second/runtime/protenix/current") == v1 ]] || fail 'wrong rollback target'
+  bb_test_instance_menu "$second" '4\nyes\n' || fail 'repeat rollback'
+  [[ $(current_of "$second/runtime/protenix/current") == v1 && -e "$state/bioBox.active" ]] || fail 'repeat changed instances'
+  echo first-backup > "$second/bioBox.bak_2026-12-23_12-00-00"
+  bb_test_instance_menu "$second" '2\nyes\n' || fail 'upgrade after rollback'
+  grep -qx first-backup "$second/bioBox.bak_2026-12-23_12-00-00" || fail 'overwrote same-second backup'
+  [[ -x "$second/bioBox.bak_2026-12-23_12-00-00_1797998400001" ]] || fail 'missing same-second backup'
+  [[ $(current_of "$second/runtime/protenix/previous") == v1 && $(current_of "$first/runtime/protenix/current") == old ]] || fail 'upgrade crossed instances'
   touch "$state/linger"
   bb_test_instance_menu "$second" '3\nyes\n' fixture || fail "second uninstall: $(cat "$log")"
   [[ -f "$state/linger" ]] || fail 'disabled lingering for peer'
@@ -731,16 +777,20 @@ bb_test_rollback_menu() (
       fi
       ;;
     unknown) touch "$state/fail-is-active" ;;
+    activating) touch "$state/activating" ;;
     stop_failed) touch "$state/fail-stop"; actions="$stop" ;;
-    ok|stopped|start_failed)
+    start_failed|restart_failed|inactive_once)
+      actions="$stop"$'\n'"$start"$'\n'"$stop"$'\n'"$start"
+      case "$1" in
+        start_failed) touch "$state/fail-start-once" ;;
+        inactive_once) touch "$state/inactive-once" ;;
+        restart_failed) touch "$state/fail-start"; active=no ;;
+      esac
+      ;;
+    ok|stopped)
       first=prior second=prior
       actions="$stop"$'\n'"$start"
-      if [[ "$1" == start_failed ]]; then
-        touch "$state/fail-start"
-        active=no
-      else
-        expected=0
-      fi
+      expected=0
       ;;
     partial|partial_stopped|restore_failed)
       # 第二套件通过停服前检查，第一套件完成切换后再让第二套件失败。
@@ -762,18 +812,23 @@ CLI
     rm "$state/bioBox.active"
     active=no actions=""
   fi
+  bb_test_rollback_run() {
+    rc=0
+    if [[ "$mode" == --environment-only ]]; then
+      printf '%b' "$input" | env -i HOME="$root/home" BIOBOX_PREFIX="$app" BB_TEST_STATE_DIR="$state" \
+        PATH="$root/bin:/usr/bin:/bin" bash "$pkg/install_bioBox.sh" >"$log" 2>&1 || rc=$?
+    else
+      run_installer "$world" "$input"
+      rc=$(cat "$root/installer.rc")
+    fi
+  }
   if [[ "$mode" == --environment-only ]]; then
-    # 仅回退用例使用临时身份和前缀。完整测试仍走 bwrap。
     bb_test_runtime_mv "$root/bin"
     bb_test_install_identity "$root"
     printf 'ExecStart=%s/bioBox\nWorkingDirectory=%s\n' "$app" "$app" > "$root/home/.config/systemd/user/bioBox.service"
     cp "$root/home/.config/systemd/user/bioBox.service" "$state/old-unit"
-    printf '%b' "$input" | env -i HOME="$root/home" BIOBOX_PREFIX="$app" BB_TEST_STATE_DIR="$state" \
-      PATH="$root/bin:/usr/bin:/bin" bash "$pkg/install_bioBox.sh" >"$log" 2>&1 || rc=$?
-  else
-    run_installer "$world" "$input"
-    rc=$(cat "$root/installer.rc")
   fi
+  bb_test_rollback_run
   [[ $rc == "$expected" ]] || fail "$world exit $rc: $(cat "$log")"
   [[ "$(grep -Ev '^--user (is-active|show) ' "$state/systemctl.log" || true)" == "$actions" ]] || fail "$world service actions: $(cat "$state/systemctl.log")"
   [[ "$active" == yes && -f "$state/bioBox.active" || "$active" == no && ! -f "$state/bioBox.active" ]] || fail "$world changed service state"
@@ -782,7 +837,11 @@ CLI
     release=$first
     [[ "$suite" == protenix ]] || release=$second
     [[ $(readlink "$prefix/current") == "releases/$release" ]] || fail "$world wrong $suite current"
-    if [[ $release == old ]]; then link=releases/prior; else link=releases/old; fi
+    if [[ $release == prior ]]; then
+      [[ ! -L "$prefix/previous" ]] || fail "$world kept a reverse target"
+      continue
+    fi
+    link=releases/prior
     if [[ "$1" == outside && "$suite" == pxdesign ]]; then link=../../foreign/prior; fi
     [[ $(readlink "$prefix/previous") == "$link" ]] || fail "$world wrong $suite previous"
   done
@@ -791,11 +850,32 @@ CLI
   esac
   case "$1" in
     partial*) grep -q '已恢复操作前的运行时' "$log" || fail "$world restore was not reported" ;;
+    cancel) grep -q 'protenix 运行时 old -> prior' "$log" && grep -q 'pxdesign 运行时 old -> prior' "$log" || fail "$world missing version preview" ;;
     restore_failed) grep -q '恢复不完整' "$log" || fail "$world missing recovery diagnostic" ;;
-    start_failed) grep -q '启动用户服务失败' "$log" || fail "$world missing start diagnostic" ;;
+    start_failed|inactive_once|restart_failed) grep -q '启动用户服务失败' "$log" || fail "$world missing start diagnostic" ;;
     outside) grep -q 'previous 的版本路径无效' "$log" || fail "$world missed foreign link" ;;
     foreign_python) grep -q '未绑定本套托管的 Python' "$log" || fail "$world missed foreign Python" ;;
     ok|stopped) [[ $(grep -c '运行环境已安装，当前版本 prior' "$log") == 2 ]] || fail "$world wrong runtime summary" ;;
+  esac
+  case "$1" in
+    partial|partial_stopped|start_failed|inactive_once)
+      if [[ $1 == partial* ]]; then printf '#!/bin/bash\nexit 0\n' > "$cli"; fi
+      bb_test_rollback_run
+      [[ $rc == 0 ]] || fail "$world retry failed: $(cat "$log")"
+      ;;
+  esac
+  case "$1" in
+    ok|stopped|partial|partial_stopped|start_failed|inactive_once)
+      : > "$state/systemctl.log"
+      bb_test_rollback_run
+      [[ $rc == 0 ]] || fail "$world repeated rollback failed"
+      assert_no_side_effects "$world"
+      for suite in protenix pxdesign; do
+        prefix="$app/runtime/$suite"
+        [[ $(readlink "$prefix/current") == releases/prior && ! -L "$prefix/previous" ]] || fail "$world flipped $suite"
+      done
+      [[ "$active" == yes && -f "$state/bioBox.active" || "$active" == no && ! -f "$state/bioBox.active" ]] || fail "$world wrong service state on retry"
+      ;;
   esac
   cmp "$state/old-binary" "$app/bioBox"
   cmp "$state/old-unit" "$root/home/.config/systemd/user/bioBox.service"
@@ -804,7 +884,7 @@ CLI
 )
 
 bb_rollback_cases=(partial partial_stopped restore_failed dangling outside foreign_python invalid wrong_owner legacy_unowned
-  cancel ok stopped unknown stop_failed start_failed)
+  cancel ok stopped unknown activating stop_failed start_failed restart_failed inactive_once)
 for world in "${bb_rollback_cases[@]}"; do bb_test_rollback_menu "$world" "${1:-}"; done
 echo "PASS runtime rollback menu (${#bb_rollback_cases[@]} cases)"
 

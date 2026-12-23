@@ -18,7 +18,15 @@ import (
 	"github.com/0xdevelop/xjbBox"
 )
 
-func TestBBUpdateUnitOwnership(t *testing.T) {
+func bbTestUpdateWrite(t *testing.T, path, data string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(data), 0755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func bbTestUpdateInstance(t *testing.T) (string, string, *bb_config.ExtendApp) {
+	t.Helper()
 	if os.Geteuid() == 0 {
 		t.Skip("requires ordinary install user")
 	}
@@ -30,12 +38,6 @@ func TestBBUpdateUnitOwnership(t *testing.T) {
 	units := filepath.Join(root, "systemd", "user")
 	for _, path := range []string{dir, units} {
 		if err := os.MkdirAll(path, 0755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write := func(path, data string) {
-		t.Helper()
-		if err := os.WriteFile(path, []byte(data), 0755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -53,10 +55,13 @@ echo "$BB_INSTALL_UNIT"`, "_", root, dir, units)
 	}
 	t.Setenv("XDG_CONFIG_HOME", root)
 	t.Setenv("PATH", root)
-	write(filepath.Join(root, "systemctl"), `#!/bin/sh
+	bbTestUpdateWrite(t, filepath.Join(root, "systemctl"), `#!/bin/sh
 if [ "$2" = show ]; then
   for name do :; done
   echo LoadState=loaded
+  if [ -f "$XDG_CONFIG_HOME/inactive" ]; then echo ActiveState=inactive
+  elif [ -f "$XDG_CONFIG_HOME/unknown" ]; then echo ActiveState=activating
+  else echo ActiveState=active; fi
   echo NeedDaemonReload=no
   echo "FragmentPath=$XDG_CONFIG_HOME/systemd/user/$name"
   echo "WorkingDirectory=$XDG_CONFIG_HOME/${BB_TEST_WORKDIR:-second}"
@@ -64,10 +69,32 @@ if [ "$2" = show ]; then
   exit 0
 fi
 echo "$*" >> "$XDG_CONFIG_HOME/actions"
-if [ "$2" = restart ] && [ -f "$XDG_CONFIG_HOME/fail" ]; then exit 1; fi
+if [ "$2" = restart ]; then
+  if [ -f "$XDG_CONFIG_HOME/fail" ]; then exit 1; fi
+  if [ -f "$XDG_CONFIG_HOME/fail-once" ]; then
+    /bin/rm "$XDG_CONFIG_HOME/fail-once"
+    : > "$XDG_CONFIG_HOME/inactive"
+    exit 1
+  fi
+  if [ -f "$XDG_CONFIG_HOME/inactive-once" ]; then
+    /bin/mv "$XDG_CONFIG_HOME/inactive-once" "$XDG_CONFIG_HOME/inactive"
+    exit 0
+  fi
+  /bin/rm -f "$XDG_CONFIG_HOME/inactive"
+fi
 `)
 	app := bb_config.NewApp("bioBox", "com.bioBox.bioBox", "test", xjbBox.RunModeRelease)
 	app.AppRunAsDir = dir
+	app.AppConfigFilePath = filepath.Join(dir, "config.yaml")
+	t.Setenv("BB_TEST_WORKDIR", "second")
+	return root, unit, app
+}
+
+func TestBBUpdateUnitOwnership(t *testing.T) {
+	root, unit, app := bbTestUpdateInstance(t)
+	write := func(path, data string) { bbTestUpdateWrite(t, path, data) }
+	dir := app.AppRunAsDir
+	units := filepath.Join(root, "systemd", "user")
 	binary := filepath.Join(dir, "bioBox")
 	backup := "bioBox.bak_2026-12-11_10-00-00"
 	write(binary, "current")
@@ -131,19 +158,19 @@ if [ "$2" = restart ] && [ -f "$XDG_CONFIG_HOME/fail" ]; then exit 1; fi
 		}))
 		defer server.Close()
 		t.Setenv("UPDATE_RELEASE_API_URL", server.URL+"/latest")
-		app.AppConfigFilePath = filepath.Join(dir, "config.yaml")
-		write(app.AppConfigFilePath, "update:\n  update_type: github-release\n  upstream_url: "+server.URL+"/pkg.zip\n")
-		write(filepath.Join(root, "fail"), "")
+		originalConfig := "update:\n  upstream_url: " + server.URL + "/pkg.zip\n"
+		write(app.AppConfigFilePath, originalConfig)
+		write(filepath.Join(root, "fail-once"), "")
 		if err := runUpdate(updateOptions{assumeYes: true}, app); err == nil {
 			t.Fatal("update accepted failed restart")
 		}
-		for path, want := range map[string]string{own: content, binary: "previous"} {
+		for path, want := range map[string]string{own: content, binary: "previous", app.AppConfigFilePath: originalConfig} {
 			if got, err := os.ReadFile(path); err != nil || string(got) != want {
 				t.Fatalf("update did not restore %s: %q %v", path, got, err)
 			}
 		}
-		if err := os.Remove(filepath.Join(root, "fail")); err != nil {
-			t.Fatal(err)
+		if latest, err := newestBinaryBackup(dir, app.AppName); err != nil || filepath.Base(latest) != backup {
+			t.Fatalf("failed update changed rollback target: %q %v", latest, err)
 		}
 		write(filepath.Join(root, "actions"), "")
 		if err := runUpdate(updateOptions{assumeYes: true}, app); err != nil {
@@ -160,6 +187,22 @@ if [ "$2" = restart ] && [ -f "$XDG_CONFIG_HOME/fail" ]; then exit 1; fi
 				t.Errorf("after update %s: %q %v", path, got, err)
 			}
 		}
+		for range 2 {
+			if err := rollbackAction([]string{"-y"}, app); err != nil {
+				t.Fatal(err)
+			}
+			for path, want := range map[string]string{binary: "previous", app.AppConfigFilePath: originalConfig} {
+				if got, err := os.ReadFile(path); err != nil || string(got) != want {
+					t.Fatalf("rollback after update: %s: %q %v", path, got, err)
+				}
+			}
+		}
+		if err := runUpdate(updateOptions{assumeYes: true}, app); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := os.ReadFile(binary); err != nil || string(got) != "updated" {
+			t.Fatalf("second upgrade: %q %v", got, err)
+		}
 	})
 	if err := os.Rename(own, legacy); err != nil {
 		t.Fatal(err)
@@ -172,6 +215,125 @@ if [ "$2" = restart ] && [ -f "$XDG_CONFIG_HOME/fail" ]; then exit 1; fi
 	if err != nil || string(got) != "--user daemon-reload\n--user restart bioBox.service\n" {
 		t.Fatalf("legacy service actions: %q %v", got, err)
 	}
+}
+
+func TestBBRollbackLifecycle(t *testing.T) {
+	for _, scenario := range []string{"active", "inactive", "fail-once", "inactive-once", "fail", "unknown", "foreign", "missing-config-backup"} {
+		t.Run(scenario, func(t *testing.T) {
+			root, unit, app := bbTestUpdateInstance(t)
+			const suffix = ".bak_2026-12-11_10-00-00"
+			exe := filepath.Join(app.AppRunAsDir, app.AppName)
+			cfg, actions := app.AppConfigFilePath, filepath.Join(root, "actions")
+			write := func(path, data string) { bbTestUpdateWrite(t, path, data) }
+			read := func(path string) string {
+				t.Helper()
+				data, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return string(data)
+			}
+			write(filepath.Join(root, "systemd", "user", unit), "ExecStart="+exe+"\nWorkingDirectory="+app.AppRunAsDir+"\n")
+			write(exe, "A")
+			write(exe+suffix, "B")
+			write(cfg, "A-config")
+			write(actions, "")
+			peer := filepath.Join(root, "peer")
+			write(peer, "untouched")
+			if scenario == "foreign" {
+				if err := os.Symlink(peer, cfg+suffix); err != nil {
+					t.Fatal(err)
+				}
+			} else if scenario != "missing-config-backup" {
+				write(cfg+suffix, "B-config")
+			}
+			write(filepath.Join(root, scenario), "")
+			rollback := func() error { return rollbackAction([]string{"-y"}, app) }
+			switch scenario {
+			case "unknown", "foreign":
+				if rollback() == nil || read(exe) != "A" || read(cfg) != "A-config" || read(peer) != "untouched" || read(actions) != "" {
+					t.Fatal("unsafe rollback was not rejected before mutation")
+				}
+				return
+			case "fail":
+				if err := rollback(); err == nil || !strings.Contains(err.Error(), "恢复不完整") || read(exe) != "A" || read(cfg) != "A-config" {
+					t.Fatalf("persistent failure not reported or files not restored: %v", err)
+				}
+				if err := os.Remove(filepath.Join(root, "fail")); err != nil {
+					t.Fatal(err)
+				}
+			case "fail-once", "inactive-once":
+				if rollback() == nil {
+					t.Fatal("failed restart accepted")
+				}
+				if read(exe) != "A" || read(cfg) != "A-config" || strings.Count(read(actions), "--user restart "+unit+"\n") != 2 {
+					t.Fatalf("incomplete recovery: binary=%q config=%q actions=%q", read(exe), read(cfg), read(actions))
+				}
+				if _, err := os.Stat(filepath.Join(root, "inactive")); !os.IsNotExist(err) {
+					t.Fatal("original service not restored")
+				}
+			}
+			if err := rollback(); err != nil {
+				t.Fatal(err)
+			}
+			wantCfg := "B-config"
+			if scenario == "missing-config-backup" {
+				wantCfg = "A-config"
+			}
+			if read(exe) != "B" || read(cfg) != wantCfg {
+				t.Fatalf("did not reach B: %s %s", read(exe), read(cfg))
+			}
+			if scenario == "inactive" && strings.Contains(read(actions), "restart") {
+				t.Fatal("started a stopped service")
+			}
+			write(cfg, "operator-change")
+			write(actions, "")
+			if err := rollback(); err != nil {
+				t.Fatal(err)
+			}
+			if read(exe) != "B" || read(cfg) != "operator-change" || read(actions) != "" {
+				t.Fatalf("repeat changed the installation: %s %s %s", read(exe), read(cfg), read(actions))
+			}
+			if candidate, err := newestBinaryBackup(app.AppRunAsDir, app.AppName); err != nil || candidate != exe+suffix {
+				t.Fatalf("safety copy became rollback target: %q %v", candidate, err)
+			}
+			if read(peer) != "untouched" {
+				t.Fatal("changed another installation")
+			}
+			if scenario == "active" {
+				copies, err := filepath.Glob(exe + ".rollback_*")
+				if err != nil || len(copies) != 1 {
+					t.Fatalf("protection copies: %v %v", copies, err)
+				}
+				if err := rollbackAction([]string{"-y", filepath.Base(copies[0])}, app); err != nil {
+					t.Fatal(err)
+				}
+				if read(exe) != "A" || read(cfg) != "A-config" {
+					t.Fatal("explicit backup did not restore the pair")
+				}
+			}
+		})
+	}
+}
+
+func TestBBUpdateLockPerInstall(t *testing.T) {
+	root, _, app := bbTestUpdateInstance(t)
+	bbTestUpdateWrite(t, filepath.Join(app.AppRunAsDir, app.AppName), "fixture")
+	lock, err := bbUpdateLock(app.AppRunAsDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	for _, run := range []func(updateOptions, *bb_config.ExtendApp) error{runUpdate, runRollback} {
+		if err := run(updateOptions{assumeYes: true}, app); err == nil || !strings.Contains(err.Error(), "无法锁定安装目录") {
+			t.Fatalf("concurrent maintenance was not blocked: %v", err)
+		}
+	}
+	peer, err := bbUpdateLock(filepath.Join(root, "systemd"))
+	if err != nil {
+		t.Fatalf("unrelated directory locked: %v", err)
+	}
+	peer.Close()
 }
 
 func TestCmdAllowed(t *testing.T) {
@@ -187,8 +349,9 @@ func TestBackupNamingAndNewest(t *testing.T) {
 	dir := t.TempDir()
 	ts1 := time.Date(2026, 12, 11, 10, 0, 0, 0, time.Local)
 	ts2 := time.Date(2026, 12, 11, 11, 0, 0, 0, time.Local)
-	p1 := binaryBackupPath(dir, "app", ts1)
-	p2 := binaryBackupPath(dir, "app", ts2)
+	exe := filepath.Join(dir, "app")
+	p1 := exe + bbUpdateBackupSuffix(ts1, exe)
+	p2 := exe + bbUpdateBackupSuffix(ts2, exe)
 	if filepath.Base(p1) != "app.bak_2026-12-11_10-00-00" {
 		t.Fatalf("got %s", filepath.Base(p1))
 	}
@@ -204,6 +367,16 @@ func TestBackupNamingAndNewest(t *testing.T) {
 	}
 	if got != p2 {
 		t.Fatalf("want newest %s got %s", p2, got)
+	}
+	cfg := filepath.Join(dir, "config.yaml")
+	bbTestUpdateWrite(t, cfg, "update:\n  auto: false\n")
+	suffix := bbUpdateBackupSuffix(ts2, exe, cfg)
+	if exe+suffix == p2 {
+		t.Fatal("backup would overwrite same-second binary")
+	}
+	bak, err := migrateUpdateConfig(cfg, "https://example/{version}.zip", suffix)
+	if err != nil || bak != cfg+suffix {
+		t.Fatalf("config backup does not match binary: %q %v", bak, err)
 	}
 }
 
@@ -221,7 +394,7 @@ func TestMigrateUpdateConfig(t *testing.T) {
 	if err := os.WriteFile(cfg, []byte(raw), 0644); err != nil {
 		t.Fatal(err)
 	}
-	bak, err := migrateUpdateConfig(cfg, "https://example/{version}.zip", time.Date(2026, 12, 11, 12, 0, 0, 0, time.Local))
+	bak, err := migrateUpdateConfig(cfg, "https://example/{version}.zip", ".bak_2026-12-11_12-00-00")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,7 +410,7 @@ func TestMigrateUpdateConfig(t *testing.T) {
 		t.Fatalf("missing update keys:\n%s", s)
 	}
 	// second run should not change
-	bak2, err := migrateUpdateConfig(cfg, "https://example/{version}.zip", time.Now())
+	bak2, err := migrateUpdateConfig(cfg, "https://example/{version}.zip", bbUpdateBackupSuffix(time.Now(), cfg))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -339,7 +512,7 @@ func TestMigrateUpdateConfigBackupOnlyMissing(t *testing.T) {
 	if err := os.WriteFile(cfg, []byte(raw), 0644); err != nil {
 		t.Fatal(err)
 	}
-	bak, err := migrateUpdateConfig(cfg, "https://example/{version}.zip", time.Date(2026, 12, 11, 17, 0, 0, 0, time.Local))
+	bak, err := migrateUpdateConfig(cfg, "https://example/{version}.zip", ".bak_2026-12-11_17-00-00")
 	if err != nil {
 		t.Fatal(err)
 	}

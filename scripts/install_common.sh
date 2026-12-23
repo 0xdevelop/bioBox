@@ -160,26 +160,53 @@ cmd_update() {
   say "升级完成：${cur} -> ${id}（回退：$0 rollback）"
 }
 
-# 只读检查，供停服前预检和实际切换共用。两个链接必须能在本套件内互换。
-bb_runtime_verify_previous() {
-  local link target
+# 只允许本套件的真实版本目录，快照恢复也必须通过同样的路径检查。
+bb_runtime_check_target() {
+  local target=$1
+  [[ "$target" =~ ^releases/[^./][^/]*$ && -d "$PREFIX/$target" && ! -L "$PREFIX/$target" && ! -L "$PREFIX/releases" ]] ||
+    die "$2 的版本路径无效"
+}
+
+bb_runtime_verify_current() {
   [[ -f "$MARKER" && ! -L "$MARKER" && "$(<"$MARKER")" == "$APP" ]] || die "安装标记与 $APP 不符"
-  for link in current previous; do
-    [[ -L "$PREFIX/$link" && -d "$PREFIX/$link" ]] || die "$link 未指向有效版本目录"
-    target=$(readlink "$PREFIX/$link")
-    [[ "$target" =~ ^releases/[^./][^/]*$ && ! -L "$PREFIX/$target" ]] || die "$link 的版本路径无效"
-  done
+  [[ -L "$PREFIX/current" ]] || die "current 未指向有效版本目录"
+  bb_runtime_check_target "$(readlink "$PREFIX/current")" current
+}
+
+bb_runtime_verify_previous() {
+  bb_runtime_verify_current
+  [[ -L "$PREFIX/previous" && -d "$PREFIX/previous" ]] || die "previous 未指向有效版本目录"
+  bb_runtime_check_target "$(readlink "$PREFIX/previous")" previous
   [[ ! "$PREFIX/current" -ef "$PREFIX/previous" ]] || die "当前版本与上一版本相同"
   verify_release "$PREFIX/previous" || die "上一版本 $(link_target_name "$PREFIX/previous") 自检失败，不回退"
 }
 
 cmd_rollback() {
   local cur prev
+  # 仅供整合安装失败时按操作前快照复原，不能覆盖新的升级目标。
+  if [[ ${1:-} == --restore ]]; then
+    bb_runtime_verify_current
+    [[ $# == 3 && -n "${BIOBOX_PREFIX:-}" && "$PREFIX" == "$BIOBOX_PREFIX/runtime/$APP" &&
+       ! -L "$PREFIX/previous" && ! -e "$PREFIX/previous" && "$2" != "$3" &&
+       "$(readlink "$PREFIX/current")" == "releases/$3" ]] || die "运行时与回退快照不符"
+    bb_runtime_check_target "releases/$2" current
+    verify_release "$PREFIX/releases/$2" || die "操作前的版本 $2 自检失败"
+    switch_link current "releases/$2"
+    switch_link previous "releases/$3"
+    say "已恢复操作前的版本 $2，保留回退目标 $3"
+    return 0
+  fi
+  [[ $# == 0 ]] || die "rollback 不接受其他参数"
+  if [[ ! -e "$PREFIX/previous" && ! -L "$PREFIX/previous" ]]; then
+    bb_runtime_verify_current
+    say "没有可回退的上一版本，当前版本不变。"
+    return 0
+  fi
   bb_runtime_verify_previous
   cur="$(link_target_name "${PREFIX}/current")"
   prev="$(link_target_name "${PREFIX}/previous")"
-  switch_link current "releases/${prev}"
-  switch_link previous "releases/${cur}"
+  # 一次重命名切换并消耗目标。保留原版本目录，下一次升级才产生新的 previous。
+  mv -T "$PREFIX/previous" "$PREFIX/current" || die "未能切换到 $prev"
   say "已回退：${cur} -> ${prev}"
 }
 
@@ -236,7 +263,7 @@ usage() {
 用法：./install_${APP}.sh <命令>
   install            首次安装到 \$${PREFIX_VAR}（默认 ~/.local/share/${APP}）
   update             用当前发布包升级已有安装；失败不影响原版本
-  rollback           回到上一版本
+  rollback           回到上次升级前的版本，重复执行不反向切换
   uninstall          卸载程序，保留配置和权重
   uninstall --purge  连同配置和权重一起删除
   status             查看安装状态
@@ -249,7 +276,7 @@ main() {
   case "${1:-}" in
     install)   cmd_install ;;
     update)    cmd_update ;;
-    rollback)  cmd_rollback ;;
+    rollback)  shift; cmd_rollback "$@" ;;
     uninstall) shift; cmd_uninstall "${1:-}" ;;
     status)    cmd_status "${2:-}" ;;
     -h|--help|help) usage ;;

@@ -45,7 +45,8 @@
 - 独立模式（单产品包 `install_<app>.sh`）：安装目录默认 `~/.local/share/<app>`（`<APP>_PREFIX` 覆盖），不需要 sudo
 - 整合包由运行服务的普通用户通过 `install_bioBox.sh` 安装。安装前缀默认为 `$INSTALL_HOME/.bioBox`，可用 `BIOBOX_PREFIX` 覆盖。安装脚本调用包内 `runtime/<app>/install_<app>.sh` 并显式传入 `<APP>_PREFIX`，运行时位于 `<安装前缀>/runtime/<app>/`，uv 托管的 Python 与缓存位于 `<安装前缀>/runtime/uv/`。用户身份与权限见 [安装规则](../dev/install.md#前缀与身份)。
 - Python 环境和权重不打进 ZIP。安装时用 uv/pip 现场建 venv，通过环境自检后保留。服务启动时按套件检查资源，缺件只限制相关功能。成员可查询 [resource.availability](ability_resource.md)，入队和执行前分别复查。资源准备权限和下载策略仍由管理员控制。`WEIGHTS_REUSE_FROM` 已退役。
-- `releases/<版本>/` 每版一套 venv，`current` 和 `previous` 是符号链接。`update` 先准备新版本的运行环境，校验通过再原子切换，失败不动旧版本。`rollback` 切回 `previous`。
+- `releases/<版本>/` 每版一套 venv。`update` 自检通过后切换 `current`，将切换前的版本记为 `previous`。`rollback` 成功后用掉 `previous`，再次调用保持当前版本。整合包回退失败时按本次快照恢复两条链接，全部恢复后才重启原本运行的服务。
+- 2026-12-23，bioBox 原会话 `f9e6b552-65de-4bf5-a7f6-1f5bc4afa69a` 断点 `00b7b453`、任务 `5534f862`。用户要求「记住你的回退不会回跷跷板」，并确认「可以，先按 P0、P1 推进」。主程序默认只选升级备份，回退前创建的保护副本须显式选择。验收要检查目标版本、配置、服务状态及失败后的重试结果。见[运行时回退](../dev/install.md#失败恢复与脚本清理)和[主程序回退](../dev/online_update.md#回退目标与失败恢复)。
 - `update` 保留 `conf/`（配置）和 `data/`（权重）。单个运行时的 `install_<app>.sh uninstall` 默认保留两者，加 `--purge` 才删除。`install_bioBox.sh` 菜单 3 整体卸载会删除整个安装前缀（含权重）。
 
 ## 验收分层

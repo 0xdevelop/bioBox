@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
@@ -57,7 +56,10 @@ func parseRollbackArgs(args []string) (updateOptions, error) {
 			if opt.backupName != "" {
 				return opt, fmt.Errorf("unexpected argument %s", a)
 			}
-			opt.backupName = filepath.Base(a)
+			if filepath.Base(a) != a {
+				return opt, fmt.Errorf("回退只接受本安装目录中的备份文件名")
+			}
+			opt.backupName = a
 		}
 	}
 	return opt, nil
@@ -86,58 +88,53 @@ func confirmOrExit(assumeYes bool, prompt string) error {
 	return nil
 }
 
-func backupTimestamp(t time.Time) string {
-	return t.Format(backupTimeLayout)
-}
-
-func uniquePath(path string) string {
-	if _, err := os.Stat(path); err == nil {
-		return fmt.Sprintf("%s_%d", path, time.Now().UnixNano())
+// 同一次操作的程序、配置和单元共用后缀，避免同秒更新各自生成不同的备份名。
+func bbUpdateBackupSuffix(t time.Time, paths ...string) string {
+	suffix := ".bak_" + t.Format(backupTimeLayout)
+	for _, path := range paths {
+		if _, err := os.Lstat(path + suffix); !os.IsNotExist(err) {
+			return fmt.Sprintf("%s_%d", suffix, t.UnixMilli())
+		}
 	}
-	return path
-}
-
-func binaryBackupPath(dir, appName string, t time.Time) string {
-	return uniquePath(filepath.Join(dir, appName+".bak_"+backupTimestamp(t)))
-}
-
-func configBackupPath(configPath string, t time.Time) string {
-	return uniquePath(configPath + ".bak_" + backupTimestamp(t))
-}
-
-func listBinaryBackups(dir, appName string) ([]string, error) {
-	pattern := filepath.Join(dir, appName+".bak_*")
-	matches, err := filepath.Glob(pattern)
-	if err != nil {
-		return nil, err
-	}
-	sort.Slice(matches, func(i, j int) bool {
-		return filepath.Base(matches[i]) > filepath.Base(matches[j])
-	})
-	return matches, nil
+	return suffix
 }
 
 func newestBinaryBackup(dir, appName string) (string, error) {
-	list, err := listBinaryBackups(dir, appName)
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return "", err
 	}
-	if len(list) == 0 {
-		return "", fmt.Errorf("no backup matching %s.bak_* in %s", appName, dir)
+	for i := len(entries) - 1; i >= 0; i-- {
+		if name := entries[i].Name(); strings.HasPrefix(name, appName+".bak_") {
+			return filepath.Join(dir, name), nil
+		}
 	}
-	return list[0], nil
+	return "", fmt.Errorf("no backup matching %s.bak_* in %s", appName, dir)
 }
 
-func copyFile(src, dst string, mode os.FileMode) error {
+func bbUpdateSaveFile(src, dst string, mode os.FileMode) error {
+	// 中断后留下的半份程序不能成为可执行的回退目标。
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	if err = bbUpdateCopyTo(src, out); err == nil && mode != 0600 {
+		err = os.Chmod(dst, mode)
+	}
+	if err != nil {
+		_ = os.Remove(dst)
+		return err
+	}
+	return nil
+}
+
+func bbUpdateCopyTo(src string, out *os.File) error {
 	in, err := os.Open(src)
 	if err != nil {
+		out.Close()
 		return err
 	}
 	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
-	if err != nil {
-		return err
-	}
 	if _, err := io.Copy(out, in); err != nil {
 		out.Close()
 		return err

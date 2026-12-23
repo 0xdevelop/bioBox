@@ -222,21 +222,28 @@ func downloadWithProgress(url, dest string) error {
 	return nil
 }
 
+func bbUpdateFileSHA256(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
 func verifySHA256File(path, digest string) error {
 	_, want, err := parseDigest(digest)
 	if err != nil {
 		return err
 	}
-	f, err := os.Open(path)
+	got, err := bbUpdateFileSHA256(path)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return err
-	}
-	got := hex.EncodeToString(h.Sum(nil))
 	if got != want {
 		return fmt.Errorf("sha256 mismatch: got %s want %s", got, want)
 	}

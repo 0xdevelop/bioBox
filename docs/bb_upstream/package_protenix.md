@@ -53,7 +53,7 @@ cp examples/input.json ~/px_job/input.json
 ./install_protenix.sh update
 # 只读检查上一版本能否回退
 ./install_protenix.sh status --previous
-# 回退到上一个版本
+# 回到上次升级前的版本。成功后重复执行保持当前版本，再次升级才会产生新目标。
 ./install_protenix.sh rollback
 # 查看状态（版本、提交、模型、是否可运行）
 ./install_protenix.sh status

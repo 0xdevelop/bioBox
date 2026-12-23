@@ -119,6 +119,10 @@ function bb_install_unit_loaded() {
     if [[ "$1" == absent ]]; then
         [[ "$load" == not-found && "$active" == inactive && -z "$file" ]]
     else
+        if [[ "$1" == stable && "$active" != active && "$active" != inactive && "$active" != failed ]]; then
+            echo "用户单元状态不明确或正在切换，取消回退。" >&2
+            return 1
+        fi
         [[ "$load" == loaded && "$file" == "$SYSTEMD_PATH/$BB_INSTALL_UNIT" && "$dir" == "$APP_DIR" &&
            "$start" == "{ path=$APP_DIR/$APP_NAME ; "* && "$reload" == no ]]
     fi
@@ -126,10 +130,38 @@ function bb_install_unit_loaded() {
 
 function bb_install_require_unit() {
     local unit="$SYSTEMD_PATH/$BB_INSTALL_UNIT"
-    if ! bb_install_unit_matches "$unit" || ! bb_install_unit_loaded installed; then
+    if ! bb_install_unit_matches "$unit" || ! bb_install_unit_loaded "${1:-installed}"; then
         echo "安装路径冲突或服务归属未确认：请核对 $unit、用户管理器与 BIOBOX_PREFIX=$APP_DIR" >&2
         return 1
     fi
+}
+
+# 与主程序 update、rollback 使用同一目录锁。菜单 5 仍可只读查询。
+function bb_install_lock() {
+    if ! exec 9< "$APP_DIR" || ! flock -n 9; then
+        echo "无法锁定安装目录 $APP_DIR，请检查 flock 和其他维护操作。" >&2
+        return 1
+    fi
+}
+
+# 与在线更新使用相同的文件名规则。同一秒的旧备份或配置不能被本次更新误用。
+function bb_install_backup_timestamp() {
+    local base path retry
+    base=$(date +%Y-%m-%d_%H-%M-%S) || return 1
+    TIMESTAMP="$base"
+    for retry in 0 1; do
+        if [[ "$retry" == 1 ]]; then
+            TIMESTAMP="${base}_$(date +%s%3N)" || return 1
+        fi
+        for path in "$APP_DIR/$APP_NAME" "$APP_DIR/conf/$configFIleName" "$SYSTEMD_PATH/$BB_INSTALL_UNIT"; do
+            if [[ -e "$path.bak_$TIMESTAMP" || -L "$path.bak_$TIMESTAMP" ]]; then
+                continue 2
+            fi
+        done
+        return 0
+    done
+    echo "备份名已存在，请稍后重试更新。" >&2
+    return 1
 }
 
 function as_owner() {
@@ -389,6 +421,7 @@ function snapshot_runtime_currents() {
 
 function restore_updated_runtimes() {
     local i app before now rc=0
+    local -a rollback_targets=("$@")
     for i in "${!RUNTIME_SNAPSHOT_APPS[@]}"; do
         app="${RUNTIME_SNAPSHOT_APPS[$i]}"
         before="${RUNTIME_SNAPSHOT_CURRENTS[$i]}"
@@ -396,7 +429,13 @@ function restore_updated_runtimes() {
         if [[ "${now}" == "${before}" ]]; then
             continue
         fi
-        if [[ -n "$before" && -L "$RUNTIME_DIR/$app/previous" && "$(readlink "$RUNTIME_DIR/$app/previous")" == "releases/$before" ]]; then
+        if [[ $# -gt 0 ]]; then
+            # 菜单 4 已消耗 previous，只能按本次快照恢复，不能再做一次默认回退。
+            if [[ "$now" != "${rollback_targets[i]}" ]] || ! runtime_cmd "$app" rollback --restore "$before" "$now"; then
+                echo "$app 恢复到操作前的版本 $before 失败。" >&2
+                rc=1
+            fi
+        elif [[ -n "$before" && -L "$RUNTIME_DIR/$app/previous" && "$(readlink "$RUNTIME_DIR/$app/previous")" == "releases/$before" ]]; then
             if ! runtime_cmd "${app}" rollback; then
                 echo "$app 恢复到操作前的版本 $before 失败。" >&2
                 rc=1
@@ -882,7 +921,7 @@ function updateBinary() {
         echo "已安装的 BUILD_INFO.txt 不是普通文件，停止更新。" >&2
         return 1
     fi
-    TIMESTAMP=$(date +"%Y-%m-%d_%H-%M-%S")
+    bb_install_backup_timestamp || return 1
     BINARY_BAK=""
     UNIT_BAK=""
     bb_install_require_unit || return 1
@@ -941,12 +980,19 @@ function uninstall() {
 
 function bb_install_runtime_links_match() {
     local dir="$RUNTIME_DIR/$1"
-    if [[ -n "$2" && -n "$3" && -d "$dir/current" && -d "$dir/previous" &&
-          "$(readlink "$dir/current")" == "releases/$2" && "$(readlink "$dir/previous")" == "releases/$3" ]]; then
-        return 0
+    if [[ -n "$2" && -d "$dir/current" && "$(readlink "$dir/current")" == "releases/$2" ]]; then
+        if [[ -z "$3" && ! -e "$dir/previous" && ! -L "$dir/previous" ]]; then
+            return 0
+        elif [[ -n "$3" && -d "$dir/previous" && "$(readlink "$dir/previous")" == "releases/$3" ]]; then
+            return 0
+        fi
     fi
     echo "$1 运行时链接与预期不符，应为 current=$2、previous=$3。" >&2
     return 1
+}
+
+function bb_install_start_checked() {
+    bb_install_require_unit && systemctl_user start "$BB_INSTALL_UNIT" && service_active
 }
 
 function rollbackRuntime() {
@@ -965,18 +1011,22 @@ function rollbackRuntime() {
     fi
     runtime_pkg_ok "${targets[@]}" || return 1
     bb_install_runtime_dirs_ok "${targets[@]}" || return 1
-    bb_install_confirm "确认回退运行时（${targets[*]}）到上一版本？" || return 0
     snapshot_runtime_currents "${targets[@]}"
     for i in "${!targets[@]}"; do
         app=${targets[i]}
         previous[i]=$(bb_install_runtime_version "$app" previous)
+        printf '%s 运行时 %s -> %s\n' "$app" "${RUNTIME_SNAPSHOT_CURRENTS[i]:-未知}" "${previous[i]:-未知}"
+    done
+    bb_install_confirm "确认回退以上运行时？" || return 0
+    for i in "${!targets[@]}"; do
+        app=${targets[i]}
         if ! runtime_cmd "$app" status --previous </dev/null ||
            ! bb_install_runtime_links_match "$app" "${RUNTIME_SNAPSHOT_CURRENTS[i]}" "${previous[i]}"; then
             echo "$app 无法回退，服务和运行时保持原状。" >&2
             return 1
         fi
     done
-    bb_install_require_unit || return 1
+    bb_install_require_unit stable || return 1
     if service_active; then
         was_active=1
         if ! systemctl_user stop "${BB_INSTALL_UNIT}"; then
@@ -991,14 +1041,22 @@ function rollbackRuntime() {
     for i in "${!targets[@]}"; do
         app=${targets[i]}
         if ! runtime_cmd "$app" rollback ||
-           ! bb_install_runtime_links_match "$app" "${previous[i]}" "${RUNTIME_SNAPSHOT_CURRENTS[i]}"; then
+           ! bb_install_runtime_links_match "$app" "${previous[i]}" ""; then
             echo "$app 回退失败，正在恢复操作前的运行时。" >&2
             rc=1
             break
         fi
     done
+    if [[ $rc -eq 0 && $was_active -eq 1 ]] && ! bb_install_start_checked; then
+        echo "启动用户服务失败，正在恢复操作前的运行时。" >&2
+        if ! bb_install_require_unit || ! systemctl_user stop "$BB_INSTALL_UNIT"; then
+            echo "无法确认服务已停止，不再切换运行时。请用菜单 5 核对版本和服务。" >&2
+            return 1
+        fi
+        rc=1
+    fi
     if [[ $rc -ne 0 ]]; then
-        restore_updated_runtimes || restore_rc=1
+        restore_updated_runtimes "${previous[@]}" || restore_rc=1
         for i in "${!targets[@]}"; do
             bb_install_runtime_links_match "${targets[i]}" "${RUNTIME_SNAPSHOT_CURRENTS[i]}" "${previous[i]}" || restore_rc=1
         done
@@ -1006,11 +1064,11 @@ function rollbackRuntime() {
             echo "运行时恢复不完整，保持停服。请核对各套件的 current 和 previous 后再启动 $APP_NAME。" >&2
             return 1
         fi
-        echo "已恢复操作前的运行时，本次回退未完成。" >&2
-    fi
-    if [[ $was_active -eq 1 ]] && ! { bb_install_require_unit && systemctl_user start "${BB_INSTALL_UNIT}"; }; then
-        echo "运行时版本已核对，但启动用户服务失败。请用菜单 5 查看状态，避免重复回退。" >&2
-        return 1
+        if [[ $was_active -eq 1 ]] && ! bb_install_start_checked; then
+            echo "已恢复操作前的运行时，但启动用户服务失败。请用菜单 5 检查并恢复服务后再重试。" >&2
+            return 1
+        fi
+        echo "已恢复操作前的运行时，本次回退未完成。排除故障后可重试菜单 4。" >&2
     fi
     BB_INSTALL_PENDING_APPS=()
     bb_install_report
@@ -1055,6 +1113,7 @@ case "$choose" in
     bb_install_detect
     case "$BB_INSTALL_STATE" in
         installed)
+            bb_install_lock
             if [[ "$choose" == 1 ]]; then
                 echo "已检测到现有安装，将转入菜单 2 更新。"
             fi
@@ -1080,6 +1139,7 @@ case "$choose" in
 3|4)
     bb_install_detect
     [[ "$BB_INSTALL_STATE" == installed ]] || exit 1
+    bb_install_lock
     if [[ "$choose" == 4 ]]; then
         rollbackRuntime
         exit $?

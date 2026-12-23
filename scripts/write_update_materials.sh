@@ -80,6 +80,9 @@ notes_file="${bundle}/${NOTES_NAME}"
   echo "- 默认安装前缀是该普通用户家目录下的 .bioBox（BIOBOX_PREFIX 可覆盖），不再是 ~/.local/share/bioBox。"
   echo "- example_datas/ 按清单更新示例、索引和调用脚本。未列出的文件和旧版 example_test/ 保留。"
   echo "- 运行时按本包 BUILD_INFO.txt 的 runtimes 顺序逐项安装或更新。已有 conf/<app>.env 会保留。"
+  echo "- 维护同一安装目录时请等待上一个操作结束。已安装实例的菜单更新、卸载和回退使用 flock 目录锁。"
+  echo "- 菜单 4 只回退运行时。成功后重复执行保持当前版本。失败时请用菜单 5 核对各套件和服务状态，确认恢复后再重试。"
+  echo "- 主程序用安装目录内的 ${APP_NAME} rollback 回退。默认只选 ${APP_NAME}.bak_*，有同后缀的配置备份时一并恢复。${APP_NAME}.rollback_* 是保护副本。"
   echo
   echo "本包自动更新路径："
   for p in "${paths[@]}"; do
