@@ -3,6 +3,7 @@
 set -euo pipefail
 
 PREFIX="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+readonly PREFIX
 # 服务在启动本机命令前检查资源和运行环境。
 
 ENV_FILE="${PREFIX}/conf/pxdesign.env"
@@ -10,13 +11,6 @@ ENV_FILE="${PREFIX}/conf/pxdesign.env"
 unset PROTENIX_ROOT_DIR PROTENIX_MODEL PXDESIGN_DATA PXDESIGN_CHECKPOINT_DIR TOOL_WEIGHTS_ROOT PROTENIX_DATA_ROOT_DIR RUNTIME_CACHE_DIR
 PXDESIGN_DATA="${PREFIX}/data"
 unset PXDESIGN_CHECKPOINT_DIR TOOL_WEIGHTS_ROOT PROTENIX_DATA_ROOT_DIR
-
-if [[ -f "${ENV_FILE}" ]]; then
-  set -a
-  # shellcheck disable=SC1090
-  source "${ENV_FILE}"
-  set +a
-fi
 
 # Relative resource config values are rooted at this runtime, never cwd.
 resource_path() { case "$1" in /*) printf '%s\n' "$1";; *) printf '%s/%s\n' "${PREFIX}" "$1";; esac; }
@@ -29,6 +23,15 @@ else
   echo "[pxdesign-run] 找不到 pxdesign，请先执行 install_pxdesign.sh install" >&2
   exit 127
 fi
+readonly VENV
+
+if [[ -f "${ENV_FILE}" ]]; then
+  source "$PREFIX/bin/runtime_env.sh"
+  bb_runtime_load_env "$ENV_FILE" PXDESIGN_DATA PXDESIGN_CHECKPOINT_DIR TOOL_WEIGHTS_ROOT PROTENIX_DATA_ROOT_DIR \
+    CUDA_HOME LAYERNORM_TYPE CUDA_VISIBLE_DEVICES RUNTIME_CACHE_DIR
+  export PXDESIGN_DATA PXDESIGN_CHECKPOINT_DIR CUDA_VISIBLE_DEVICES RUNTIME_CACHE_DIR
+fi
+
 DATA="$(resource_path "${PXDESIGN_DATA:-data}")"
 export TOOL_WEIGHTS_ROOT="$(resource_path "${TOOL_WEIGHTS_ROOT:-${DATA}/tool_weights}")"
 export PROTENIX_DATA_ROOT_DIR="$(resource_path "${PROTENIX_DATA_ROOT_DIR:-${DATA}/protenix_data}")"

@@ -92,7 +92,7 @@ bb_pack_product() {
   cp -f "${install_sh}" "${out_dir}/install_${name}.sh"
   cp -f "${wrapper}" "${out_dir}/bin/${name}-run"
   cp -f "${envf}" "${out_dir}/conf/${name}.env"
-  cp -f "${runtime_prepare}" "${ROOT}/scripts/install_common.sh" \
+  cp -f "${runtime_prepare}" "${ROOT}/scripts/install_common.sh" "${ROOT}/scripts/runtime_env.sh" \
     "${ROOT}/scripts/check_host_env.sh" "${ROOT}/scripts/prepare_runtime_tools.sh" \
     "${out_dir}/scripts/"
   cp -f "${readme}" "${out_dir}/README.md"

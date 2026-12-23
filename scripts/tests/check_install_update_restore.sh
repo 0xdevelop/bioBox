@@ -310,7 +310,8 @@ BINARY
   write_loginctl_stub "$bindir/loginctl"
   write_runuser_stub "$bindir/runuser"
   mkdir -p "$app_root/runtime/uv/python"
-  cp /usr/bin/true "$app_root/runtime/uv/python/python3.14"
+  printf '#!/bin/bash\necho "Python 3.14.11"\n' > "$app_root/runtime/uv/python/python3.14"
+  chmod +x "$app_root/runtime/uv/python/python3.14"
   cat > "$app_root/runtime/uv/uv" <<'UVSTUB'
 #!/bin/bash
 if [[ "${1:-}" == "--version" ]]; then echo "uv 0.0.0-fixture"; exit 0; fi
@@ -502,6 +503,7 @@ bb_test_runtime_environment() (
   source "$repo/scripts/install_common.sh"
   [[ "$PREFIX" == "$out/environment-$suite/user/runtime/$suite" ]] || fail "$suite escaped the test prefix"
   mkdir -p "$PKG/scripts" "$PREFIX/releases/old"
+  cp "$repo/scripts/check_host_env.sh" "$repo/scripts/runtime_env.sh" "$PKG/scripts/"
   ln -s releases/old "$PREFIX/current"
   echo "version=fixture" > "$PKG/BUILD_INFO.txt"
   cat > "$PKG/scripts/prepare_runtime_$suite.sh" <<'ENVSTUB'
@@ -521,9 +523,11 @@ if [[ -n "${FIXTURE_FAIL_PREPARE:-}" ]]; then
   exit 42
 fi
 mkdir -p "${!var}/venv/bin"
-if [[ -n "${BIOBOX_PREFIX:-}" ]]; then
-  ln -s "$BIOBOX_PREFIX/runtime/uv/python/python" "${!var}/venv/bin/python"
+if [[ -z "${BIOBOX_PREFIX:-}" ]]; then
+  mkdir -p "${!var}/runtime/uv/python"
+  cp /usr/bin/true "${!var}/runtime/uv/python/python"
 fi
+ln -s "${BIOBOX_PREFIX:-${!var}}/runtime/uv/python/python" "${!var}/venv/bin/python"
 printf '#!/bin/bash\nexit %s\n' "${FIXTURE_VERIFY_RC:-0}" > "${!var}/venv/bin/$suite"
 chmod +x "${!var}/venv/bin/$suite"
 ENVSTUB
@@ -537,6 +541,10 @@ ENVSTUB
   ln -s releases/new "$PREFIX/previous"
   bb_test_runtime_mv "$PKG/test-bin"
   PATH="$PKG/test-bin:$PATH"
+  ln -sfn /usr/bin/true "$PREFIX/previous/venv/bin/python"
+  if ( cmd_rollback ); then fail "$suite standalone rollback accepted foreign Python"; fi
+  [[ "$(current_of "$PREFIX/current")" == old ]] || fail "$suite switched after failed ownership check"
+  ln -sfn "$PREFIX/releases/new/runtime/uv/python/python" "$PREFIX/previous/venv/bin/python"
   cmd_rollback
   [[ "$(current_of "$PREFIX/current")" == new && ! -L "$PREFIX/previous" && -d "$PREFIX/releases/old" ]] || fail "$suite did not consume the target"
   cmd_rollback
@@ -547,6 +555,7 @@ ENVSTUB
   echo 'commit=upgrade' >> "$PKG/BUILD_INFO.txt"
   touch "$PKG/bin/$suite-run"
   main update
+  cmp -s "$repo/scripts/runtime_env.sh" "$PREFIX/bin/runtime_env.sh" || fail "$suite missing runtime config reader"
   [[ "$(current_of "$PREFIX/current")" == fixture-upgrade && "$(current_of "$PREFIX/previous")" == new ]] || fail "$suite wrong target after next upgrade"
   cmd_rollback
   [[ "$(current_of "$PREFIX/current")" == new && ! -L "$PREFIX/previous" ]] || fail "$suite failed rollback after upgrade"
@@ -554,7 +563,6 @@ ENVSTUB
   # 整合包将同一对准备和启用函数拆开调用，在旧版仍运行时保护两个链接及命令入口。
   local target
   export BIOBOX_PREFIX="$out/environment-$suite/user"
-  cp "$repo/scripts/check_host_env.sh" "$PKG/scripts/"
   mkdir -p "$BIOBOX_PREFIX/runtime/uv/python"
   cp /usr/bin/true "$BIOBOX_PREFIX/runtime/uv/python/python"
   ln -s releases/fixture-upgrade "$PREFIX/previous"

@@ -83,16 +83,15 @@ bb_prepare_runtime_release() {
 }
 
 verify_release() {
-  local rel="$1"
+  local rel="$1" tool_root="${BIOBOX_PREFIX:-}"
   [[ -x "${rel}/venv/bin/${CLI}" ]] || { echo "${TAG} 缺少 ${rel}/venv/bin/${CLI}" >&2; return 1; }
-  # 整合包同版本复用和回退也不能启动曾绑定其他安装的解释器。
-  if [[ -n "${BIOBOX_PREFIX:-}" ]]; then
-    source "$PKG/scripts/check_host_env.sh" || return 1
-    if [[ -L "$rel/venv" ]] || ! bb_host_python_path "$BIOBOX_PREFIX" "$rel/venv/bin/python" >/dev/null; then
-      echo "$TAG 虚拟环境未绑定本套托管的 Python。" >&2
-      return 1
-    fi
+  # 独立包在各自的版本目录准备工具，整合包在 bioBox 安装目录准备。
+  if [[ -z "$tool_root" ]]; then
+    tool_root="$(readlink -f "$rel")" || return 1
+    [[ "${tool_root%/*}" -ef "$PREFIX/releases" ]] || { echo "$TAG 版本目录不属于本套安装。" >&2; return 1; }
   fi
+  source "$PKG/scripts/check_host_env.sh" || return 1
+  bb_host_check_venv "$tool_root" "$rel/venv" || return 1
   # 上游 import 时可能触发自定义内核，需与运行期一致的环境
   local help_args=(--help)
   [[ "${CLI}" == "pxdesign" ]] && help_args=(pipeline --help)
@@ -100,7 +99,11 @@ verify_release() {
 }
 
 install_entry() {
+  # 配置读取函数随入口安装，先就位再切换调用它的启动脚本。
+  [[ ! -L "$PREFIX/bin" ]] || die "命令入口目录不能是符号链接"
   mkdir -p "${PREFIX}/bin"
+  install -m 0644 "$PKG/scripts/runtime_env.sh" "$PREFIX/bin/runtime_env.sh.new"
+  mv -f "$PREFIX/bin/runtime_env.sh.new" "$PREFIX/bin/runtime_env.sh"
   cp -f "${PKG}/bin/${APP}-run" "${PREFIX}/bin/${APP}-run.new"
   chmod a+x "${PREFIX}/bin/${APP}-run.new"
   mv -f "${PREFIX}/bin/${APP}-run.new" "${PREFIX}/bin/${APP}-run"

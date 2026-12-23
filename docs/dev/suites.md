@@ -8,6 +8,10 @@ Protenix 与 PXDesign 的依赖、包装入口和安装脚本在 `bb_suites/`。
 
 ## 包装入口
 
+准备脚本和启动入口共用 `scripts/runtime_env.sh` 读取配置。安装时将它随入口放到套件的 `bin/` 下。更新保留原有 `.env` 文件。配置每行写一个 `KEY=value`，可加 `export` 前缀。带空格的值用单引号或双引号包住，注释单独成行。变量展开、命令替换和其他 Shell 表达式会中止当前步骤并提示行号。
+
+启动入口只读取本套件模板中的配置项，包含路径、缓存和设备选择。准备阶段只读取该步骤需要的项。额外的字面量赋值会被忽略，`PATH`、`UV_BIN`、`BB_RUNTIME_PYTHON`、`PREFIX` 和 `VENV` 都不能通过套件配置改写。
+
 - `bb_suites/protenix/protenix-run`：加载 `conf/protenix.env` 和当前版本的 venv，再执行上游 `protenix`。`pred` 未给 `-n` 时用配置里的 `PROTENIX_MODEL`。上游 `pred` 在样本出错时仍可能返回 0、只写 `<out_dir>/ERR/`；包装入口检测到 `ERR/` 就返回 3。
 - `bb_suites/pxdesign/pxdesign-run`：同样加载对应 env 与 venv 再执行上游入口。
 
@@ -15,6 +19,7 @@ Protenix 与 PXDesign 的依赖、包装入口和安装脚本在 `bb_suites/`。
 
 - 根目录 `prepare_runtime.sh` 要求显式选择 `protenix`、`pxdesign` 或 `all`，只准备开发环境，不下载模型资源。两套环境默认分别位于 `bb_prefix/protenix/` 和 `bb_prefix/pxdesign/`。`build.sh` 的任何构建模式都不准备套件环境。
 - Linux 单产品包保留 `install_protenix.sh` / `install_pxdesign.sh`（`install|update|rollback|uninstall [--purge]|status [--previous]`）。`status` 检查当前版本，`status --previous` 只读检查回退目标。默认前缀分别是 `~/.local/share/protenix` 与 `~/.local/share/pxdesign`，可用 `PROTENIX_PREFIX` / `PXDESIGN_PREFIX` 覆盖，不需要 sudo。
+- 整合包的工具位于 `<bioBox 安装目录>/runtime/uv/`，独立包的工具位于 `<套件安装目录>/releases/<版本>/runtime/uv/`。新建、复用和回退均核对 `venv/bin/python` 的最终指向。解释器越出对应的 `python/` 目录时拒绝使用该虚拟环境。
 - 整合包的 `install_bioBox.sh` 按 `BUILD_INFO.txt` 选择套件，通过 `runtime/<suite>/install_<suite>.sh` 管理各自的运行环境。安装与更新读取解压包清单，状态查询与运行时回退读取已安装清单。
 - 内部准备脚本在仓库中为 `scripts/suites/<suite>/prepare_runtime_<suite>.sh`，打包后位于各套件的 `scripts/` 目录。`check_host_env.sh` 只做宿主检查，`prepare_runtime_tools.sh` 按需准备用户工具，并统一记录各套件的步骤和依赖下载进度。独立安装和整合更新共用 `install_common.sh` 的运行环境准备与切换逻辑。详见[安装进度与停服时机](install.md#安装进度与停服时机)。
 

@@ -648,7 +648,7 @@ func requiredPackageMaterials(p string) []string {
 		return req
 	}
 	return append(req, root+"README.md", root+"conf/"+p+".env", root+"bin/"+p+"-run", root+"scripts/install_common.sh", root+"scripts/check_host_env.sh",
-		root+"scripts/prepare_runtime_tools.sh", root+"scripts/prepare_runtime_"+p+".sh", root+"deps/"+p+".txt", root+"src/SRC_SHA", root+"src/"+p+"/setup.py")
+		root+"scripts/runtime_env.sh", root+"scripts/prepare_runtime_tools.sh", root+"scripts/prepare_runtime_"+p+".sh", root+"deps/"+p+".txt", root+"src/SRC_SHA", root+"src/"+p+"/setup.py")
 }
 
 func writeSDKFixtureZip(file, kind string, info []byte, validArchive, validHeader bool) error {
@@ -1416,7 +1416,7 @@ func selfTest() error {
 		"git_tag.sh", "build.sh", "bb_build/build_common.sh", "prepare_runtime.sh", "bb_binarys/build_bb_binarys.sh",
 		"scripts/linux_release_pack.sh", "scripts/check_native_build.sh", "scripts/gen_pre_build_config.sh", "scripts/check_bundle_resources.sh",
 		"scripts/repo_src_defaults.sh", "scripts/update_upstreams.sh",
-		"scripts/check_host_env.sh", "scripts/prepare_runtime_tools.sh", "scripts/install_common.sh",
+		"scripts/check_host_env.sh", "scripts/prepare_runtime_tools.sh", "scripts/install_common.sh", "scripts/runtime_env.sh",
 	}
 	for _, p := range bbReleaseConfig.Products {
 		scripts = append(scripts, p.RuntimePrepareScript)

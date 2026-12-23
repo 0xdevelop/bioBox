@@ -29,15 +29,18 @@ else
   printf 'passwd: files\ngroup: files\n' > "${out}/etc/nsswitch.conf"
 fi
 printf 'ID=ubuntu\nVERSION_ID="24.04"\n' > "$out/etc/os-release"
+printf '#!/bin/bash\nif [[ $1 == --version ]]; then echo "Python 3.14.11"; else echo 3.14.11; fi\n' > "$out/bin/managed-python"
+chmod +x "$out/bin/managed-python"
 cat > "${out}/bin/uv" <<'UVSTUB'
 #!/bin/bash
 if [[ $0 != */runtime/uv/* ]]; then
   touch "$HOME/uv-attempt"
+  exit 92
 fi
 if [[ "${1:-}" == "--version" ]]; then echo "uv 0.0.0-fixture"; exit 0; fi
 if [[ "$1 $2 $3" == 'python install 3.14' && "$*" == *--no-bin* ]]; then
   mkdir -p "$UV_PYTHON_INSTALL_DIR"
-  cp /usr/bin/true "$UV_PYTHON_INSTALL_DIR/python-3.14"
+  cp "$HOME/../bin/managed-python" "$UV_PYTHON_INSTALL_DIR/python-3.14"
   exit 0
 fi
 if [[ "${1:-}" == "python" && "${2:-}" == "find" && "${3:-}" == "3.14" ]]; then
@@ -50,7 +53,16 @@ if [[ "${1:-}" == "python" && "${2:-}" == "find" && "${3:-}" == "3.14" ]]; then
   echo "${UV_PYTHON_INSTALL_DIR:-/tmp}/python-3.14"
   exit 0
 fi
-exit 0
+if [[ "$1 $2" == 'venv --python' && "$3" == "$UV_PYTHON_INSTALL_DIR/python-3.14" && "$4" == --seed ]]; then
+  mkdir -p "$5/bin"
+  python=$3
+  if [[ -f "$HOME/foreign-venv" ]]; then python=/usr/bin/true; fi
+  ln -s "$python" "$5/bin/python"
+  exit 0
+fi
+# 到达首个依赖步骤即停止，不安装任何包。
+if [[ "$1 $2 $3" == 'pip install --python' ]]; then echo "$0 $4"; exit 83; fi
+exit 93
 UVSTUB
 cat > "${out}/bin/nvidia-smi" <<'SMISTUB'
 #!/bin/bash
@@ -88,6 +100,7 @@ bb_test_host_fixture() {
   env -i PATH="$out/portable:$out/bin:/usr/bin:/bin" HOME="$out/home" \
     HOST_ENV_PREFIX="$out/private-prefix" CUDA_HOME="$out/cuda" UV="$out/foreign/uv" \
     UV_INSTALL_DIR="$out/foreign" UV_PYTHON_INSTALL_DIR="$out/foreign/python" UV_CACHE_DIR="$out/foreign/cache" \
+    UV_BIN="$out/foreign/uv" BB_RUNTIME_PYTHON="$out/foreign/python" \
     VIRTUAL_ENV="$out/foreign" UV_PYTHON="$out/foreign/python" \
     bash "$@"
 }
@@ -98,7 +111,7 @@ cp "$out/bin/uv" "$out/home/.local/bin/uv"
 if bb_test_host_fixture "$SRC" check >"$out/report" 2>&1; then fail 'external uv accepted'; fi
 [[ ! -e "$out/home/uv-attempt" && ! -e "$out/private-prefix" ]] || fail 'external uv executed or prefix created'
 mkdir -p "$tools/bin" "$tools/python"
-cp /usr/bin/true "$tools/python/python-3.14"
+cp "$out/bin/managed-python" "$tools/python/python-3.14"
 ln -s "$out/foreign/uv" "$tools/bin/uv"
 if bb_test_host_fixture "$SRC" check >"$out/report" 2>&1; then fail 'foreign uv symlink'; fi
 [[ ! -e "$out/home/uv-attempt" ]] || fail 'executed linked external uv'
@@ -207,7 +220,78 @@ echo 'cp "$HOME/../bin/uv" "$UV_UNMANAGED_INSTALL/uv"'
 STUB
 bb_test_host_fixture "$ROOT/scripts/prepare_runtime_tools.sh" prepare >"$out/prepare" 2>&1 || fail 'local tool preparation failed'
 [[ -x "$tools/uv" && -x "$tools/python/python-3.14" && ! -e "$out/foreign/python" ]] || fail 'wrong installation root'
+grep -Fxq "[host-env] 本套 uv 0.0.0-fixture 使用 $tools/uv" "$out/prepare" || fail 'missing uv identity'
+grep -Fxq "[host-env] 本套 Python 3.14.11 使用 $tools/python/python-3.14" "$out/prepare" || fail 'missing Python identity'
 bb_test_host_fixture "$SRC" check >"$out/after" 2>&1 || fail 'local uv not reused'
+bb_test_host_fixture -c '
+  source "$1"
+  original=$PATH
+  bb_runtime_prepare_tools "$HOST_ENV_PREFIX"
+  [[ "$PATH" == "$original" ]] || exit 40
+  if ( UV_BIN=/usr/bin/true ) || ( BB_RUNTIME_PYTHON=/usr/bin/true ); then exit 41; fi
+' _ "$ROOT/scripts/prepare_runtime_tools.sh" > "$out/readonly" 2>&1 || fail 'tool selection not locked or PATH changed'
+
+bb_test_suite_tools() (
+  local suite=$1 pkg="$out/package-$1" prefix="$out/private-prefix/runtime/$1"
+  local script="$pkg/scripts/prepare_runtime_$suite.sh" conf="$prefix/conf/$suite.env"
+  mkdir -p "$pkg/scripts" "$pkg/src/$suite" "$pkg/deps" "$pkg/conf" "$prefix/conf" "$prefix/bin"
+  cp "$ROOT/scripts/"{check_host_env,prepare_runtime_tools,runtime_env}.sh "$pkg/scripts/"
+  cp "$ROOT/scripts/suites/$suite/prepare_runtime_$suite.sh" "$script"
+  cp "$ROOT/bb_suites/$suite/$suite.env" "$pkg/conf/"
+  touch "$pkg/src/$suite/setup.py" "$pkg/deps/$suite.txt"
+  echo fixture > "$pkg/src/SRC_SHA"
+  sed "s|@PREFIX@|$prefix|g" "$pkg/conf/$suite.env" > "$conf"
+  cat >> "$conf" <<CONF
+UV_BIN=$out/foreign/uv
+BB_RUNTIME_PYTHON=/usr/bin/true
+VENV=$out/foreign
+PREFIX=$out/foreign
+PATH=/nonexistent
+export CUDA_VISIBLE_DEVICES='7'
+RUNTIME_CACHE_DIR="custom cache"
+CONF
+  cp "$conf" "$pkg/original"
+  local prepare='export BIOBOX_PREFIX="$HOST_ENV_PREFIX" PREFIX_ROOT="$2" SKIP_WEIGHTS=1; exec bash "$1"'
+  touch "$out/home/foreign-venv"
+  if bb_test_host_fixture -c "$prepare" _ "$script" "$pkg/outside" > "$pkg/rejected" 2>&1; then fail "$suite accepted external Python"; fi
+  grep -q '未绑定本套托管的 Python' "$pkg/rejected" || fail "$suite missed external Python after venv creation"
+  rm "$out/home/foreign-venv"
+  if bb_test_host_fixture -c "$prepare" _ "$script" "$out/private-prefix/runtime" > "$pkg/log" 2>&1; then fail "$suite ignored dependency failure"; fi
+  grep -Fq '命令 rc=83' "$pkg/log" || { cat "$pkg/log" >&2; fail "$suite did not reach local uv"; }
+  grep -Fxq "$tools/uv $prefix/venv/bin/python" "$prefix/logs/install_torch.log" || fail "$suite tool paths"
+  cp "$ROOT/bb_suites/$suite/$suite-run" "$ROOT/scripts/runtime_env.sh" "$prefix/bin/"
+  mkdir -p "$prefix/releases/fixture"
+  mv "$prefix/venv" "$prefix/releases/fixture/"
+  ln -s releases/fixture "$prefix/current"
+  cat > "$prefix/current/venv/bin/$suite" <<'CLI'
+#!/bin/bash
+prefix="$HOST_ENV_PREFIX/runtime/${0##*/}"
+[[ "$1" == --help && "$VIRTUAL_ENV" == "$prefix/current/venv" && "$CUDA_VISIBLE_DEVICES" == 7 &&
+   "$XDG_CACHE_HOME" == "$prefix/custom cache/xdg" ]]
+CLI
+  chmod +x "$prefix/current/venv/bin/$suite"
+  bb_test_host_fixture "$prefix/bin/$suite-run" --help || fail "$suite launcher"
+  cmp -s "$conf" "$pkg/original" || fail "$suite config changed"
+  echo 'UV_BIN=$(touch "$HOME/uv-attempt")' >> "$conf"
+  if bb_test_host_fixture "$prefix/bin/$suite-run" --help > "$pkg/invalid" 2>&1; then fail "$suite accepted shell expression"; fi
+  grep -q '字面量' "$pkg/invalid" || fail "$suite configuration error missing"
+  echo 'RUNTIME_CACHE_DIR=`pwd`' > "$conf"
+  if bb_test_host_fixture "$prefix/bin/$suite-run" --help > "$pkg/invalid" 2>&1; then fail "$suite accepted backticks"; fi
+  grep -q '第 1 行' "$pkg/invalid" || fail "$suite missed backtick expression"
+  [[ ! -e "$out/home/uv-attempt" ]] || fail "$suite executed external uv or shell expression"
+)
+for suite in protenix pxdesign; do bb_test_suite_tools "$suite"; done
+
+# 损坏的本套工具不能由 PATH 中的同名程序顶替。
+printf '#!/bin/bash\necho "Python 3.13.0"\n' > "$tools/python/python-3.14"
+if bb_test_host_fixture "$SRC" check >"$out/version" 2>&1; then fail 'accepted wrong Python version'; fi
+printf '#!/bin/bash\necho unknown\n' > "$tools/uv"
+printf '#!/bin/bash\nexit 91\n' > "$out/portable/curl"
+if bb_test_host_fixture "$ROOT/scripts/prepare_runtime_tools.sh" prepare >"$out/repair" 2>&1; then fail 'accepted broken uv'; fi
+grep -Fq '安装本套目录内的 uv' "$out/repair" || fail 'no local repair attempt'
+[[ ! -e "$out/home/uv-attempt" ]] || fail 'external uv fallback'
+cp "$out/bin/uv" "$tools/uv"
+cp "$out/bin/managed-python" "$tools/python/python-3.14"
 mv "$tools/cache" "$out/empty/cache"
 ln -s "$out/foreign" "$tools/cache"
 if bb_test_host_fixture "$ROOT/scripts/prepare_runtime_tools.sh" prepare >"$out/redirect" 2>&1; then fail 'foreign cache symlink'; fi

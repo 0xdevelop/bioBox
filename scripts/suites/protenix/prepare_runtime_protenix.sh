@@ -109,7 +109,9 @@ stage_upstream_src() {
 [[ "${BASH_SOURCE[0]}" == "$0" ]] || return 0
 
 source "$SCRIPTS_DIR/prepare_runtime_tools.sh"
+source "$SCRIPTS_DIR/runtime_env.sh"
 bb_runtime_prepare_tools "${BIOBOX_PREFIX:-$PREFIX}" "$VENV"
+readonly PREFIX VENV
 
 [[ -f "${OVERRIDES}" ]] || die "override file missing: ${OVERRIDES}"
 resolve_src
@@ -133,12 +135,11 @@ if [[ ! -f "${ENV_FILE}" ]]; then
   sed "s|@PREFIX@|${PREFIX}|g" "${ENV_TMPL}" > "${ENV_FILE}"
   echo "${TAG} wrote ${ENV_FILE}"
 fi
-if [[ -z "${PROTENIX_MODEL:-}" ]]; then
-  PROTENIX_MODEL="$(sed -n 's/^PROTENIX_MODEL=//p' "${ENV_FILE}" | tail -n1 | tr -d '"')"
-fi
-PROTENIX_MODEL="${PROTENIX_MODEL:-protenix_base_default_v1.0.0}"
-DATA_ROOT="$(sed -n 's/^PROTENIX_ROOT_DIR=//p' "${ENV_FILE}" | tail -n1 | tr -d '"')"
-DATA_ROOT="${DATA_ROOT:-${PREFIX}/data}"
+BB_RUNTIME_MODEL_OVERRIDE="${PROTENIX_MODEL:-}"
+unset PROTENIX_ROOT_DIR
+bb_runtime_load_env "$ENV_FILE" PROTENIX_MODEL PROTENIX_ROOT_DIR
+PROTENIX_MODEL="${BB_RUNTIME_MODEL_OVERRIDE:-${PROTENIX_MODEL:-protenix_base_default_v1.0.0}}"
+DATA_ROOT="${PROTENIX_ROOT_DIR:-${PREFIX}/data}"
 if [[ "${DATA_ROOT}" != /* ]]; then DATA_ROOT="$(cd "$(dirname "${ENV_FILE}")/.." && pwd)/${DATA_ROOT}"; fi
 CKPT="${DATA_ROOT}/checkpoint/${PROTENIX_MODEL}.pt"
 echo "${TAG} PROTENIX_MODEL=${PROTENIX_MODEL} PROTENIX_ROOT_DIR=${DATA_ROOT}"
@@ -172,6 +173,7 @@ if [[ "${RECREATE_VENV:-0}" == "1" && -d "${VENV}" ]]; then
 fi
 if [[ ! -x "${VENV}/bin/python" ]]; then
   bb_runtime_run_step "$TAG" "$LOG_DIR" venv "$UV_BIN" venv --python "$BB_RUNTIME_PYTHON" --seed "$VENV"
+  bb_host_check_venv "${BIOBOX_PREFIX:-$PREFIX}" "$VENV"
 fi
 PYV="$("${VENV}/bin/python" -c 'import sys;print("%d.%d.%d"%sys.version_info[:3])')"
 [[ "${PYV}" == 3.14.* ]] || die "venv python is ${PYV}, hard constraint requires 3.14 (RECREATE_VENV=1 to rebuild)"

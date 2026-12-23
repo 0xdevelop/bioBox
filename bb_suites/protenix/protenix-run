@@ -3,6 +3,7 @@
 set -euo pipefail
 
 PREFIX="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+readonly PREFIX
 # 服务在启动本机命令前检查资源和运行环境。
 
 ENV_FILE="${PREFIX}/conf/protenix.env"
@@ -10,13 +11,6 @@ ENV_FILE="${PREFIX}/conf/protenix.env"
 unset PROTENIX_ROOT_DIR PROTENIX_MODEL PXDESIGN_DATA PXDESIGN_CHECKPOINT_DIR TOOL_WEIGHTS_ROOT PROTENIX_DATA_ROOT_DIR RUNTIME_CACHE_DIR
 PROTENIX_ROOT_DIR="${PREFIX}/data"
 PROTENIX_MODEL="protenix_base_default_v1.0.0"
-
-if [[ -f "${ENV_FILE}" ]]; then
-  set -a
-  # shellcheck disable=SC1090
-  source "${ENV_FILE}"
-  set +a
-fi
 
 # Relative resource config values are rooted at this runtime, never cwd.
 resource_path() { case "$1" in /*) printf '%s\n' "$1";; *) printf '%s/%s\n' "${PREFIX}" "$1";; esac; }
@@ -29,6 +23,15 @@ else
   echo "[protenix-run] 找不到 protenix，请先执行 install_protenix.sh install" >&2
   exit 127
 fi
+readonly VENV
+
+if [[ -f "${ENV_FILE}" ]]; then
+  source "$PREFIX/bin/runtime_env.sh"
+  bb_runtime_load_env "$ENV_FILE" PROTENIX_MODEL PROTENIX_ROOT_DIR \
+    CUDA_HOME LAYERNORM_TYPE CUDA_VISIBLE_DEVICES RUNTIME_CACHE_DIR
+  export PROTENIX_MODEL CUDA_VISIBLE_DEVICES RUNTIME_CACHE_DIR
+fi
+
 export PROTENIX_ROOT_DIR="$(resource_path "${PROTENIX_ROOT_DIR:-data}")"
 export LAYERNORM_TYPE="${LAYERNORM_TYPE:-torch}"
 export CUDA_HOME="${CUDA_HOME:-/usr/local/cuda-13.0}"

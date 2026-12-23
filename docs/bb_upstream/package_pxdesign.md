@@ -15,6 +15,8 @@
 
 包内 `scripts/check_host_env.sh` 无参数或传 `check` 时只读检查并输出脱敏结果，拒绝旧参数 `install`。缺少系统级依赖时停止安装，包括用户工具。对外入口仍为 `install_pxdesign.sh`。`scripts/prepare_runtime_pxdesign.sh` 和 `scripts/prepare_runtime_tools.sh` 由安装流程内部调用。
 
+若出现 `uv uvx` 同名命令提示，可从安装日志核对本套 `uv` 和 Python 的版本及绝对路径。无需改全局 `PATH`。更新保留 `conf/pxdesign.env`，请按模板填写字面量，带空格的值要加引号。配置不能执行命令或改写工具路径。
+
 ```bash
 unzip pxdesign_linux_arm64_release_v*.zip
 cd pxdesign

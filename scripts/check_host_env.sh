@@ -162,20 +162,39 @@ bb_host_python_path() {
   printf '%s\n' "$path"
 }
 
+# 新建、复用和回退时都核对解释器的实际归属，允许 venv 内正常的 Python 链接。
+bb_host_check_venv() {
+  local root=$1 venv=$2
+  if [[ -L "$venv" || -L "$venv/bin" ]] || ! bb_host_python_path "$root" "$venv/bin/python" >/dev/null; then
+    log "虚拟环境未绑定本套托管的 Python，拒绝使用。请在本套目录重新准备运行环境。" >&2
+    return 1
+  fi
+}
+
 # 同时识别既有的两种本地布局。
 pick_uv() {
-  local cand python
+  local cand python report
+  local uv_version='^uv ([0-9]+\.[0-9]+\.[0-9]+[a-zA-Z0-9.+-]*)([[:blank:]]|$)'
+  local python_version='^Python (3\.14\.[0-9]+)$'
   UV_BIN=""
   BB_RUNTIME_PYTHON=""
+  BB_RUNTIME_UV_VERSION=""
+  BB_RUNTIME_PYTHON_VERSION=""
   for cand in "$UV_INSTALL_DIR/uv" "$UV_INSTALL_DIR/bin/uv"; do
     [[ -f "$cand" && -x "$cand" && ! -L "$cand" ]] || continue
-    as_install_user "$cand" --version >/dev/null 2>&1 || continue
+    report=$(as_install_user "$cand" --version 2>/dev/null) || continue
+    [[ "$report" =~ $uv_version ]] || continue
     UV_BIN="$cand"
+    BB_RUNTIME_UV_VERSION="${BASH_REMATCH[1]}"
     python=$(as_install_user env UV_OFFLINE=1 UV_PYTHON_DOWNLOADS=never UV_NO_CACHE=1 \
       "$cand" python find 3.14 --managed-python --no-project --no-config 2>/dev/null) || continue
-    BB_RUNTIME_PYTHON=$(bb_host_python_path "$PREFIX" "$python") && return 0
+    python=$(bb_host_python_path "$PREFIX" "$python") || continue
+    report=$(as_install_user "$python" --version 2>/dev/null) || continue
+    [[ "$report" =~ $python_version ]] || continue
+    BB_RUNTIME_PYTHON="$python"
+    BB_RUNTIME_PYTHON_VERSION="${BASH_REMATCH[1]}"
+    return 0
   done
-  BB_RUNTIME_PYTHON=""
   return 1
 }
 
@@ -260,8 +279,9 @@ bb_host_init() {
   map_product_arch || return 1
   bb_host_detect_system /
   resolve_prefix || return 1
+  [[ "$PREFIX" == /* ]] || { log "安装前缀必须是绝对路径。"; return 1; }
   # 不继承调用者的工具、虚拟环境、缓存或 Python 搜索路径。
-  unset UV UV_PYTHON UV_CONFIG_FILE UV_PROJECT_ENVIRONMENT UV_UNMANAGED_INSTALL \
+  unset UV UV_BIN BB_RUNTIME_PYTHON UV_PYTHON UV_CONFIG_FILE UV_PROJECT_ENVIRONMENT UV_UNMANAGED_INSTALL \
     UV_SYSTEM_PYTHON UV_PYTHON_PREFERENCE UV_NO_MANAGED_PYTHON VIRTUAL_ENV CONDA_PREFIX PYTHONHOME PYTHONPATH
   UV_INSTALL_DIR="${PREFIX%/}/runtime/uv"
   export UV_PYTHON_INSTALL_DIR="$UV_INSTALL_DIR/python" UV_CACHE_DIR="$UV_INSTALL_DIR/cache"

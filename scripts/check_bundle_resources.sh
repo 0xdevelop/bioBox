@@ -47,7 +47,7 @@ for suite in "${RUNTIME_APPS[@]}"; do
     unset "${up}_ENV_FILE"
     [[ -x "$root/runtime/$suite/install_$suite.sh" ]] || { echo "bundle missing $suite installer" >&2; exit 1; }
     [[ -x "$root/runtime/$suite/bin/$suite-run" ]] || { echo "bundle missing $suite executable wrapper" >&2; exit 1; }
-    for script in check_host_env.sh prepare_runtime_tools.sh install_common.sh "prepare_runtime_$suite.sh"; do
+    for script in check_host_env.sh prepare_runtime_tools.sh runtime_env.sh install_common.sh "prepare_runtime_$suite.sh"; do
         [[ -x "$root/runtime/$suite/scripts/$script" ]] || { echo "bundle missing $suite script $script" >&2; exit 1; }
     done
 done

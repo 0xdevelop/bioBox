@@ -95,13 +95,16 @@ bb_runtime_install_uv_python() {
   fi
   as_install_user mkdir -p "${UV_INSTALL_DIR}" "${UV_PYTHON_INSTALL_DIR}" "${UV_CACHE_DIR}" || return 1
   if [[ -z "${UV_BIN}" || ! -x "${UV_BIN}" ]]; then
+    # Astral 安装器同时写入 uvx，bioBox 本身不调用它。
+    [[ ! -L "$UV_INSTALL_DIR/uvx" ]] || { log "本套 uvx 是符号链接，取消写入。"; return 1; }
     log "安装本套目录内的 uv"
     as_install_user env UV_UNMANAGED_INSTALL="$UV_INSTALL_DIR" \
       bash -o pipefail -c 'curl -LsSf https://astral.sh/uv/install.sh | sh' || return 1
+    log "若提示 uv、uvx 在 PATH 中重名，bioBox 将按下方绝对路径调用本套 uv。"
     pick_uv && return 0
-    [[ -n "$UV_BIN" ]] || { log "uv executable missing after setup"; return 1; }
+    [[ -n "$UV_BIN" ]] || { log "本套 uv 仍缺失或无法确认版本，取消准备。"; return 1; }
   fi
-  log "installing Python 3.14"
+  log "使用本套 uv $BB_RUNTIME_UV_VERSION（$UV_BIN）安装 Python 3.14"
   as_install_user "$UV_BIN" python install 3.14 --no-bin
 }
 
@@ -111,16 +114,16 @@ bb_runtime_prepare_tools() {
   local HOST_ENV_PREFIX="$1" venv="${2:-}"
   bb_host_init || return 1
   bb_host_check_system || return 1
-  if [[ -n "$venv" && ( -L "$venv" || -e "$venv/bin/python" || -L "$venv/bin/python" ) ]]; then
-    if [[ -L "$venv" ]] || ! bb_host_python_path "$PREFIX" "$venv/bin/python" >/dev/null; then
-      log "已有虚拟环境未使用本套托管的 Python。请保留原目录，移开该虚拟环境后重新准备。"
-      return 1
-    fi
+  if [[ -n "$venv" && ( -L "$venv" || -L "$venv/bin" || -e "$venv/bin/python" || -L "$venv/bin/python" ) ]]; then
+    bb_host_check_venv "$PREFIX" "$venv" || return 1
   fi
   if ! check_uv; then
     bb_runtime_install_uv_python || return 1
     check_uv || return 1
   fi
+  readonly UV_BIN BB_RUNTIME_PYTHON UV_INSTALL_DIR UV_PYTHON_INSTALL_DIR UV_CACHE_DIR UV_NO_CONFIG
+  log "本套 uv $BB_RUNTIME_UV_VERSION 使用 $UV_BIN"
+  log "本套 Python $BB_RUNTIME_PYTHON_VERSION 使用 $BB_RUNTIME_PYTHON"
 }
 
 # prepare 会先查状态。只接收 stdout 的状态，确认提示和错误直接显示在终端。

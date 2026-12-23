@@ -108,7 +108,9 @@ stage_upstream_src() {
 [[ "${BASH_SOURCE[0]}" == "$0" ]] || return 0
 
 source "$SCRIPTS_DIR/prepare_runtime_tools.sh"
+source "$SCRIPTS_DIR/runtime_env.sh"
 bb_runtime_prepare_tools "${BIOBOX_PREFIX:-$PREFIX}" "$VENV"
+readonly PREFIX VENV
 
 [[ -f "${OVERRIDES}" ]] || die "override file missing: ${OVERRIDES}"
 resolve_src
@@ -123,8 +125,7 @@ if [[ "${SKIP_WEIGHTS:-0}" != 1 ]]; then
 fi
 ENV_FILE="${PXDESIGN_ENV_FILE:-${PREFIX}/conf/pxdesign.env}"
 if [[ -f "${ENV_FILE}" ]]; then
-  # Resource roots come from runtime config, not cwd or the build-stage prefix.
-  source "${ENV_FILE}"
+  bb_runtime_load_env "$ENV_FILE" PXDESIGN_DATA CUDA_HOME LAYERNORM_TYPE CUDA_VISIBLE_DEVICES
   DATA="${PXDESIGN_DATA:-${DATA}}"
   if [[ "${DATA}" != /* ]]; then DATA="$(cd "$(dirname "${ENV_FILE}")/.." && pwd)/${DATA}"; fi
 fi
@@ -140,7 +141,10 @@ if [[ -x "${VENV}/bin/python" ]]; then
     echo "${TAG} moved old python ${v} venv aside"
   fi
 fi
-[[ -x "$VENV/bin/python" ]] || bb_runtime_run_step "$TAG" "$LOG_DIR" venv "$UV_BIN" venv --python "$BB_RUNTIME_PYTHON" --seed "$VENV"
+if [[ ! -x "$VENV/bin/python" ]]; then
+  bb_runtime_run_step "$TAG" "$LOG_DIR" venv "$UV_BIN" venv --python "$BB_RUNTIME_PYTHON" --seed "$VENV"
+  bb_host_check_venv "${BIOBOX_PREFIX:-$PREFIX}" "$VENV"
+fi
 export VIRTUAL_ENV="${VENV}"
 
 bb_runtime_run_step "$TAG" "$LOG_DIR" torch "${UV_BIN}" pip install --python "${VENV}/bin/python" \
