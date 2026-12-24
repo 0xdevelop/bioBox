@@ -174,11 +174,11 @@ func LoadAPIMethods() {
 	bb_ability_task.RegisterTaskResourceCheck("resource.prepare", resourceCheckPrepare)
 	bb_api_supported_methods.AddMethod(&bb_api_supported_methods.SupportedMethod{
 		Name:        "resource.availability",
-		Description: "只读查询各套件运行环境、资源状态、缺项数及能否提交。沿用统一准入，不返回文件路径、凭据或确认指纹，不下载资源。",
+		Description: "只读查询各套件运行环境、资源状态及能否提交。可确定时返回缺项数 missing_count 和其中缺少有效来源的项数 missing_source_count，均为十进制字符串。沿用统一准入，不返回文件路径、凭据或确认指纹，不下载资源。",
 		InputSchema: bb_api_auth_common.InputSchema(map[string]interface{}{}),
 		Execute:     ResourceAvailability,
 	})
 	bb_api_supported_methods.AddMethod(&bb_api_supported_methods.SupportedMethod{Name: "resource.sets", Description: "列出当前实例已启用的资源配置集合 ID。仅 admin。", RequireAdmin: true, InputSchema: bb_api_auth_common.InputSchema(map[string]interface{}{}), Execute: Sets})
-	bb_api_supported_methods.AddMethod(&bb_api_supported_methods.SupportedMethod{Name: "resource.status", Description: "管理员只读检查配置集合，返回当前状态、缺项、来源缺失项、可否确认及本地分片。最近传输记录不能证明任务仍在运行，任务状态看 task.get。", RequireAdmin: true, InputSchema: bb_api_auth_common.InputSchema(map[string]interface{}{"set": bb_api_auth_common.StringSchema("", 1, 128)}, "set"), Execute: Status})
+	bb_api_supported_methods.AddMethod(&bb_api_supported_methods.SupportedMethod{Name: "resource.status", Description: "管理员只读检查配置集合，返回当前状态、缺项、来源缺失项、可否确认及本地分片。下载关闭或缺少来源时提供核对提示 guidance，can_prepare 表示当前集合是否允许确认。最近传输记录不能证明任务仍在运行，任务状态看 task.get。", RequireAdmin: true, InputSchema: bb_api_auth_common.InputSchema(map[string]interface{}{"set": bb_api_auth_common.StringSchema("", 1, 128)}, "set"), Execute: Status})
 	bb_api_supported_methods.AddMethod(&bb_api_supported_methods.SupportedMethod{Name: "resource.prepare", Description: "仅管理员可确认当前清单。resource.status 的 can_prepare 为 true 且确认指纹匹配时才受理。缺项未配置有效来源、下载已关闭或集合正在准备时拒绝入队。", Async: true, RequireAdmin: true, InputSchema: bb_api_auth_common.InputSchema(map[string]interface{}{"set": bb_api_auth_common.StringSchema("", 1, 128), "confirmation_token": bb_api_auth_common.StringSchema("", 64, 64)}, "set", "confirmation_token"), Execute: Prepare})
 }

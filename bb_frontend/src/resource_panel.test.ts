@@ -63,17 +63,31 @@ describe("resource panel mapping", () => {
 
     const disabled = resourceAdminView({
       ...data, set: "protenix.v1", state: "download_disabled", can_prepare: false, missing_sources: [],
+      message: "下载已关闭", guidance: "默认策略项为 cli_cfg.protenix.resources.download.download_enabled。修改服务配置后请重启对应的用户服务。",
     }, "protenix.v1");
     expect(disabled.text).toContain("cli_cfg.protenix.resources.download.download_enabled");
     expect(disabled.text).toContain("下载已关闭");
     expect(disabled.action).toBe("");
+    expect(disabled.text).toContain("重启对应的用户服务");
 
     const sourceMissing = resourceAdminView({
       ...data, set: "pxdesign.preview", state: "source_missing", can_prepare: false, missing_sources: ["fixture.data"],
+      message: "整组无法下载", guidance: "请发布方核实标记项的可信 URL 与 SHA256。",
     }, "pxdesign.preview");
     expect(sourceMissing.text).toContain("可信 URL 与 SHA256");
     expect(sourceMissing.text).toContain("缺少有效来源");
     expect(sourceMissing.action).toBe("");
+
+    const blocked = resourceAdminView({
+      ...data, state: "download_disabled", message: "缺少 2 项资源，其中 1 项没有有效来源，整组无法下载，下载已关闭",
+      guidance: "请核对自定义清单", missing: ["first", "second"], missing_sources: ["second"], detail: "private error",
+    }, "fixture");
+    expect(blocked.text).toContain("整组无法下载");
+    expect(blocked.text).toContain("[缺少有效来源] second");
+    expect(blocked.text).toContain("请核对自定义清单");
+    expect(blocked.text).not.toContain("private error");
+    expect(blocked.text).not.toContain("显式开启");
+    expect(blocked.action).toBe("");
   });
 
   test("format helpers stay readable", () => {

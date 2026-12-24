@@ -53,13 +53,19 @@ func TestResourceStatusTracksManifest(t *testing.T) {
 		return s
 	}
 	pathA, pathB := filepath.Join(root, a.Path), filepath.Join(root, b.Path)
-	check("download_disabled", pathA, pathB)
+	disabled := check("download_disabled", pathA, pathB)
+	if len(disabled.MissingSources) != 0 || !strings.Contains(disabled.Message, "核对下载策略") ||
+		!strings.Contains(disabled.Guidance, "重启对应的用户服务") || strings.Contains(disabled.Message, "整组无法下载") {
+		t.Fatal("policy-only diagnostic should distinguish file refresh from a config change")
+	}
 	if err := os.WriteFile(pathA, body, 0600); err != nil {
 		t.Fatal(err)
 	}
 	check("download_disabled", pathB)
 	cfg.Files = []File{a}
-	check("ready")
+	if ready := check("ready"); ready.Guidance != "" || len(ready.MissingSources) != 0 {
+		t.Fatal("verified local files should not show a download policy warning")
+	}
 	cfg.Files = append(cfg.Files, b)
 	cfg.Download.DownloadEnabled = true
 	s := check("awaiting_confirmation", pathB)
@@ -108,7 +114,7 @@ func TestResourceStatusOutput(t *testing.T) {
 	}
 	out.Reset()
 	rc = RunCLI(context.Background(), c, []string{"status", "fixture", "--summary"}, nil, &out, &stderr, false)
-	if rc != 3 || !strings.Contains(out.String(), "缺少 1 项") || strings.Contains(out.String(), snapshot.Token) ||
+	if rc != 3 || out.String() != snapshot.Message+"\n" || !strings.Contains(out.String(), "缺少 1 项") || strings.Contains(out.String(), snapshot.Token) ||
 		strings.Contains(out.String(), "private-file") || stderr.Len() != 0 {
 		t.Fatal("expected a redacted, non-ready installation summary")
 	}
@@ -131,8 +137,10 @@ func TestResourceMissingSourceBlocksWholeSet(t *testing.T) {
 		if err != nil || s.CanPrepare || len(s.MissingSources) != 1 || len(s.Missing) != 2 || !strings.Contains(resourceStatusText(s), "缺少有效来源") {
 			t.Fatalf("wrong source diagnostics: %s, %v", s.State, err)
 		}
-		if enabled && !strings.Contains(resourceStatusText(s), "可信 URL 与 SHA256") {
-			t.Fatal("source_missing status omitted remediation")
+		if !strings.Contains(s.Message, "缺少 2 项资源，其中 1 项没有有效来源") || !strings.Contains(s.Message, "整组无法下载") ||
+			strings.Contains(s.Message, "下载已关闭") == enabled || !strings.Contains(s.Guidance, "可信 URL 与 SHA256") ||
+			!strings.Contains(resourceStatusText(s), s.Guidance) || strings.Contains(s.Guidance, "显式开启") {
+			t.Fatal("source and policy diagnostics disagree")
 		}
 		if enabled && s.State != "source_missing" || !enabled && s.State != "download_disabled" {
 			t.Fatalf("state %s for enabled=%t", s.State, enabled)
@@ -141,6 +149,9 @@ func TestResourceMissingSourceBlocksWholeSet(t *testing.T) {
 		var out, stderr bytes.Buffer
 		if rc := RunCLI(ctx, c, []string{"prepare", "fixture"}, in, &out, &stderr, true); rc != 3 || in.Len() == 0 || strings.Contains(stderr.String(), "[yes/no]") {
 			t.Fatal("blocked CLI asked for consent")
+		}
+		if !strings.Contains(stderr.String(), s.Guidance) || strings.Contains(stderr.String(), s.Token) || strings.Contains(stderr.String(), c.Root) {
+			t.Fatal("non-interactive preparation should expose only safe guidance on stderr")
 		}
 		if _, err := c.Prepare(ctx, "fixture", s.Token); err == nil || hits.Load() != 0 {
 			t.Fatal("started a transfer before checking the complete set")

@@ -30,6 +30,7 @@ type Snapshot struct {
 	Missing        []string          `json:"missing,omitempty"`
 	CanPrepare     bool              `json:"can_prepare"`
 	Message        string            `json:"message,omitempty"`
+	Guidance       string            `json:"guidance,omitempty"`
 	MissingSources []string          `json:"missing_sources,omitempty"`
 	Partials       []ResourcePartial `json:"partials,omitempty"`
 }
@@ -110,6 +111,7 @@ func (c Controller) Status(ctx context.Context, id string) (Snapshot, error) {
 	}
 	s, err := c.resourceStatus(ctx, id, cfg, token)
 	s.Message = ResourceStatusSummary(s)
+	s.Guidance = resourceStatusGuidance(s)
 	return s, err
 }
 

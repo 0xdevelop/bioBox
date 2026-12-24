@@ -83,26 +83,13 @@ export function resourceAdminView(payload: unknown, set: string): { text: string
       }
     }
   }
-  if (body.state === "download_disabled") {
-    lines.push("", `下载已关闭。确认当前清单来源和 SHA256 后，在 ${resourceDownloadConfigPath(set)} 中显式开启 download_enabled，再刷新状态。`);
-  }
-  if (noSource.size > 0) {
-    lines.push("", "标记为“缺少有效来源”的文件不能开始下载。请先补齐可信 URL 与 SHA256，或提供已通过校验的本地文件，再刷新状态。");
+  if (typeof body.guidance === "string" && body.guidance.trim()) {
+    lines.push("", body.guidance);
   }
   const resumable = partials.some((part) => part?.state === "pending_verification");
   const retry = body.state !== "awaiting_confirmation" || partials.length > 0;
   const action = resumable ? "复核并尝试续传" : retry ? "重新准备" : "准备缺失资源";
   return { text: lines.join("\n"), action: resourceCanPrepare(body) ? action : "" };
-}
-
-function resourceDownloadConfigPath(set: string): string {
-  if (set.startsWith("protenix.")) {
-    return "cli_cfg.protenix.resources.download.download_enabled";
-  }
-  if (set.startsWith("pxdesign.")) {
-    return "cli_cfg.pxdesign.resources.download.download_enabled";
-  }
-  return "对应套件的 resources.download.download_enabled";
 }
 
 export function snapshotFromPayload(payload: unknown, fallbackSet = ""): ResourceSnapshotView {
@@ -216,13 +203,13 @@ export function renderResourcePanel(host: HTMLElement, view: ResourcePanelView):
     const item = document.createElement("li");
     item.className = "resource-row";
     item.append(kv("集合", row.set), kv("状态", row.state), kv("最近记录", row.bytes), kv("时间", row.updatedAt));
-    if (row.needsPrepare) {
+    if (row.needsPrepare || row.state !== "ready") {
       const hint = document.createElement("p");
       hint.className = "resource-prepare-hint";
       const link = document.createElement("a");
       link.href = `/manage?set=${encodeURIComponent(row.set)}#manage-resources`;
-      link.textContent = "去管理页准备";
-      hint.append("该集合需要确认后准备，", link);
+      link.textContent = row.needsPrepare ? "去管理页确认准备" : "查看资源详情与处理提示";
+      hint.append(link);
       item.append(hint);
     }
     list.append(item);

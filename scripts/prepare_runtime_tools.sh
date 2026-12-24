@@ -26,7 +26,7 @@ bb_runtime_progress() {
           pending+="$name "
           total=$((total+1))
           if [[ "$action" == Downloading ]]; then
-            echo "$label 正在下载 $name$size"
+            echo "$label 依赖包正在下载 $name$size"
             last=$SECONDS
           fi
         fi
@@ -34,7 +34,7 @@ bb_runtime_progress() {
           pending=${pending/ $name / }
           finished+="$name "
           done=$((done+1))
-          echo "$label 下载完成 ${name}（$done/$total，按已报告的包计）"
+          echo "$label 依赖包下载完成 ${name}（$done/$total，按已报告的包计）"
           last=$SECONDS
         fi
       fi
@@ -58,7 +58,7 @@ bb_runtime_progress() {
     fi
     if (( SECONDS - last >= interval )); then
       if (( done < total )); then
-        echo "$label 已用 $((SECONDS-started)) 秒，下载完成 $done/$total，等待完成${pending% }"
+        echo "$label 已用 $((SECONDS-started)) 秒，依赖包下载完成 $done/$total，等待完成${pending% }"
       else
         echo "$label 已用 $((SECONDS-started)) 秒，等待新的进度消息"
       fi
@@ -137,34 +137,23 @@ bb_runtime_resource_command() {
   printf ' %q %q' "$action" "$set_id"
 }
 
-bb_runtime_resource_config_path() {
-  case "$1" in
-    protenix.*) printf '%s' 'cli_cfg.protenix.resources.download.download_enabled' ;;
-    pxdesign.*) printf '%s' 'cli_cfg.pxdesign.resources.download.download_enabled' ;;
-    *) printf '%s' '对应套件的 resources.download.download_enabled' ;;
-  esac
-}
-
 bb_runtime_resource_guidance() {
   local native="$1" set_id="$2" root="$3" env_file="$4" state="$5"
   echo "资源准备未开始，集合 ${set_id} 当前状态为 ${state}。" >&2
   printf '  查看缺项：%s\n' "$(bb_runtime_resource_command "$native" "$root" "$env_file" status "$set_id")" >&2
   case "$state" in
-    download_disabled)
-      echo "  请先确认清单中的来源和 SHA256，再在配置键 $(bb_runtime_resource_config_path "$set_id") 中显式开启 download_enabled。" >&2
-      ;;
-    source_missing)
-      echo "  标记为 [缺少有效来源] 的文件不能开始下载。请先补齐可信 URL 与 SHA256，或提供已通过校验的本地文件，再重新查看 status。" >&2
+    download_disabled|source_missing)
+      echo "  当前整组无法下载，请按上述检查结果处理。" >&2
       ;;
     awaiting_confirmation)
       echo "  当前清单可以准备，但还没有下载确认。请在终端执行以下 prepare 命令并按提示确认。" >&2
+      printf '  准备资源：%s\n' "$(bb_runtime_resource_command "$native" "$root" "$env_file" prepare "$set_id")" >&2
       ;;
     misconfigured)
       echo "  资源配置不可用。请先修正 runtime env、清单或路径占位符，再重新运行 status；配置未恢复前不要执行 prepare。" >&2
       return 0
       ;;
   esac
-  printf '  准备资源：%s\n' "$(bb_runtime_resource_command "$native" "$root" "$env_file" prepare "$set_id")" >&2
   echo "  确认资源状态为 ready 后，重新执行原来的运行环境准备命令。" >&2
 }
 

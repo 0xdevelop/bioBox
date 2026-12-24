@@ -621,7 +621,7 @@ function renderBusinessAvailability(payload: unknown, checking = false): void {
   if (!checking && !canManage() && summary.some((row) => row.dataset.ready === "false")) {
     const hint = document.createElement("p");
     hint.className = "resource-msg";
-    hint.textContent = "请联系管理员核对环境和资源，处理后点“刷新”。仍可校验输入和查看历史任务。";
+    hint.textContent = "请联系管理员处理，待服务端变更生效后点“刷新”。仍可校验输入和查看历史任务。";
     resourceAvailability.append(hint);
   }
   stageBinding.resourceNote = summary.map((row) => row.textContent).join(" · ");

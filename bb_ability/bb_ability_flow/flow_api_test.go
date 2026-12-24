@@ -164,10 +164,9 @@ func design(ref string) map[string]interface{} {
 	}}, "preset": "preview", "use_msa": false}
 }
 
-// 组合 ≡ 手动逐个调基础方法：同输入两条路径落库的任务 method 与 input_payload 一致。
 func TestFlowResourceAvailabilityBeforeAcceptance(t *testing.T) {
 	db := setup(t)
-	login(t, db, "first", "first@example.com", "111111")
+	admin := login(t, db, "first", "first@example.com", "111111")
 	member := login(t, db, "member", "member@example.com", "222222")
 	if fail, got := call(t, "", "resource.availability", map[string]interface{}{}); !fail || got["error_code"] != float64(10004) {
 		t.Fatalf("anonymous availability: %v", got)
@@ -181,7 +180,7 @@ func TestFlowResourceAvailabilityBeforeAcceptance(t *testing.T) {
 		t.Helper()
 		fail, got := call(t, member, "resource.availability", map[string]interface{}{})
 		raw, _ := json.Marshal(got)
-		for _, secret := range []string{filepath.Dir(file.Path), filepath.Base(file.Path), file.SHA256, "confirmation_token", "detail", "updated_at"} {
+		for _, secret := range []string{filepath.Dir(file.Path), filepath.Base(file.Path), file.SHA256, "confirmation_token", "detail", "updated_at", "guidance", "missing_sources"} {
 			if strings.Contains(string(raw), secret) {
 				t.Fatal("member response exposed private status")
 			}
@@ -194,8 +193,12 @@ func TestFlowResourceAvailabilityBeforeAcceptance(t *testing.T) {
 		if first["available"] != ready || first["resource_state"] != want || sets[1].(map[string]interface{})["available"] != true {
 			t.Fatalf("unexpected independent availability: %v", sets)
 		}
-		if want == "download_disabled" && first["missing_count"] != "1" {
+		if want == "download_disabled" && (first["missing_count"] != "1" || first["missing_source_count"] != "1" ||
+			!strings.Contains(first["message"].(string), "整组无法下载")) {
 			t.Fatalf("missing count: %v", first)
+		}
+		if want == "invalid" && (first["missing_count"] != nil || first["missing_source_count"] != nil) {
+			t.Fatal("invalid file should stop counting")
 		}
 	}
 	check(true, "ready")
@@ -203,6 +206,10 @@ func TestFlowResourceAvailabilityBeforeAcceptance(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(false, "download_disabled")
+	if fail, status := call(t, admin, "resource.status", map[string]interface{}{"set": "protenix.v1"}); fail ||
+		status["can_prepare"] != false || !strings.Contains(status["guidance"].(string), "重启对应的用户服务") {
+		t.Fatal("administrator did not receive the blocked set guidance")
+	}
 	if fail, _ := call(t, member, "protenix.input.validate", deca()); fail {
 		t.Fatal("input validation depends on resources")
 	}
@@ -240,6 +247,7 @@ func TestFlowResourceAvailabilityBeforeAcceptance(t *testing.T) {
 	}
 }
 
+// 组合与手动逐个调用基础方法时，相同输入落库的任务 method 与 input_payload 一致。
 func TestCompositeMatchesManualSteps(t *testing.T) {
 	db := setup(t)
 	alice := login(t, db, "alice", "alice@example.com", "111111")

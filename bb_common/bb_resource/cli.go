@@ -68,7 +68,10 @@ func RunCLI(ctx context.Context, c Controller, args []string, in io.Reader, out,
 			return 1
 		}
 		if !resourceOutputTerminal(out) {
-			fmt.Fprintln(stderr, ResourceStatusSummary(status))
+			fmt.Fprintln(stderr, status.Message)
+			if status.Guidance != "" {
+				fmt.Fprintln(stderr, status.Guidance)
+			}
 		}
 		return 3
 	}

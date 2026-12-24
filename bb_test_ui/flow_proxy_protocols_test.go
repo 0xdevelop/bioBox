@@ -35,6 +35,54 @@ import (
 	"github.com/0xdevelop/bioBox/bb_storage/bb_storage_config"
 )
 
+func TestResourceAvailabilityOverLiveProtocols(t *testing.T) {
+	root := t.TempDir()
+	fixture := newLiveProtocolFixture(t, writeProxyFixtureScript(t, root), root)
+	file := bb_config.GlobalConfig.CliCfg.Protenix.Resources.Files[0]
+	if err := os.Rename(file.Path, file.Path+".held"); err != nil {
+		t.Fatal(err)
+	}
+	protocols := []string{"jsonrpc", "mcp", "websocket", "grpc"}
+	for _, protocol := range protocols {
+		anon := fixture.call(t, protocol, "resource.availability", map[string]interface{}{}, false, true)
+		member := fixture.call(t, protocol, "resource.status", map[string]interface{}{"set": "protenix.v1"}, true, true)
+		if anon["isError"] != true || member["isError"] != true {
+			t.Fatalf("%s did not return a business error for resource access denial", protocol)
+		}
+	}
+	check := func(available bool, state, count, noSource string) {
+		t.Helper()
+		for _, protocol := range protocols {
+			got := fixture.call(t, protocol, "resource.availability", map[string]interface{}{}, true, false)
+			raw, _ := json.Marshal(got)
+			for _, private := range []string{file.Path, file.SHA256, "confirmation_token", "missing_sources", "guidance", "detail"} {
+				if strings.Contains(string(raw), private) {
+					t.Fatalf("%s exposed private status", protocol)
+				}
+			}
+			sets, _ := got["sets"].([]interface{})
+			var item map[string]interface{}
+			for _, entry := range sets {
+				row, _ := entry.(map[string]interface{})
+				if row["set"] == "protenix.v1" {
+					item = row
+				}
+			}
+			if item["available"] != available || item["runtime_state"] != "ready" || item["resource_state"] != state ||
+				item["missing_count"] != count || item["missing_source_count"] != noSource {
+				t.Fatalf("%s returned inconsistent availability for %s", protocol, state)
+			}
+		}
+	}
+	check(false, "download_disabled", "1", "1")
+	bb_config.GlobalConfig.CliCfg.Protenix.Resources.Files[0].URL = "https://fixture.invalid/example"
+	check(false, "download_disabled", "1", "0")
+	if err := os.Rename(file.Path+".held", file.Path); err != nil {
+		t.Fatal(err)
+	}
+	check(true, "ready", "0", "0")
+}
+
 // TestFlowDebugProxyRunsTaskFlowOverLiveProtocols starts the four real
 // loopback API listeners plus test_ui /api/proxy, then exercises the same
 // request shapes flow_debug.html uses when it is served same-origin.

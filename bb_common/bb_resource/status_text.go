@@ -17,23 +17,29 @@ func ResourceStatusSummary(s Snapshot) string {
 	switch s.State {
 	case "ready":
 		return s.Set + "  资源校验通过"
-	case "download_disabled":
-		state = "下载已关闭"
-		if len(s.MissingSources) > 0 {
-			state += fmt.Sprintf("，其中 %d 项没有有效来源", len(s.MissingSources))
+	case "download_disabled", "source_missing":
+		switch {
+		case len(s.MissingSources) > 0:
+			state = fmt.Sprintf("其中 %d 项没有有效来源，整组无法下载", len(s.MissingSources))
+			if s.State == "download_disabled" {
+				state += "，下载已关闭"
+			}
+			state += "。请管理员先核对资源清单"
+		case s.State == "download_disabled":
+			state = "下载已关闭，请管理员核对下载策略"
+		default:
+			state = "缺少有效来源，整组无法下载，请管理员核对资源清单"
 		}
-	case "source_missing":
-		state = fmt.Sprintf("其中 %d 项没有有效来源，请管理员核对清单", len(s.MissingSources))
 	case "interrupted":
 		state = "上次资源准备已中断"
 	case "awaiting_confirmation":
-		state = "等待下载确认"
+		state = "等待管理员在资源管理中确认"
 	case "preparing", "downloading", "verifying", "archive_downloading", "archive_verifying", "archive_ready", "extracting":
-		state = "资源准备中"
+		state = "资源准备中，请稍后复查"
 	case "misconfigured", "unsupported":
-		state = "资源配置不可用"
+		state = "资源配置不可用，请管理员核对配置"
 	case "invalid":
-		state = "文件校验失败"
+		state = "文件校验失败，请管理员核对本机文件"
 	case "failed":
 		state = "上次资源准备失败"
 	case "cancelled":
@@ -53,6 +59,21 @@ func ResourceStatusSummary(s Snapshot) string {
 		}
 	}
 	return fmt.Sprintf("%s  暂不可用，%s", s.Set, state)
+}
+
+// resourceStatusGuidance 供管理员和本机终端查看，不含文件路径和确认指纹。
+func resourceStatusGuidance(s Snapshot) string {
+	if s.State != "download_disabled" && s.State != "source_missing" {
+		return ""
+	}
+	var hint string
+	if len(s.MissingSources) > 0 {
+		hint = "请发布方核实标记项的可信 URL 与 SHA256，或由管理员核对本地文件。"
+	}
+	if s.State == "download_disabled" {
+		hint += "默认策略项为 " + resourceDownloadConfigPath(s.Set) + "。"
+	}
+	return hint + "仅资源文件变化时刷新复查。修改服务配置后，请重启对应的用户服务再复查，刷新页面不会重新加载配置。"
 }
 
 func resourceStatusText(s Snapshot) string {
@@ -80,11 +101,8 @@ func resourceStatusText(s Snapshot) string {
 	if (s.State == "invalid" || s.State == "misconfigured") && s.Detail != "" {
 		b.WriteString("\n  " + s.Detail)
 	}
-	switch s.State {
-	case "download_disabled":
-		fmt.Fprintf(&b, "\n  下载已关闭。确认当前清单来源和 SHA256 后，在 %s 中显式开启 download_enabled，再重新运行 status。", resourceDownloadConfigPath(s.Set))
-	case "source_missing":
-		b.WriteString("\n  标记为 [缺少有效来源] 的文件不能开始下载。请先补齐可信 URL 与 SHA256，或提供已通过校验的本地文件，再重新运行 status。")
+	if guidance := resourceStatusGuidance(s); guidance != "" {
+		fmt.Fprintf(&b, "\n  %s", guidance)
 	}
 	if s.CanPrepare {
 		fmt.Fprintf(&b, "\n  管理员可在管理页或本机 resource prepare %s 确认。", s.Set)

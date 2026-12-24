@@ -695,6 +695,17 @@ bb_test_install_inventory() (
   bb_install_report > "$log"
   if grep -Eq ' prepare |download_enabled| status protenix.v1' "$log"; then fail 'inherited resource instructions'; fi
 
+  BB_INSTALL_PENDING_APPS=(reader)
+  bb_install_report > "$log"
+  grep -q ' status reader.files$' "$log" || fail 'legacy interruption omitted the affected set'
+  if grep -Eq ' prepare |download_enabled' "$log"; then fail 'legacy interruption guessed policy'; fi
+  touch "$APP_DIR/reader.files.missing" "$APP_DIR/protenix.v1.missing"
+  status > "$log"
+  [[ $(grep -c '重启对应的用户服务后再复查' "$log") == 1 ]] || fail 'missing or duplicate config guidance'
+  grep -q '仅资源文件变化时刷新复查' "$log" || fail 'file recheck missing in menu 5'
+  if grep -Eq ' prepare |选择 2 更新|download_enabled' "$log"; then fail 'menu 5 offered premature actions'; fi
+  rm "$APP_DIR/reader.files.missing" "$APP_DIR/protenix.v1.missing"
+
   # 解压目录换成其他版本，查询和回退仍须以已装版本为准。
   printf 'runtimes=pxdesign\ncheck_set.pxdesign=pxdesign.preview\n' > "$pkg_info"
   status > "$log"
@@ -1062,19 +1073,18 @@ RESOURCE_STUB
     if grep -Eq '选择 2 更新|PXDesign 补丁|confirmation_token|--confirm' "$log"; then
       fail "direct preparation leaked another workflow or a confirmation for $state"
     fi
+    if [[ "$state" == awaiting_confirmation ]]; then
+      grep -q 'prepare protenix.v1' "$log" || fail "resource guidance omitted prepare for $state"
+    elif grep -q 'prepare protenix.v1' "$log"; then
+      fail "resource guidance offered prepare for $state"
+    fi
     if [[ "$state" == misconfigured ]]; then
-      if grep -q 'prepare protenix.v1' "$log"; then
-        fail "resource guidance offered prepare for $state"
-      fi
       grep -q '不要执行 prepare' "$log" || fail "misconfigured guidance omitted stop condition"
     else
-      grep -q 'prepare protenix.v1' "$log" || fail "resource guidance omitted prepare for $state"
       grep -q '原来的运行环境准备命令' "$log" || fail "direct preparation did not identify its own entry point for $state"
     fi
-    if [[ "$state" == download_disabled ]]; then
-      grep -q 'cli_cfg.protenix.resources.download.download_enabled' "$log" || fail "download guidance omitted config key"
-    elif [[ "$state" == source_missing ]]; then
-      grep -q '可信 URL 与 SHA256' "$log" || fail "source guidance omitted source remediation"
+    if [[ "$state" == download_disabled || "$state" == source_missing ]]; then
+      grep -q '整组无法下载' "$log" || fail "resource guidance missed group block for $state"
     fi
   done
   if RESOURCE_GUIDANCE_STATE=unknown bb_runtime_prepare_resources "$native" fixture "$out/resource_guidance" "" 2>"$log"; then
@@ -1122,7 +1132,7 @@ EVENTS
   grep -Fq 'Git 依赖，提交 0123456789ab' "$report" || fail 'missing git dependency'
   grep -Fq '正在构建 local-pkg' "$report" || fail 'missing build'
   grep -Fq '构建完成 demo==1.2.3' "$report" || fail 'missing version'
-  grep -Fq '2/2' "$report" || fail 'wrong observed download count'
+  grep -Fq '依赖包下载完成 second_pkg（2/2，按已报告的包计）' "$report" || fail 'dependency count not distinguished from runtime resources'
   grep -Fq '已安装 4' "$report" || fail 'missing install count'
   [[ $(grep -c '下载完成 ' "$report") == 2 ]] || fail 'duplicate completion'
   if grep -Eq 'private-token|https:|leak @' "$report"; then fail 'untrusted output in progress'; fi
@@ -1595,7 +1605,8 @@ log="$out/resource_pending/installer.log"
 grep -Fq '用户级服务 bioBox.service 正在运行' "$log" || fail "legacy interruption hid the service state"
 grep -Fq 'protenix 运行环境未安装完成（旧套件退出码 10）' "$log" || fail "legacy interruption not identified"
 [[ $(grep -c ' status protenix\.v1$' "$log") == 1 ]] || fail "expected one status command for the pending suite"
-grep -q ' prepare protenix\.v1$' "$log" || fail "expected one prepare command for the pending suite"
+if grep -Eq ' prepare protenix|download_enabled' "$log"; then fail "legacy status guessed preparation policy"; fi
+grep -Fq '仅在允许准备时由管理员确认' "$log" || fail "legacy status omitted confirmation requirement"
 grep -q '选择 2 更新' "$log" || fail "pending resources did not explain the runtime continuation"
 if grep -Eq ' status pxdesign\.preview|PXDesign 补丁|无需再次安装或更新|--confirm|confirmation_token' "$log"; then
   fail "pending summary included another suite or download confirmation"
@@ -1621,6 +1632,8 @@ for world in resource_missing resource_check_error; do
   if [[ "$world" == resource_missing ]]; then
     grep -Fq 'protenix.v1  暂不可用' "$log" || fail "missing resource impact absent"
     grep -Fq '无需再次安装或更新' "$log" || fail "missing files should only require a status refresh"
+    grep -Fq '仅资源文件变化时刷新复查' "$log" || fail "local file recheck not explained"
+    grep -Fq '重启对应的用户服务后再复查' "$log" || fail "missing config reload guidance"
     if grep -Fq '资源检查失败' "$log"; then fail "missing files reported as failed check"; fi
   else
     grep -Fq 'protenix.v1 资源检查失败（退出码 1）' "$log" || fail "check failure not identified"

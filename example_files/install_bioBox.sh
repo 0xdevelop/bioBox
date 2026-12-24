@@ -561,7 +561,7 @@ function bb_install_service_status_hint() {
 }
 
 function bb_install_report() {
-    local i app set_id attempt runtime_ok summary_rc env_key
+    local i app set_id attempt runtime_ok summary_rc env_key needs_recheck=0
     echo
     if service_active; then
         echo "用户级服务 ${BB_INSTALL_UNIT} 正在运行。"
@@ -584,9 +584,7 @@ function bb_install_report() {
                 continue
             fi
             printf '  查看缺项  %q resource --root %q status %q\n' "${APP_DIR}/${APP_NAME}" "${APP_DIR}" "$set_id"
-            printf '  资源条件满足后  %q resource --root %q prepare %q\n' "${APP_DIR}/${APP_NAME}" "${APP_DIR}" "$set_id"
-            echo "  若状态为 download_disabled，先确认清单来源和 SHA256，再在 ${APP_DIR}/conf/config.yaml 的 cli_cfg.${app}.resources.download.download_enabled 中显式改为 true。"
-            echo "  若状态标出 [缺少有效来源]，先补齐该项的可信 URL 与 SHA256，或提供已通过校验的本地文件。"
+            echo "  请按该集合的实际检查结果处理。仅在允许准备时由管理员确认。"
             printf '  请保留解压目录。确认资源状态为 ready 后，重新运行 %q，选择 2 更新，补完运行环境。\n' "${SCRIPT_DIR}/install_${APP_NAME}.sh"
             continue
         fi
@@ -606,7 +604,7 @@ function bb_install_report() {
                 0) continue ;;
                 3)
                     if [[ $runtime_ok -eq 1 ]]; then
-                        echo "  仅缺资源时，校验通过后刷新功能状态即可，无需再次安装或更新。"
+                        needs_recheck=1
                     fi
                     ;;
                 1) echo "  $set_id 资源检查失败（退出码 1），请核对配置和文件校验结果。" ;;
@@ -617,6 +615,10 @@ function bb_install_report() {
             echo "$app 资源状态尚未确认。"
         fi
     done
+    if [[ $needs_recheck -eq 1 ]]; then
+        echo "运行环境已安装的套件仅缺资源时，无需再次安装或更新。管理员可在管理页的「资源管理」查看详情。"
+        echo "本机命令读取磁盘配置。仅资源文件变化时刷新复查。若修改了服务配置，请重启对应的用户服务后再复查。"
+    fi
 }
 
 function check_legacy_path() {

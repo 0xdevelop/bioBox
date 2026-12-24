@@ -22,12 +22,13 @@ import (
 
 // ResourceAvailabilityItem 只包含成员可见字段，检查结果不含原始错误或文件清单。
 type ResourceAvailabilityItem struct {
-	Set           string `json:"set"`
-	Available     bool   `json:"available"`
-	RuntimeState  string `json:"runtime_state"`
-	ResourceState string `json:"resource_state"`
-	MissingCount  string `json:"missing_count,omitempty"`
-	Message       string `json:"message"`
+	Set                string `json:"set"`
+	Available          bool   `json:"available"`
+	RuntimeState       string `json:"runtime_state"`
+	ResourceState      string `json:"resource_state"`
+	MissingCount       string `json:"missing_count,omitempty"`
+	MissingSourceCount string `json:"missing_source_count,omitempty"`
+	Message            string `json:"message"`
 }
 
 func ResourceAvailability(ctx context.Context, input interface{}) (interface{}, error) {
@@ -99,7 +100,7 @@ type resourceObservation struct {
 var resourceObservations sync.Map
 
 func resourceCheckAvailability(ctx context.Context, id string) ResourceAvailabilityItem {
-	item := ResourceAvailabilityItem{Set: id, RuntimeState: "unknown", ResourceState: "misconfigured", Message: id + " 暂不可用，运行环境或资源配置异常"}
+	item := ResourceAvailabilityItem{Set: id, RuntimeState: "unknown", ResourceState: "misconfigured", Message: id + " 暂不可用，请管理员核对运行环境和资源配置"}
 	value, _ := resourceObservations.LoadOrStore(id, &resourceObservation{})
 	observation := value.(*resourceObservation)
 	observation.mu.Lock()
@@ -129,14 +130,18 @@ func resourceCheckAvailability(ctx context.Context, id string) ResourceAvailabil
 		}
 		if statusErr == nil {
 			item.MissingCount = strconv.Itoa(len(s.Missing))
+			item.MissingSourceCount = strconv.Itoa(len(s.MissingSources))
 			for _, file := range s.Missing {
 				missing = append(missing, filepath.Base(file))
 			}
 		}
 		item.Available = item.RuntimeState == "ready" && item.ResourceState == "ready"
-		item.Message = bb_resource.ResourceStatusSummary(bb_resource.Snapshot{Set: id, State: item.ResourceState, Missing: missing, MissingSources: s.MissingSources})
+		item.Message = bb_resource.ResourceStatusSummary(bb_resource.Snapshot{
+			Set: id, State: item.ResourceState, Missing: missing, MissingSources: s.MissingSources,
+			CanPrepare: s.CanPrepare, Partials: s.Partials,
+		})
 		if item.RuntimeState != "ready" {
-			item.Message += "，运行环境未就绪，暂不可提交"
+			item.Message += "。运行环境未就绪，暂不可提交，请管理员检查套件安装"
 		}
 	}
 	if ctx.Err() == nil {
