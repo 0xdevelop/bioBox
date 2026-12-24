@@ -2,6 +2,10 @@
 
 set -euo pipefail
 
+# 整合包和套件共用，只在这里更新已经验证的工具版本。
+BB_HOST_UV_PIN=0.14.0
+BB_HOST_PYTHON_PIN=3.14.11
+
 bb_host_usage() {
   cat <<'USAGE'
 Usage: ./check_host_env.sh [check]
@@ -94,9 +98,9 @@ bb_host_system_guidance() {
 print_uv_instructions() {
   if [[ -z "$UV_BIN" ]]; then
     log "uv 官方安装说明 https://docs.astral.sh/uv/getting-started/installation/"
-    log "安装器会在本套安装目录内准备 uv 和 Python 3.14。"
+    log "安装器会在本套安装目录内准备 uv $BB_HOST_UV_PIN 和 Python $BB_HOST_PYTHON_PIN。"
   else
-    log "已找到 uv。安装器会用它补齐本套目录内的 Python 3.14。"
+    log "已找到 uv $BB_HOST_UV_PIN。安装器会用它补齐本套目录内的 Python $BB_HOST_PYTHON_PIN。"
   fi
 }
 
@@ -164,9 +168,14 @@ bb_host_python_path() {
 
 # 新建、复用和回退时都核对解释器的实际归属，允许 venv 内正常的 Python 链接。
 bb_host_check_venv() {
-  local root=$1 venv=$2
-  if [[ -L "$venv" || -L "$venv/bin" ]] || ! bb_host_python_path "$root" "$venv/bin/python" >/dev/null; then
+  local root=$1 venv=$2 expected=${3:-} actual
+  if [[ -L "$venv" || -L "$venv/bin" ]] || ! actual=$(bb_host_python_path "$root" "$venv/bin/python"); then
     log "虚拟环境未绑定本套托管的 Python，拒绝使用。请在本套目录重新准备运行环境。" >&2
+    return 1
+  fi
+  # 回退只核对原环境的归属。准备新版本时还要与本次选定的解释器一致。
+  if [[ -n "$expected" && "$actual" != "$expected" ]]; then
+    log "虚拟环境未使用本次选定的 Python $BB_HOST_PYTHON_PIN，已保留原环境，请重新创建虚拟环境。" >&2
     return 1
   fi
 }
@@ -175,7 +184,6 @@ bb_host_check_venv() {
 pick_uv() {
   local cand python report
   local uv_version='^uv ([0-9]+\.[0-9]+\.[0-9]+[a-zA-Z0-9.+-]*)([[:blank:]]|$)'
-  local python_version='^Python (3\.14\.[0-9]+)$'
   UV_BIN=""
   BB_RUNTIME_PYTHON=""
   BB_RUNTIME_UV_VERSION=""
@@ -184,15 +192,19 @@ pick_uv() {
     [[ -f "$cand" && -x "$cand" && ! -L "$cand" ]] || continue
     report=$(as_install_user "$cand" --version 2>/dev/null) || continue
     [[ "$report" =~ $uv_version ]] || continue
+    if [[ "${BASH_REMATCH[1]}" != "$BB_HOST_UV_PIN" ]]; then
+      log "本套 uv 版本为 ${BASH_REMATCH[1]}，本包要求 $BB_HOST_UV_PIN。"
+      continue
+    fi
     UV_BIN="$cand"
     BB_RUNTIME_UV_VERSION="${BASH_REMATCH[1]}"
     python=$(as_install_user env UV_OFFLINE=1 UV_PYTHON_DOWNLOADS=never UV_NO_CACHE=1 \
-      "$cand" python find 3.14 --managed-python --no-project --no-config 2>/dev/null) || continue
+      "$cand" python find "$BB_HOST_PYTHON_PIN" --managed-python --no-project --no-config 2>/dev/null) || continue
     python=$(bb_host_python_path "$PREFIX" "$python") || continue
     report=$(as_install_user "$python" --version 2>/dev/null) || continue
-    [[ "$report" =~ $python_version ]] || continue
+    [[ "$report" == "Python $BB_HOST_PYTHON_PIN" ]] || continue
     BB_RUNTIME_PYTHON="$python"
-    BB_RUNTIME_PYTHON_VERSION="${BASH_REMATCH[1]}"
+    BB_RUNTIME_PYTHON_VERSION="${report#Python }"
     return 0
   done
   return 1
@@ -262,13 +274,13 @@ check_cuda() {
 
 check_uv() {
   if pick_uv && [[ -n "$UV_BIN" ]]; then
-    log "uv + Python 3.14: ok"
+    log "uv $BB_HOST_UV_PIN + Python $BB_HOST_PYTHON_PIN: ok"
     return 0
   fi
   if [[ -n "$UV_BIN" ]]; then
-    log "uv + Python 3.14: Python 3.14 unavailable"
+    log "uv $BB_HOST_UV_PIN: Python $BB_HOST_PYTHON_PIN unavailable"
   else
-    log "uv + Python 3.14: missing"
+    log "uv $BB_HOST_UV_PIN + Python $BB_HOST_PYTHON_PIN: missing"
   fi
   return 1
 }
@@ -318,7 +330,7 @@ bb_host_check() {
   bb_host_check_system || rc=1
   if ! check_uv; then
     if (( rc == 0 )); then
-      log "系统项已通过，仅缺少用户工具。可继续运行安装脚本。"
+      log "系统项已通过，本套工具缺失或版本不符。可继续运行安装脚本。"
     else
       log "请先解决系统项，再运行安装脚本。"
     fi

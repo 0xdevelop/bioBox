@@ -22,7 +22,7 @@ type ResourcePartial struct {
 func resourceSourceValid(f File) bool {
 	source := f.URL
 	if f.Archive != nil {
-		if validateArchive(f.Archive) != nil {
+		if validateArchive(f) != nil {
 			return false
 		}
 		source = f.Archive.URL

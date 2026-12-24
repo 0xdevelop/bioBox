@@ -97,15 +97,21 @@ bb_runtime_install_uv_python() {
   if [[ -z "${UV_BIN}" || ! -x "${UV_BIN}" ]]; then
     # Astral 安装器同时写入 uvx，bioBox 本身不调用它。
     [[ ! -L "$UV_INSTALL_DIR/uvx" ]] || { log "本套 uvx 是符号链接，取消写入。"; return 1; }
-    log "安装本套目录内的 uv"
+    log "安装本套目录内的 uv $BB_HOST_UV_PIN"
     as_install_user env UV_UNMANAGED_INSTALL="$UV_INSTALL_DIR" \
-      bash -o pipefail -c 'curl -LsSf https://astral.sh/uv/install.sh | sh' || return 1
+      bash -o pipefail -c 'curl -LsSf "https://astral.sh/uv/$1/install.sh" | sh' _ "$BB_HOST_UV_PIN" || {
+        log "安装 uv $BB_HOST_UV_PIN 失败，请检查网络后重试。"
+        return 1
+      }
     log "若提示 uv、uvx 在 PATH 中重名，bioBox 将按下方绝对路径调用本套 uv。"
     pick_uv && return 0
-    [[ -n "$UV_BIN" ]] || { log "本套 uv 仍缺失或无法确认版本，取消准备。"; return 1; }
+    [[ -n "$UV_BIN" ]] || { log "未找到符合要求的本套 uv $BB_HOST_UV_PIN，取消准备。"; return 1; }
   fi
-  log "使用本套 uv $BB_RUNTIME_UV_VERSION（$UV_BIN）安装 Python 3.14"
-  as_install_user "$UV_BIN" python install 3.14 --no-bin
+  log "使用本套 uv $BB_RUNTIME_UV_VERSION（$UV_BIN）安装 Python $BB_HOST_PYTHON_PIN"
+  as_install_user "$UV_BIN" python install "$BB_HOST_PYTHON_PIN" --no-bin || {
+    log "安装 Python $BB_HOST_PYTHON_PIN 失败，已保留本套 uv，可重试。"
+    return 1
+  }
 }
 
 # 检测系统条件通过后才允许写入用户工具目录，调用方复用选中的 uv。

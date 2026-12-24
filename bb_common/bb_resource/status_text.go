@@ -68,7 +68,7 @@ func resourceStatusGuidance(s Snapshot) string {
 	}
 	var hint string
 	if len(s.MissingSources) > 0 {
-		hint = "请发布方核实标记项的可信 URL 与 SHA256，或由管理员核对本地文件。"
+		hint = "请发布方核实标记项的可信 URL 与 SHA256，或由管理员核对本地文件。涉及归档时，整包与包内文件须分别核实摘要。"
 	}
 	if s.State == "download_disabled" {
 		hint += "默认策略项为 " + resourceDownloadConfigPath(s.Set) + "。"

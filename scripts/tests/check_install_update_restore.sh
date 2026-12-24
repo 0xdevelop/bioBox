@@ -310,16 +310,17 @@ BINARY
   write_loginctl_stub "$bindir/loginctl"
   write_runuser_stub "$bindir/runuser"
   mkdir -p "$app_root/runtime/uv/python"
-  printf '#!/bin/bash\necho "Python 3.14.11"\n' > "$app_root/runtime/uv/python/python3.14"
+  source "$pkg/check_host_env.sh"
+  printf '#!/bin/bash\necho "Python %s"\n' "$BB_HOST_PYTHON_PIN" > "$app_root/runtime/uv/python/python3.14"
   chmod +x "$app_root/runtime/uv/python/python3.14"
-  cat > "$app_root/runtime/uv/uv" <<'UVSTUB'
+  cat > "$app_root/runtime/uv/uv" <<UVSTUB
 #!/bin/bash
-if [[ "${1:-}" == "--version" ]]; then echo "uv 0.0.0-fixture"; exit 0; fi
-if [[ "${1:-}" == "python" && "${2:-}" == "find" && "${3:-}" == "3.14" ]]; then
-  echo "$UV_PYTHON_INSTALL_DIR/python3.14"
+if [[ "\${1:-}" == "--version" ]]; then echo "uv $BB_HOST_UV_PIN"; exit 0; fi
+if [[ "\$*" == "python find $BB_HOST_PYTHON_PIN "* ]]; then
+  echo "\$UV_PYTHON_INSTALL_DIR/python3.14"
   exit 0
 fi
-exit 0
+exit 93
 UVSTUB
   chmod a+x "$app_root/runtime/uv/uv"
   printf '#!/bin/bash\nexit 91\n' > "$bindir/curl"

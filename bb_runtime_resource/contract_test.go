@@ -4,12 +4,45 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"github.com/0xdevelop/bioBox/bb_common/bb_resource"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/0xdevelop/bioBox/bb_common/bb_resource"
 )
+
+func TestRuntimeBundledCode(t *testing.T) {
+	original := inspectedCode
+	t.Cleanup(func() { inspectedCode = original })
+	sum := sha256.Sum256([]byte("reviewed"))
+	digest := hex.EncodeToString(sum[:])
+	inspectedCode = []runtimeCodeFile{
+		{"fixture", "source", "entry", digest},
+		{"fixture", "site", "module", digest},
+		{"fixture", "dependency", "installed-only", digest},
+		{"other", "source", "unrelated", digest},
+	}
+	files := map[string]string{"entry": "reviewed", "module": "reviewed"}
+	read := func(path string) ([]byte, error) {
+		data, ok := files[path]
+		if !ok {
+			return nil, os.ErrNotExist
+		}
+		return []byte(data), nil
+	}
+	if err := ValidateBundledCode("fixture", read); err != nil {
+		t.Fatal(err)
+	}
+	files["module"] = "changed"
+	if err := ValidateBundledCode("fixture", read); err == nil || !strings.Contains(err.Error(), "module") {
+		t.Fatalf("changed bundled module: %v", err)
+	}
+	delete(files, "entry")
+	if err := ValidateBundledCode("fixture", read); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing entry: %v", err)
+	}
+}
 
 func TestOfficialManifestCompletenessAndRelativeSymlinkRoots(t *testing.T) {
 	app := t.TempDir()

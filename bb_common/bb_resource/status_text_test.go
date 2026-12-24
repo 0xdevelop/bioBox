@@ -169,6 +169,36 @@ func TestResourceMissingSourceBlocksWholeSet(t *testing.T) {
 	}
 }
 
+func TestResourceArchiveRejectsMemberDigest(t *testing.T) {
+	body := []byte("fixture")
+	file := spec("member", "", body)
+	file.Archive = &TarSource{URL: "https://example.invalid/fixture.tar", Entry: "member"}
+	cfg := &Config{Enabled: true, Files: []File{file}, Download: Options{DownloadEnabled: true}}
+	c := Controller{Root: t.TempDir(), Sets: map[string]*Config{"fixture": cfg}}
+	for _, digest := range []string{"", file.SHA256, strings.ToUpper(file.SHA256)} {
+		file.Archive.SHA256 = digest
+		s, err := c.Status(t.Context(), "fixture")
+		if err != nil || s.State != "source_missing" || s.CanPrepare || len(s.MissingSources) != 1 ||
+			!strings.Contains(s.Guidance, "整包与包内文件") {
+			t.Fatalf("incomplete archive evidence: state=%s err=%v", s.State, err)
+		}
+		if _, err := c.Prepare(t.Context(), "fixture", s.Token); !errors.Is(err, ErrResourceSourceMissing) {
+			t.Fatalf("incomplete archive accepted: %v", err)
+		}
+	}
+	file.Archive.SHA256 = strings.Repeat("a", 64)
+	if err := validateArchive(file); err != nil {
+		t.Fatalf("independent archive digest rejected: %v", err)
+	}
+	file.Archive.SHA256 = ""
+	if err := os.WriteFile(filepath.Join(c.Root, file.Path), body, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := c.Status(t.Context(), "fixture"); err != nil || s.State != "ready" || len(s.MissingSources) != 0 {
+		t.Fatalf("local file should only need its own digest: state=%s err=%v", s.State, err)
+	}
+}
+
 func TestResourcePartialStatusIsReadOnly(t *testing.T) {
 	o := &origin{body: bytes.Repeat([]byte("a"), 4096), etag: `"v1"`}
 	o.broken.Store(true)

@@ -16,9 +16,13 @@ BB_SOURCE_REVIEW_FILES=(
   'protenix runner/batch_inference.py'
   'protenix configs/configs_data.py'
   'protenix protenix/web_service/dependency_url.py'
+  'protenix protenix/web_service/colab_request_parser.py'
   'pxdesign download_tool_weights.sh'
   'pxdesign pxdesign/utils/pipeline.py'
   'pxdesign pxdesign/utils/infer.py'
+  'pxdesign pxdesign/runner/pipeline.py'
+  'pxdesign pxdesign/runner/cli.py'
+  'pxdesign pxdesign/configs/configs_infer.py'
   'pxdesign pxdesign/configs/configs_data.py'
 )
 
@@ -28,6 +32,8 @@ BB_RESOURCE_REVIEW_FILES=(
   'bb_config/default_resources.go'
   'bb_runtime_resource/contract.go'
   'bb_runtime_resource/installed.go'
+  'scripts/check_host_env.sh'
+  'scripts/prepare_runtime_tools.sh'
   'scripts/suites/protenix/prepare_runtime_protenix.sh'
   'scripts/suites/pxdesign/prepare_runtime_pxdesign.sh'
 )

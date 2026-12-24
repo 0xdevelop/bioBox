@@ -14,12 +14,13 @@ import (
 	"strings"
 )
 
-func validateArchive(a *TarSource) error {
+func validateArchive(f File) error {
+	a := f.Archive
 	if a == nil {
 		return nil
 	}
 	digest, err := hex.DecodeString(a.SHA256)
-	if err != nil || len(digest) != sha256.Size {
+	if err != nil || len(digest) != sha256.Size || strings.EqualFold(a.SHA256, f.SHA256) {
 		return fmt.Errorf("%w: trusted archive sha256 required separately from member", ErrIntegrity)
 	}
 	entry := path.Clean(a.Entry)
@@ -36,7 +37,7 @@ func resourceArchivePath(dest string, a *TarSource) string {
 // prepareTar 在目标路径锁内执行。已校验的归档缓存在目标族目录旁；同一份 payload 的多个成员共用一把 blob 锁。
 func (p Preparer) prepareTar(ctx context.Context, dest string, f File, o Options) error {
 	a := f.Archive
-	if err := validateArchive(a); err != nil {
+	if err := validateArchive(f); err != nil {
 		return err
 	}
 	blob := resourceArchivePath(dest, a)

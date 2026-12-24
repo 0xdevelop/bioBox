@@ -134,17 +134,10 @@ mkdir -p "${PREFIX}"/{logs,conf,src} "${DATA}"/{release_data/checkpoint,tool_wei
 resolve_src_sha
 echo "${TAG} src_sha=${SRC_SHA:0:12} protenix=${PINNED_PROTENIX_REF} pxdbench=${PXDBENCH_REF}"
 
-if [[ -x "${VENV}/bin/python" ]]; then
-  v="$("${VENV}/bin/python" -c 'import sys;print("%d.%d"%sys.version_info[:2])')"
-  if [[ "${v}" != "3.14" ]]; then
-    mv "${VENV}" "${VENV}.py${v/./}.bak.$(date +%Y%m%d%H%M%S)"
-    echo "${TAG} moved old python ${v} venv aside"
-  fi
-fi
 if [[ ! -x "$VENV/bin/python" ]]; then
   bb_runtime_run_step "$TAG" "$LOG_DIR" venv "$UV_BIN" venv --python "$BB_RUNTIME_PYTHON" --seed "$VENV"
-  bb_host_check_venv "${BIOBOX_PREFIX:-$PREFIX}" "$VENV"
 fi
+bb_host_check_venv "${BIOBOX_PREFIX:-$PREFIX}" "$VENV" "$BB_RUNTIME_PYTHON"
 export VIRTUAL_ENV="${VENV}"
 
 bb_runtime_run_step "$TAG" "$LOG_DIR" torch "${UV_BIN}" pip install --python "${VENV}/bin/python" \

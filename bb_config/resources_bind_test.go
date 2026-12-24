@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -111,6 +112,19 @@ func TestBindResourceSetsUsesExplicitEnvAndDoesNotReportUnsupported(t *testing.T
 		if len(snap.Missing) == 0 || len(snap.Missing) != len(sets[id].Files) {
 			t.Fatalf("%s empty directory: missing %d of %d configured files", id, len(snap.Missing), len(sets[id].Files))
 		}
+		var localOnly []string
+		for i, file := range sets[id].Files {
+			if file.ID == "" || file.Size <= 0 || snap.Missing[i] != file.Path {
+				t.Fatalf("%s entry %d: incomplete or mismatched default declaration", id, i)
+			}
+			if file.URL == "" && file.Archive == nil {
+				localOnly = append(localOnly, file.Path)
+			}
+		}
+		if snap.CanPrepare || !slices.Equal(snap.MissingSources, localOnly) {
+			t.Fatalf("%s: disabled status disagrees with declared sources", id)
+		}
+		t.Logf("%s missing=%d missing_sources=%d can_prepare=%t", id, len(snap.Missing), len(snap.MissingSources), snap.CanPrepare)
 	}
 
 	// --root alone must read <root>/runtime/<app>/conf/<app>.env, not the coordinator binary dir.

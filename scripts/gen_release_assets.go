@@ -28,6 +28,7 @@ import (
 
 	"github.com/0xdevelop/bioBox/bb_build"
 	"github.com/0xdevelop/bioBox/bb_custom_cmd/bb_user_unit"
+	"github.com/0xdevelop/bioBox/bb_runtime_resource"
 	"gopkg.in/yaml.v3"
 )
 
@@ -750,6 +751,11 @@ func (t bbReleaseTarget) inspectZip(file, p string) error {
 			sha := strings.TrimSpace(string(src))
 			if err != nil || !shaRE.MatchString(sha) || (t.gitlinks != nil && sha != t.gitlinks[suite.Name]) {
 				return fmt.Errorf("%s source commit mismatch", r)
+			}
+			if err = bb_runtime_resource.ValidateBundledCode(suite.Name, func(name string) ([]byte, error) {
+				return readEntry(members[r+"src/"+suite.Name+"/"+name], 1<<20)
+			}); err != nil {
+				return fmt.Errorf("%s@%s: %w", suite.Name, sha, err)
 			}
 			b, err := readEntry(members[r+"BUILD_INFO.txt"], 1<<20)
 			if err != nil {

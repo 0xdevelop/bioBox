@@ -17,6 +17,9 @@ for script in bioBox check_host_env.sh prepare_runtime_tools.sh install_bioBox.s
 done
 # 用已核对的包内安装脚本检查实际交付清单。加载函数不进入安装菜单。
 cmp example_files/install_bioBox.sh "$root/install_bioBox.sh"
+for script in check_host_env.sh prepare_runtime_tools.sh; do
+    cmp "scripts/$script" "$root/$script"
+done
 source "$root/install_bioBox.sh"
 bb_install_check_package
 [[ -n "$BB_INSTALL_UNIT_BINARY_SHA256" ]] || { echo 'bundle missing user_unit_by_prefix_binary_sha256' >&2; exit 1; }
@@ -49,6 +52,9 @@ for suite in "${RUNTIME_APPS[@]}"; do
     [[ -x "$root/runtime/$suite/bin/$suite-run" ]] || { echo "bundle missing $suite executable wrapper" >&2; exit 1; }
     for script in check_host_env.sh prepare_runtime_tools.sh runtime_env.sh install_common.sh "prepare_runtime_$suite.sh"; do
         [[ -x "$root/runtime/$suite/scripts/$script" ]] || { echo "bundle missing $suite script $script" >&2; exit 1; }
+    done
+    for script in check_host_env.sh prepare_runtime_tools.sh; do
+        cmp "$root/$script" "$root/runtime/$suite/scripts/$script"
     done
 done
 [[ ! -f "$root/conf/config.yaml" ]] || { echo 'bundle must not ship conf/config.yaml' >&2; exit 1; }
@@ -85,10 +91,18 @@ if status.get("set") != name or status.get("state") != "download_disabled":
     sys.exit(f"{name}: unexpected resource set or download state")
 if not isinstance(missing, list) or not missing:
     sys.exit(f"{name}: expected a nonempty list of missing files")
+sources = status.get("missing_sources", [])
+if status.get("can_prepare") is not False or not status.get("guidance"):
+    sys.exit(f"{name}: disabled downloads must block preparation and report guidance")
+if len(set(missing)) != len(missing) or not isinstance(sources, list) or \
+        len(set(sources)) != len(sources) or not set(sources).issubset(missing):
+    sys.exit(f"{name}: inconsistent missing files or missing sources")
 if summary != status.get("message", "") + "\n" or summary.count("\n") != 1 or not summary.startswith(name + " "):
     sys.exit(f"{name}: installation summary differs from JSON status")
 if f"缺少 {len(missing)} 项资源" not in summary or "下载已关闭" not in summary:
     sys.exit(f"{name}: incorrect missing count or download state")
+if (sources and f"其中 {len(sources)} 项没有有效来源" not in summary) or (not sources and "没有有效来源" in summary):
+    sys.exit(f"{name}: summary disagrees with missing sources")
 token = status.get("confirmation_token")
 if not token:
     sys.exit(f"{name}: missing confirmation token in JSON")
@@ -96,6 +110,9 @@ if token in summary or "confirmation_token" in summary:
     sys.exit(f"{name}: unredacted confirmation token in summary")
 if "/" in summary or any(Path(p).name in summary for p in missing):
     sys.exit(f"{name}: unredacted file information in summary")
+print(f"[bundle-resource-smoke] {name} missing={len(missing)} missing_sources={len(sources)} can_prepare=false")
+if sources:
+    print(f"::warning::{name} 默认清单有 {len(sources)} 项缺少有效来源，空目录下整组无法下载。")
 PYCODE
     if "$root/bioBox" resource prepare "$set" > "$stage/prepare.out" 2> "$stage/prepare.err" </dev/null; then
         echo 'missing offline weights unexpectedly prepared' >&2; exit 1

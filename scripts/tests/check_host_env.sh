@@ -7,6 +7,8 @@ cd "${ROOT}"
 SRC="${ROOT}/scripts/check_host_env.sh"
 [[ -f "${SRC}" ]] || { echo "missing ${SRC}" >&2; exit 1; }
 bash -n "${SRC}"
+source "$SRC"
+[[ "$BB_HOST_UV_PIN" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$BB_HOST_PYTHON_PIN" =~ ^3\.14\.[0-9]+$ ]] || exit 1
 mkdir -p "$ROOT/tmp"
 out="$(mktemp -d "$ROOT/tmp/check-host-env.XXXXXX")"
 trap 'rm -rf "${out}"' EXIT
@@ -29,21 +31,23 @@ else
   printf 'passwd: files\ngroup: files\n' > "${out}/etc/nsswitch.conf"
 fi
 printf 'ID=ubuntu\nVERSION_ID="24.04"\n' > "$out/etc/os-release"
-printf '#!/bin/bash\nif [[ $1 == --version ]]; then echo "Python 3.14.11"; else echo 3.14.11; fi\n' > "$out/bin/managed-python"
+printf '#!/bin/bash\nif [[ $1 == --version ]]; then echo "Python %s"; else echo %s; fi\n' \
+  "$BB_HOST_PYTHON_PIN" "$BB_HOST_PYTHON_PIN" > "$out/bin/managed-python"
 chmod +x "$out/bin/managed-python"
-cat > "${out}/bin/uv" <<'UVSTUB'
-#!/bin/bash
+printf '#!/bin/bash\nuv_pin=%s\npython_pin=%s\n' "$BB_HOST_UV_PIN" "$BB_HOST_PYTHON_PIN" > "$out/bin/uv"
+cat >> "$out/bin/uv" <<'UVSTUB'
 if [[ $0 != */runtime/uv/* ]]; then
   touch "$HOME/uv-attempt"
   exit 92
 fi
-if [[ "${1:-}" == "--version" ]]; then echo "uv 0.0.0-fixture"; exit 0; fi
-if [[ "$1 $2 $3" == 'python install 3.14' && "$*" == *--no-bin* ]]; then
+if [[ "${1:-}" == "--version" ]]; then echo "uv $uv_pin"; exit 0; fi
+if [[ "$*" == "python install $python_pin --no-bin" ]]; then
+  [[ ! -e "$HOME/python-failure" ]] || exit 88
   mkdir -p "$UV_PYTHON_INSTALL_DIR"
   cp "$HOME/../bin/managed-python" "$UV_PYTHON_INSTALL_DIR/python-3.14"
   exit 0
 fi
-if [[ "${1:-}" == "python" && "${2:-}" == "find" && "${3:-}" == "3.14" ]]; then
+if [[ "${1:-}" == "python" && "${2:-}" == "find" && "${3:-}" == "$python_pin" ]]; then
   [[ "${UV_OFFLINE:-}" == 1 && "${UV_PYTHON_DOWNLOADS:-}" == never ]] || exit 1
   [[ "$*" == *--managed-python* && -z "$VIRTUAL_ENV" && -z "$UV_PYTHON" ]] || exit 1
   [[ "$UV_CACHE_DIR" == "${UV_PYTHON_INSTALL_DIR%/python}/cache" ]] || exit 1
@@ -101,6 +105,7 @@ bb_test_host_fixture() {
     HOST_ENV_PREFIX="$out/private-prefix" CUDA_HOME="$out/cuda" UV="$out/foreign/uv" \
     UV_INSTALL_DIR="$out/foreign" UV_PYTHON_INSTALL_DIR="$out/foreign/python" UV_CACHE_DIR="$out/foreign/cache" \
     UV_BIN="$out/foreign/uv" BB_RUNTIME_PYTHON="$out/foreign/python" \
+    BB_HOST_UV_PIN=latest BB_HOST_PYTHON_PIN=3.14 \
     VIRTUAL_ENV="$out/foreign" UV_PYTHON="$out/foreign/python" \
     bash "$@"
 }
@@ -134,7 +139,7 @@ touch "$out/home/no-python"
 if bb_test_host_fixture "$SRC" check >"$out/python" 2>&1; then
   fail 'missing Python should fail the standalone check'
 fi
-grep -q 'Python 3.14 unavailable' "$out/python" || fail 'missed missing Python'
+grep -Fq "Python $BB_HOST_PYTHON_PIN unavailable" "$out/python" || fail 'missed missing Python'
 grep -q '已找到 uv' "$out/python" || fail 'did not explain uv reuse'
 grep -q '可继续运行安装脚本' "$out/python" || fail 'did not distinguish user tools from system requirements'
 if grep -Eq 'docs.astral.sh|DGX Dashboard|ubuntu-drivers' "$out/python"; then
@@ -214,14 +219,32 @@ mv "$out/portable/original-uv" "$out/bin/uv"
 mv "$out/portable/nvidia-smi" "$out/empty/"
 bb_test_host_fixture "$SRC" check >"$out/restored" 2>&1 || fail 'fixture state leaked across host checks'
 mv "$out/private-prefix" "$out/prefix"
+# 安装器返回成功也必须复核实际版本，不继续用错误版本安装 Python。
+printf '#!/bin/bash\necho "uv 0.0.0"\n' > "$out/bin/stale-uv"
+chmod +x "$out/bin/stale-uv"
 cat > "$out/portable/curl" <<'STUB'
 #!/bin/bash
-echo 'cp "$HOME/../bin/uv" "$UV_UNMANAGED_INSTALL/uv"'
+echo 'cp "$HOME/../bin/stale-uv" "$UV_UNMANAGED_INSTALL/uv"'
 STUB
+if bb_test_host_fixture "$ROOT/scripts/prepare_runtime_tools.sh" prepare > "$out/stale" 2>&1; then fail 'wrong uv accepted from installer'; fi
+grep -Fq "未找到符合要求的本套 uv $BB_HOST_UV_PIN" "$out/stale" || fail 'missing version recheck'
+cat > "$out/portable/curl" <<STUB
+#!/bin/bash
+[[ "\$*" == "-LsSf https://astral.sh/uv/$BB_HOST_UV_PIN/install.sh" ]] || exit 91
+echo 'cp "\$HOME/../bin/uv" "\$UV_UNMANAGED_INSTALL/uv"'
+STUB
+# 先中断，再禁止重新获取 uv。同一个入口重试只补 Python。
+touch "$out/home/python-failure"
+if bb_test_host_fixture "$ROOT/scripts/prepare_runtime_tools.sh" prepare >"$out/failed" 2>&1; then fail 'ignored Python install error'; fi
+grep -Fq "安装 Python $BB_HOST_PYTHON_PIN 失败" "$out/failed" || fail 'missing Python failure'
+[[ -x "$tools/uv" && ! -e "$tools/python/python-3.14" ]] || fail 'unexpected partial tools'
+mv "$out/home/python-failure" "$out/empty/"
+printf '#!/bin/bash\ntouch "$HOME/network-attempt"\nexit 91\n' > "$out/portable/curl"
 bb_test_host_fixture "$ROOT/scripts/prepare_runtime_tools.sh" prepare >"$out/prepare" 2>&1 || fail 'local tool preparation failed'
+[[ ! -e "$out/home/network-attempt" ]] || fail 'reinstalled matching uv'
 [[ -x "$tools/uv" && -x "$tools/python/python-3.14" && ! -e "$out/foreign/python" ]] || fail 'wrong installation root'
-grep -Fxq "[host-env] 本套 uv 0.0.0-fixture 使用 $tools/uv" "$out/prepare" || fail 'missing uv identity'
-grep -Fxq "[host-env] 本套 Python 3.14.11 使用 $tools/python/python-3.14" "$out/prepare" || fail 'missing Python identity'
+grep -Fxq "[host-env] 本套 uv $BB_HOST_UV_PIN 使用 $tools/uv" "$out/prepare" || fail 'missing uv identity'
+grep -Fxq "[host-env] 本套 Python $BB_HOST_PYTHON_PIN 使用 $tools/python/python-3.14" "$out/prepare" || fail 'missing Python identity'
 bb_test_host_fixture "$SRC" check >"$out/after" 2>&1 || fail 'local uv not reused'
 bb_test_host_fixture -c '
   source "$1"
@@ -256,6 +279,14 @@ CONF
   if bb_test_host_fixture -c "$prepare" _ "$script" "$pkg/outside" > "$pkg/rejected" 2>&1; then fail "$suite accepted external Python"; fi
   grep -q '未绑定本套托管的 Python' "$pkg/rejected" || fail "$suite missed external Python after venv creation"
   rm "$out/home/foreign-venv"
+  printf '#!/bin/bash\necho "Python 3.14.0"\n' > "$tools/python/old"
+  chmod +x "$tools/python/old"
+  mkdir -p "$prefix/venv/bin"
+  ln -s "$tools/python/old" "$prefix/venv/bin/python"
+  bb_host_check_venv "$out/private-prefix" "$prefix/venv" || fail "$suite rollback refused old local interpreter"
+  if bb_test_host_fixture -c "$prepare" _ "$script" "$out/private-prefix/runtime" > "$pkg/stale" 2>&1; then fail "$suite reused old Python"; fi
+  grep -Fq '未使用本次选定的 Python' "$pkg/stale" || fail "$suite missed interpreter mismatch"
+  mv "$prefix/venv" "$pkg/old-venv"
   if bb_test_host_fixture -c "$prepare" _ "$script" "$out/private-prefix/runtime" > "$pkg/log" 2>&1; then fail "$suite ignored dependency failure"; fi
   grep -Fq '命令 rc=83' "$pkg/log" || { cat "$pkg/log" >&2; fail "$suite did not reach local uv"; }
   grep -Fxq "$tools/uv $prefix/venv/bin/python" "$prefix/logs/install_torch.log" || fail "$suite tool paths"
@@ -283,7 +314,11 @@ CLI
 for suite in protenix pxdesign; do bb_test_suite_tools "$suite"; done
 
 # 损坏的本套工具不能由 PATH 中的同名程序顶替。
-printf '#!/bin/bash\necho "Python 3.13.0"\n' > "$tools/python/python-3.14"
+printf '#!/bin/bash\necho "uv 0.0.0"\n' > "$tools/uv"
+if bb_test_host_fixture "$SRC" check >"$out/version" 2>&1; then fail 'accepted stale uv'; fi
+grep -Fq "本包要求 $BB_HOST_UV_PIN" "$out/version" || fail 'missing uv version mismatch'
+cp "$out/bin/uv" "$tools/uv"
+printf '#!/bin/bash\necho "Python 3.14.0"\n' > "$tools/python/python-3.14"
 if bb_test_host_fixture "$SRC" check >"$out/version" 2>&1; then fail 'accepted wrong Python version'; fi
 printf '#!/bin/bash\necho unknown\n' > "$tools/uv"
 printf '#!/bin/bash\nexit 91\n' > "$out/portable/curl"

@@ -19,7 +19,7 @@ Protenix 与 PXDesign 的依赖、包装入口和安装脚本在 `bb_suites/`。
 
 - 根目录 `prepare_runtime.sh` 要求显式选择 `protenix`、`pxdesign` 或 `all`，只准备开发环境，不下载模型资源。两套环境默认分别位于 `bb_prefix/protenix/` 和 `bb_prefix/pxdesign/`。`build.sh` 的任何构建模式都不准备套件环境。
 - Linux 单产品包保留 `install_protenix.sh` / `install_pxdesign.sh`（`install|update|rollback|uninstall [--purge]|status [--previous]`）。`status` 检查当前版本，`status --previous` 只读检查回退目标。默认前缀分别是 `~/.local/share/protenix` 与 `~/.local/share/pxdesign`，可用 `PROTENIX_PREFIX` / `PXDESIGN_PREFIX` 覆盖，不需要 sudo。
-- 整合包的工具位于 `<bioBox 安装目录>/runtime/uv/`，独立包的工具位于 `<套件安装目录>/releases/<版本>/runtime/uv/`。新建、复用和回退均核对 `venv/bin/python` 的最终指向。解释器越出对应的 `python/` 目录时拒绝使用该虚拟环境。
+- 整合包的工具位于 `<bioBox 安装目录>/runtime/uv/`，独立包的工具位于 `<套件安装目录>/releases/<版本>/runtime/uv/`。新建、复用和回退均核对 `venv/bin/python` 的最终指向。解释器越出对应的 `python/` 目录时拒绝使用该虚拟环境。准备新版本时，解释器必须与本次[工具检查](install.md#宿主检查与安装)选定的真实路径一致。已存在的开发虚拟环境若指向其他解释器，脚本会保留原目录并报错。回退时检查旧版本的归属和自检结果，不强制旧版本改用新包的解释器。
 - 整合包的 `install_bioBox.sh` 按 `BUILD_INFO.txt` 选择套件，通过 `runtime/<suite>/install_<suite>.sh` 管理各自的运行环境。安装与更新读取解压包清单，状态查询与运行时回退读取已安装清单。
 - 内部准备脚本在仓库中为 `scripts/suites/<suite>/prepare_runtime_<suite>.sh`，打包后位于各套件的 `scripts/` 目录。`check_host_env.sh` 只做宿主检查，`prepare_runtime_tools.sh` 按需准备用户工具，并统一记录各套件的步骤和依赖下载进度。独立安装和整合更新共用 `install_common.sh` 的运行环境准备与切换逻辑。详见[安装进度与停服时机](install.md#安装进度与停服时机)。
 
@@ -27,7 +27,7 @@ Protenix 与 PXDesign 的依赖、包装入口和安装脚本在 `bb_suites/`。
 
 整合包的安装报告使用安装目录中的 `bioBox` 查询状态。`status`、`prepare` 通过 `bb_resource.RunCLI` 使用 Go 控制器，`verify` 还会核对运行时版本和绑定。管理 API 的 `resource.status` 和异步 `resource.prepare` 直接调用同一个控制器。实际传输由 bioBox 的 Go 代码处理，没有执行 `bytedance/Protenix` 或 `bytedance/PXDesign` 仓库的下载脚本。
 
-首次生成配置时，`bb_config/default_resources.go` 提供资源 ID、大小、摘要及可用地址。`bb_runtime_resource/contract.go` 规定当前受支持版本的必需项和路径。`scripts/update_upstreams.sh` 同步子模块和构建配置，预览会列出资源声明与校验材料的本地状态，但不会自动修改资源清单。已有安装保留 `conf/config.yaml`。升级时要分别核对新版本要求和存量配置。
+首次生成配置时，`bb_config/default_resources.go` 提供资源 ID、大小、摘要及可用地址。`bb_runtime_resource/contract.go` 规定当前受支持版本的必需项和路径。`scripts/update_upstreams.sh` 同步子模块和构建配置，预览会列出资源声明与校验材料的本地状态，但不会自动修改资源清单。已有安装保留 `conf/config.yaml`。升级时要分别核对新版本要求和存量配置。发布方在[上传前的整合包检查](../bb_build/native_release.md#上传前的整合包检查)中核实随包源码及默认清单的缺来源报告。安装后由现有控制器按本实例的生效配置和本地文件重新判断。
 
 业务页使用 [resource.availability](../bb_service/ability_resource.md) 查询脱敏摘要。下面的本机管理命令以 Protenix 为例，PXDesign 对应的集合 ID 为 `pxdesign.preview`。第二条命令需要本次状态允许准备（`can_prepare=true`），并且操作人已确认当前清单。确认指纹只出现在机器读取的状态 JSON 或管理员查询结果中。
 

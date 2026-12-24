@@ -155,7 +155,8 @@ READY_MARK="${PREFIX}/conf/install.ready"
 STAGE="${PREFIX}/src/protenix-${SRC_SHA:0:12}"
 if [[ "${SKIP_WEIGHTS:-0}" != "1" && "${RECREATE_VENV:-0}" != "1" && -x "${VENV}/bin/protenix" && -x "${VENV}/bin/python" && -s "${CKPT}" && -f "${STAGE}/setup.py" ]]; then
   PYV="$("${VENV}/bin/python" -c 'import sys;print("%d.%d.%d"%sys.version_info[:3])')"
-  if [[ "${PYV}" == 3.14.* ]]; then
+  if [[ "${PYV}" == "$BB_HOST_PYTHON_PIN" ]]; then
+    bb_host_check_venv "${BIOBOX_PREFIX:-$PREFIX}" "$VENV" "$BB_RUNTIME_PYTHON"
     {
       echo "src_sha=${SRC_SHA}"
       echo "model=${PROTENIX_MODEL}"
@@ -173,10 +174,10 @@ if [[ "${RECREATE_VENV:-0}" == "1" && -d "${VENV}" ]]; then
 fi
 if [[ ! -x "${VENV}/bin/python" ]]; then
   bb_runtime_run_step "$TAG" "$LOG_DIR" venv "$UV_BIN" venv --python "$BB_RUNTIME_PYTHON" --seed "$VENV"
-  bb_host_check_venv "${BIOBOX_PREFIX:-$PREFIX}" "$VENV"
 fi
+bb_host_check_venv "${BIOBOX_PREFIX:-$PREFIX}" "$VENV" "$BB_RUNTIME_PYTHON"
 PYV="$("${VENV}/bin/python" -c 'import sys;print("%d.%d.%d"%sys.version_info[:3])')"
-[[ "${PYV}" == 3.14.* ]] || die "venv python is ${PYV}, hard constraint requires 3.14 (RECREATE_VENV=1 to rebuild)"
+[[ "${PYV}" == "$BB_HOST_PYTHON_PIN" ]] || die "venv python is ${PYV}, expected $BB_HOST_PYTHON_PIN (RECREATE_VENV=1 to rebuild)"
 echo "${TAG} python=${PYV}"
 export VIRTUAL_ENV="${VENV}"
 
