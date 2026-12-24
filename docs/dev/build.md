@@ -51,15 +51,23 @@ git submodule update --init --recursive
 
 只检查宿主时用 `./scripts/check_host_env.sh` 或 `./scripts/check_host_env.sh check`。两者都只读并输出脱敏结果，旧参数 `install` 会被拒绝。缺少系统级依赖时停止所有安装，包括用户工具。显式准备与交付安装共用内部脚本 `scripts/prepare_runtime_tools.sh`，系统项满足后才按需补齐用户工具。脚本分工见 [计算套件](suites.md#安装脚本)。
 
+## uv 和 Python 版本
+
+只在 [预构建模板](../../bb_build/pre_build_config_template.yaml) 顶部填写 `host_capability.uv_version` 和 `host_capability.python_version`。两项都要写到补丁号。执行 `bash scripts/gen_pre_build_config.sh all`，核对并一并提交模板、两份架构 YAML 和 `bb_build/gen_runtime_versions.env` 的实际改动。更新这两个版本无须同步子模块。
+
+生成器从 Python 精确版本推导主次版本，供各套件使用。源码目录的宿主检查读取生成的两行版本记录。配置导出和发版前检查都会核对生成结果。打包时把精确版本写入整合包和每个套件的 `BUILD_INFO.txt`，安装端只读本包记录。构建阶段不安装这两项工具。
+
+升级后仍需分别验证两个架构的工具可用性、各套件依赖和旧环境回退。可先用 `bash scripts/tests/test_source_staging.sh` 验证生成与导出，用 `bash scripts/tests/check_host_env.sh --portable` 验证工具选择。两项都使用本地测试数据。
+
 ## 上游版本选择
 
 在 `bb_build/pre_build_config_template.yaml` 中为每个产品设置 `products[].source_ref`。只有显式执行 `scripts/update_upstreams.sh [--dry-run]` 才按 `.gitmodules` 中的 URL 解析目标。默认值 `latest` 取远端默认分支的 HEAD，不查 GitHub Latest Release。也可指定精确的 Git 标签名或完整提交 SHA。PXDesign 自身固定的依赖保持不变。
 
-用 `./scripts/update_upstreams.sh --dry-run` 预览候选提交。预览只解析远端引用并读取本地材料，不下载候选提交、不切换子模块、不修改固化配置。输出会逐项列出上游仓库、`source_ref`、当前 gitlink 和候选提交。候选提交已在本地时，还会按清单报告资源下载逻辑、必需文件声明和运行入口的新增、删除、变化或未变化。候选对象不在本地时，这些路径标为未验证。预览同时报告两份架构固化配置的差异，以及 bioBox 自有资源声明和校验材料的路径与本地状态。后者不会随上游同步自动修改，需单独复核和提交。
+用 `./scripts/update_upstreams.sh --dry-run` 预览候选提交。预览只解析远端引用并读取本地材料，不下载候选提交、不切换子模块、不修改固化配置。输出会逐项列出上游仓库、`source_ref`、当前 gitlink 和候选提交。候选提交已在本地时，还会按清单报告资源下载逻辑、必需文件声明和运行入口的新增、删除、变化或未变化。候选对象不在本地时，这些路径标为未验证。预览同时报告两份架构配置和工具版本记录的差异，以及 bioBox 自有资源声明和校验材料的路径与本地状态。后者不会随上游同步自动修改，需单独复核和提交。
 
-执行 `./scripts/update_upstreams.sh` 时，脚本先取得并验证两个候选版本，再切换检出并刷新 `bb_build/gen_pre_build_config_linux_{amd64,arm64}.yaml`。若子模块有本地改动、gitlink 已暂存，或需要覆盖固化文件的未提交手改，脚本会停止。中断后可按原配置重跑。
+执行 `./scripts/update_upstreams.sh` 时，脚本先取得并验证两个候选版本，再切换检出并刷新两份架构配置和工具版本记录。若子模块有本地改动、gitlink 已暂存，或需要覆盖固化文件的未提交手改，脚本会停止。中断后可按原配置重跑。
 
-脚本不自动提交。请核对模板、两份固化 YAML 和 `build_srcs/protenix`、`build_srcs/pxdesign` 两个 gitlink，自行提交实际改动。构建和发版按主仓 gitlink 取源码，不自动查询上游最新版本。
+脚本不自动提交。请核对模板、生成文件和 `build_srcs/protenix`、`build_srcs/pxdesign` 两个 gitlink，自行提交实际改动。构建和发版按主仓 gitlink 取源码，不自动查询上游最新版本。
 
 ## 包内示例
 
@@ -97,7 +105,7 @@ PXDesign 自身环境对 Protenix 库的版本约束归 PXDesign。它与整合�
 
 需要资源检查的套件用 `check_set` 指定已实现的集合 ID，格式为 `<套件名>.<非空后缀>`。打包时将套件顺序写入整合包 `BUILD_INFO.txt` 的 `runtimes`，每个套件各有一行 `check_set.<套件名>=<集合 ID>`。省略 `check_set` 时保留等号并留空，安装时只检查该套件的运行环境。`UPDATE_LIST.txt` 必须且只能列一次 `BUILD_INFO.txt`。安装和更新沿用这份清单，无需另改安装菜单里的套件名单。
 
-已有同类 C SDK 可在 `sdks` 下新增一行，例如 `- {name: extra, prefix: BB_X}`。对应的 `bb_binarys/bb_sdk_extra` 须提供同一约定的 `BB_X_Version` 和 `BB_X_Free`。模板变更后运行 `bash scripts/gen_pre_build_config.sh all`，一并提交两份生成配置。
+已有同类 C SDK 可在 `sdks` 下新增一行，例如 `- {name: extra, prefix: BB_X}`。对应的 `bb_binarys/bb_sdk_extra` 须提供同一约定的 `BB_X_Version` 和 `BB_X_Free`。模板变更后运行 `bash scripts/gen_pre_build_config.sh all`，一并提交有变化的生成文件。
 
 这些声明限定打包和检查范围。新增业务接口、安装逻辑和运行先后关系仍由实际模块实现。GPU 是具体计算功能的运行条件。构建机只核对可离线验证的交付物，实际计算需要到目标环境另验。
 
@@ -130,7 +138,7 @@ Linux 打包时，每个目标在独立子 shell 中加载临时配置，用完�
 - `.proto` 源在 `bb_api/bb_api_grpc/proto/`，生成的 `.pb.go` 在 `bb_api/bb_api_grpc/bb_protobuf/`，只由 `gen_proto.sh` 生成。
 - `bb_docs/api_methods.md` 只由 `gen_api_docs.sh` 从方法注册表生成，禁止手改。
 - `git_tag.sh` 打 tag 并发版。预构建配置里的版本必须与 `bb_config` 中的 `ProjectVersion` 一致。
-- `scripts/gen_pre_build_config.sh all` 从 `bb_build/pre_build_config_template.yaml` 生成两份架构配置。变更上游版本见 [上游版本选择](#上游版本选择)。
+- `scripts/gen_pre_build_config.sh all` 从 `bb_build/pre_build_config_template.yaml` 生成两份架构配置和[工具版本记录](#uv-和-python-版本)。变更上游版本见 [上游版本选择](#上游版本选择)。
 
 ## 发版工作流
 

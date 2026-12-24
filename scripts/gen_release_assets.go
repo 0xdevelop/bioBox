@@ -109,6 +109,11 @@ func run(args []string) error {
 		if *tag != "" && *tag != v {
 			return errors.New("tag does not equal configured project.version")
 		}
+		for _, arch := range arches {
+			if _, err := bbReleaseConfig.LoadBuildTarget("bb_build/gen_pre_build_config_linux_" + arch + ".yaml"); err != nil {
+				return err
+			}
+		}
 		if err := checkVersionCarriers(".", v, *docs); err != nil {
 			return err
 		}
@@ -731,9 +736,12 @@ func (t bbReleaseTarget) inspectZip(file, p string) error {
 	if err != nil {
 		return err
 	}
-	var extra map[string]string
+	extra := map[string]string{
+		"uv_version":     bbReleaseConfig.HostCapability.UVVersion,
+		"python_version": bbReleaseConfig.HostCapability.PythonVersion,
+	}
 	if p == "bioBox" {
-		extra = map[string]string{"runtimes": strings.Join(bbReleaseSuites(), " ")}
+		extra["runtimes"] = strings.Join(bbReleaseSuites(), " ")
 		for _, suite := range bbReleaseConfig.Products {
 			extra["check_set."+suite.Name] = suite.CheckSet
 		}
@@ -762,6 +770,7 @@ func (t bbReleaseTarget) inspectZip(file, p string) error {
 				return fmt.Errorf("%sBUILD_INFO.txt: %w", r, err)
 			}
 			if err = t.checkBI(b, suite.Name, map[string]string{
+				"uv_version": extra["uv_version"], "python_version": extra["python_version"],
 				"src_sha": sha, "source_ref": suite.SourceRef, "env_policy": suite.EnvPolicy, "pinned_protenix_ref": suite.PinnedProtenixRef,
 			}); err != nil {
 				return err
@@ -931,7 +940,7 @@ func bbReleaseUploadNames(arch, version string) []string {
 }
 
 func bbReleaseCheckUpload(dir, arch, version, commit string) error {
-	cfg, err := bb_build.LoadBuildConfig("bb_build/gen_pre_build_config_linux_"+arch+".yaml", true)
+	cfg, err := bbReleaseConfig.LoadBuildTarget("bb_build/gen_pre_build_config_linux_" + arch + ".yaml")
 	if err != nil {
 		return err
 	}
@@ -1336,11 +1345,11 @@ func selfTest() error {
 	}
 	// Standalone archive parser fixtures: real ZIP format, deliberately not runtime acceptance.
 	zipPath := filepath.Join(root, "standalone.zip")
-	for _, tc := range []string{"complete", "missing-setup", "wrong-arch", "duplicate-member", "traversal"} {
+	for _, tc := range []string{"complete", "missing-setup", "wrong-arch", "missing-python", "wrong-uv", "duplicate-member", "traversal"} {
 		f, e := os.Create(zipPath)
 		must(e)
 		w := zip.NewWriter(f)
-		members := fixturePackageMembers("protenix", bi("protenix", "arm64"))
+		members := fixturePackageMembers("protenix", append(bi("protenix", "arm64"), bbReleaseConfig.BuildToolVersions()...))
 		if tc == "missing-setup" {
 			setup := ""
 			for _, n := range requiredPackageMaterials("protenix") {
@@ -1358,7 +1367,13 @@ func selfTest() error {
 			delete(members, setup)
 		}
 		if tc == "wrong-arch" {
-			members["protenix/BUILD_INFO.txt"] = bi("protenix", "amd64")
+			members["protenix/BUILD_INFO.txt"] = append(bi("protenix", "amd64"), bbReleaseConfig.BuildToolVersions()...)
+		}
+		if tc == "missing-python" {
+			members["protenix/BUILD_INFO.txt"] = append(bi("protenix", "arm64"), "uv_version="+bbReleaseConfig.HostCapability.UVVersion+"\n"...)
+		}
+		if tc == "wrong-uv" {
+			members["protenix/BUILD_INFO.txt"] = append(bi("protenix", "arm64"), "uv_version=wrong\npython_version="+bbReleaseConfig.HostCapability.PythonVersion+"\n"...)
 		}
 		if tc == "traversal" {
 			members["protenix/../outside"] = []byte("fixture")

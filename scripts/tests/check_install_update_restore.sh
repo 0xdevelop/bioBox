@@ -300,6 +300,7 @@ BINARY
   chmod a+x "$pkg/example_datas/bbcall.sh"
   printf '%s\n' version=fixture commit=testdummy00 'runtimes=protenix pxdesign' \
     check_set.protenix=protenix.v1 check_set.pxdesign=pxdesign.preview > "$pkg/BUILD_INFO.txt"
+  cat "$repo/bb_build/gen_runtime_versions.env" >> "$pkg/BUILD_INFO.txt"
   cp -f example_files/install_bioBox.sh "$pkg/install_bioBox.sh"
   cp -f scripts/check_host_env.sh scripts/prepare_runtime_tools.sh "$pkg/"
   chmod a+x "$pkg/install_bioBox.sh" "$pkg/check_host_env.sh"
@@ -311,13 +312,14 @@ BINARY
   write_runuser_stub "$bindir/runuser"
   mkdir -p "$app_root/runtime/uv/python"
   source "$pkg/check_host_env.sh"
-  printf '#!/bin/bash\necho "Python %s"\n' "$BB_HOST_PYTHON_PIN" > "$app_root/runtime/uv/python/python3.14"
-  chmod +x "$app_root/runtime/uv/python/python3.14"
+  bb_host_load_versions
+  printf '#!/bin/bash\necho "Python %s"\n' "$BB_HOST_PYTHON_PIN" > "$app_root/runtime/uv/python/python-managed"
+  chmod +x "$app_root/runtime/uv/python/python-managed"
   cat > "$app_root/runtime/uv/uv" <<UVSTUB
 #!/bin/bash
 if [[ "\${1:-}" == "--version" ]]; then echo "uv $BB_HOST_UV_PIN"; exit 0; fi
 if [[ "\$*" == "python find $BB_HOST_PYTHON_PIN "* ]]; then
-  echo "\$UV_PYTHON_INSTALL_DIR/python3.14"
+  echo "\$UV_PYTHON_INSTALL_DIR/python-managed"
   exit 0
 fi
 exit 93
@@ -907,7 +909,7 @@ bb_test_rollback_menu() (
     for release in old prior; do
       cli="$prefix/releases/$release/venv/bin/$suite"
       mkdir -p "$(dirname "$cli")"
-      ln -s ../../../../../uv/python/python3.14 "$(dirname "$cli")/python"
+      ln -s ../../../../../uv/python/python-managed "$(dirname "$cli")/python"
       printf '#!/bin/bash\nexit 0\n' > "$cli"
       chmod +x "$cli"
     done

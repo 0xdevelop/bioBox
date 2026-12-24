@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -14,6 +15,7 @@ import (
 )
 
 const BuildTemplate = "bb_build/pre_build_config_template.yaml"
+const BuildToolVersionsFile = "gen_runtime_versions.env"
 
 type BuildConfig struct {
 	Project struct {
@@ -27,6 +29,8 @@ type BuildConfig struct {
 	} `yaml:"target"`
 	HostCapability struct {
 		CUDA                   string `yaml:"cuda"`
+		UVVersion              string `yaml:"uv_version"`
+		PythonVersion          string `yaml:"python_version"`
 		PythonHostAnchor       string `yaml:"python_host_anchor"`
 		NodeLTS                string `yaml:"node_lts"`
 		ProductPythonMin       string `yaml:"product_python_min"`
@@ -109,6 +113,56 @@ func (p *BuildProduct) applyBuildDefaults(python string) {
 }
 
 var buildNameRE = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+var buildToolVersionRE = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
+
+// 兼容已有系列字段。显式值与本包解释器不符时拒绝构建。
+func (cfg *BuildConfig) validateBuildTools() error {
+	h := &cfg.HostCapability
+	if !buildToolVersionRE.MatchString(h.UVVersion) {
+		return fmt.Errorf("host_capability.uv_version requires an exact version (x.y.z)")
+	}
+	if !buildToolVersionRE.MatchString(h.PythonVersion) || !strings.HasPrefix(h.PythonVersion, "3.") {
+		return fmt.Errorf("host_capability.python_version requires an exact Python 3 version (3.y.z)")
+	}
+	series := h.PythonVersion[:strings.LastIndexByte(h.PythonVersion, '.')]
+	for _, field := range []*string{&h.PythonHostAnchor, &h.ProductPythonMin, &h.ProductPythonMax, &h.ProductPythonPreferred} {
+		if *field != "" && *field != series {
+			return fmt.Errorf("host_capability Python series %q differs from python_version %s", *field, h.PythonVersion)
+		}
+		*field = series
+	}
+	return nil
+}
+
+// BuildToolVersions 供源码目录的只读检查使用，与交付包 BUILD_INFO.txt 的两个字段一致。
+func (cfg *BuildConfig) BuildToolVersions() string {
+	return "uv_version=" + cfg.HostCapability.UVVersion + "\npython_version=" + cfg.HostCapability.PythonVersion + "\n"
+}
+
+// LoadBuildTarget 校验目标配置和源码检查脚本使用的版本均与模板一致。
+func (template *BuildConfig) LoadBuildTarget(path string) (*BuildConfig, error) {
+	cfg, err := LoadBuildConfig(path, true)
+	if err != nil {
+		return nil, err
+	}
+	file := filepath.Join(filepath.Dir(BuildTemplate), BuildToolVersionsFile)
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return nil, fmt.Errorf("%w，请执行 bash scripts/gen_pre_build_config.sh all", err)
+	}
+	want := template.BuildToolVersions()
+	var stale []string
+	if cfg.BuildToolVersions() != want {
+		stale = append(stale, path)
+	}
+	if string(data) != want {
+		stale = append(stale, file)
+	}
+	if len(stale) != 0 {
+		return nil, fmt.Errorf("%s 的工具版本与模板不符，请执行 bash scripts/gen_pre_build_config.sh all", strings.Join(stale, "、"))
+	}
+	return cfg, nil
+}
 
 // LoadBuildSDKs 只读取 C 归档的名称和符号前缀，独立构建不依赖运行时配置。
 func LoadBuildSDKs() ([]BuildSDK, error) {
@@ -158,20 +212,12 @@ func (cfg *BuildConfig) validateBuild(requireConcreteTarget bool) error {
 	if cfg.EnvStrategy == "" {
 		return fmt.Errorf("env_strategy required")
 	}
-	if cfg.HostCapability.CUDA == "" || cfg.HostCapability.PythonHostAnchor == "" || cfg.HostCapability.NodeLTS == "" {
-		return fmt.Errorf("host_capability.cuda / python_host_anchor / node_lts required")
+	if cfg.HostCapability.CUDA != "13" || cfg.HostCapability.NodeLTS != "24" {
+		return fmt.Errorf("runtime requires cuda=13 node_lts=24, got cuda=%q node=%q",
+			cfg.HostCapability.CUDA, cfg.HostCapability.NodeLTS)
 	}
-	// 用户硬约束：目标运行栈 CUDA 13 / Python 3.14 / Node 24 LTS
-	if cfg.HostCapability.CUDA != "13" || cfg.HostCapability.PythonHostAnchor != "3.14" || cfg.HostCapability.NodeLTS != "24" {
-		return fmt.Errorf("runtime hard constraint requires cuda=13 python_host_anchor=3.14 node_lts=24, got cuda=%q python=%q node=%q",
-			cfg.HostCapability.CUDA, cfg.HostCapability.PythonHostAnchor, cfg.HostCapability.NodeLTS)
-	}
-	if cfg.HostCapability.ProductPythonMin == "" || cfg.HostCapability.ProductPythonMax == "" {
-		return fmt.Errorf("host_capability.product_python_min/max required")
-	}
-	if cfg.HostCapability.ProductPythonMin != "3.14" || cfg.HostCapability.ProductPythonMax != "3.14" {
-		return fmt.Errorf("product python target must be 3.14 (hard constraint), got min=%q max=%q",
-			cfg.HostCapability.ProductPythonMin, cfg.HostCapability.ProductPythonMax)
+	if err := cfg.validateBuildTools(); err != nil {
+		return err
 	}
 	if cfg.Delivery != "" && cfg.Delivery != "zip" {
 		return fmt.Errorf("delivery must be zip (no docker main path), got %q", cfg.Delivery)
@@ -228,7 +274,10 @@ func (cfg *BuildConfig) validateBuild(requireConcreteTarget bool) error {
 		if p.CheckSet != "" && (!setRE.MatchString(p.CheckSet) || !strings.HasPrefix(p.CheckSet, p.Name+".")) {
 			return fmt.Errorf("products[%s].check_set invalid", p.Name)
 		}
-		p.applyBuildDefaults(cfg.HostCapability.ProductPythonMin)
+		p.applyBuildDefaults(cfg.HostCapability.PythonHostAnchor)
+		if p.ProductPython != cfg.HostCapability.PythonHostAnchor {
+			return fmt.Errorf("products[%s].product_python conflicts with python_version %s", p.Name, cfg.HostCapability.PythonVersion)
+		}
 		if p.SrcPath != "build_srcs/"+p.Name || p.BuildSubdir != p.Name {
 			return fmt.Errorf("unexpected source or bundle path for %s", p.Name)
 		}

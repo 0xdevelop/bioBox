@@ -17,7 +17,7 @@ CI 使用 `go.mod` 指定的 Go 版本，构建工具包括 gcc/build-essential�
 
 两个原生 runner 并行工作。每个 runner 独立完成以下步骤。
 
-1. 校验原生构建环境和版本，从模板生成两份架构配置。
+1. 校验原生构建环境和版本，从模板生成两份架构配置和[工具版本记录](../dev/build.md#uv-和-python-版本)。
 2. 设置 `FORCE_PACK=1`，依次执行 `./build.sh pack release "linux_$TARGET_ARCH"` 和 `./build.sh pack test "linux_$TARGET_ARCH"`。
 3. 用 `gen_release_assets.go check-upload` 对本架构的公开附件做[上传前检查](#上传前检查)。
 4. 通过后，`Upload to Assets` 一次上传 `./build/upload_tmp_dir/bioBox_*.zip` 到 GitHub Release。
@@ -49,6 +49,7 @@ go run scripts/gen_release_assets.go check-upload --dir ./build/upload_tmp_dir -
 
 - 以 [交付配置](../dev/build.md#交付归属与扩展) 推导公开文件名，对照 `bioBox_*.zip` 的实际匹配项。缺包、旧包混入、错误架构或符号链接都不通过。独立套件包不参与这次匹配。
 - 每份 ZIP 核对 `BUILD_INFO.txt` 的项目、产品、版本、运行模式、系统、架构、完整提交和干净构建标记。
+- 整合包根目录和每个套件的 `BUILD_INFO.txt` 都须记录 `uv_version` 与 `python_version`。两项必须与构建模板的精确版本一致，缺失、重复或不一致时停止上传。这两项检查只适用于带运行环境的包。
 - 整合包核对主程序的 ELF 架构和 Go 构建信息中的完整提交及工作区状态，再运行包内程序的 `version` 命令复核版本、运行模式和提交短号。逐项核对套件清单、构建信息与补丁。套件的 `src/SRC_SHA` 必须与主仓该次提交的 gitlink 一致。`check-upload` 从 ZIP 直接读取 `bb_runtime_resource/installed.go` 已登记的随包源码，按安装后复核所用的同一份 SHA-256 逐项比对。缺失或内容变化即停止上传。仅在安装后出现的外部依赖仍在目标机复核。
 - 每份 C SDK 从 ZIP 取出自己的 `.a` 和 `.h`，在独立临时目录用系统编译器链接最小 C 程序。程序调用对应的 `Version` 和 `Free`，核对返回版本。无须启动服务或连接外部 API。
 

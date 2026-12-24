@@ -2,9 +2,32 @@
 
 set -euo pipefail
 
-# 整合包和套件共用，只在这里更新已经验证的工具版本。
-BB_HOST_UV_PIN=0.14.0
-BB_HOST_PYTHON_PIN=3.14.11
+# 仓内取预构建输出，离仓只读本包记录。均按数据读取，不执行文件内容。
+bb_host_load_versions() {
+  local dir file line value uv="" python=""
+  unset BB_HOST_UV_PIN BB_HOST_PYTHON_PIN
+  dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || return 1
+  if [[ -f "$dir/install_bioBox.sh" || "${dir##*/}" != scripts ]]; then
+    file="$dir/BUILD_INFO.txt"
+  elif [[ -f "$dir/gen_pre_build_config.go" ]]; then
+    file="$dir/../bb_build/gen_runtime_versions.env"
+  else
+    file="$dir/../BUILD_INFO.txt"
+  fi
+  local exact='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+  if [[ -f "$file" && ! -L "$file" ]]; then
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      value=${line#*=}
+      case "${line%%=*}" in
+        uv_version) [[ -z "$uv" && "$value" =~ $exact ]] || return 1; uv="$value" ;;
+        python_version) [[ -z "$python" && "$value" == 3.* && "$value" =~ $exact ]] || return 1; python="$value" ;;
+      esac
+    done < "$file"
+  fi
+  [[ -n "$uv" && -n "$python" ]] || return 1
+  BB_HOST_UV_PIN="$uv"
+  BB_HOST_PYTHON_PIN="$python"
+}
 
 bb_host_usage() {
   cat <<'USAGE'
@@ -287,6 +310,7 @@ check_uv() {
 
 bb_host_init() {
   local path
+  bb_host_load_versions || { log "uv 或 Python 版本记录缺失、无效或重复。请完整解压同一版本的安装包，源码目录请重新生成预构建配置。"; return 1; }
   CUDA_HOME="${CUDA_HOME:-/usr/local/cuda-13.0}"
   map_product_arch || return 1
   bb_host_detect_system /

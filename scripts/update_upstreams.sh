@@ -139,10 +139,14 @@ while IFS=$'\t' read -r suite path ref; do
   fi
   printf '%s\t%s\t%s\t%s\n' "$suite" "$path" "$old" "$next" >> "$work/plan"
 done < "$work/products"
-for arch in amd64 arm64; do
-  file="gen_pre_build_config_linux_$arch.yaml"
+generated=(gen_pre_build_config_linux_amd64.yaml gen_pre_build_config_linux_arm64.yaml gen_runtime_versions.env)
+for file in "${generated[@]}"; do
   cp "bb_build/$file" "$work/$file.before"
-  go run scripts/gen_pre_build_config.go -target "linux_$arch" -output "$work/$file" > /dev/null
+done
+for arch in amd64 arm64; do
+  go run scripts/gen_pre_build_config.go -target "linux_$arch" -output "$work/gen_pre_build_config_linux_$arch.yaml" > /dev/null
+done
+for file in "${generated[@]}"; do
   if ! cmp -s "bb_build/$file" "$work/$file"; then
     git diff --quiet HEAD -- "bb_build/$file" || bb_sync_fail "locally modified: bb_build/$file"
     echo "[upstreams] generated-config path=$file status=changed"
@@ -176,8 +180,8 @@ done < "$work/plan"
 # 网络访问期间父仓库或目标配置可能已被其他进程改动。
 [[ "$(git rev-parse HEAD)" == "$head" ]] || bb_sync_fail 'parent commit changed during sync'
 cmp -s "$template" "$work/template" || bb_sync_fail 'source template changed during sync'
-for file in "$work"/*.yaml; do
-  cmp -s "$file.before" "bb_build/${file##*/}" || bb_sync_fail "configuration changed during sync: ${file##*/}"
+for file in "${generated[@]}"; do
+  cmp -s "$work/$file.before" "bb_build/$file" || bb_sync_fail "configuration changed during sync: $file"
 done
 while IFS=$'\t' read -r suite path old next; do
   [[ "$(git rev-parse ":$path")" == "$old" ]] || bb_sync_fail "gitlink changed during sync: $path"
@@ -186,7 +190,7 @@ while IFS=$'\t' read -r suite path old next; do
   bb_source_check_checkout "$path" "$old"
   git -C "$path" checkout --detach "$next"
 done < "$work/plan"
-for file in "$work"/*.yaml; do
-  cmp -s "$file" "bb_build/${file##*/}" || mv "$file" "bb_build/${file##*/}"
+for file in "${generated[@]}"; do
+  cmp -s "$work/$file" "bb_build/$file" || mv "$work/$file" "bb_build/$file"
 done
 echo 'Review git status and commit any changed configuration and submodule pointers together.'

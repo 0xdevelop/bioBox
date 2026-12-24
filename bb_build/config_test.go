@@ -7,6 +7,31 @@ import (
 	"testing"
 )
 
+func TestBuildToolVersions(t *testing.T) {
+	template, err := os.ReadFile(filepath.Base(BuildTemplate))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, field, replacement, want string }{
+		{"floating-uv", "  uv_version:", "  uv_version: latest #", "uv_version"},
+		{"partial-python", "  python_version:", "  python_version: '3.99' #", "python_version"},
+		{"wrong-major", "  python_version:", "  python_version: '2.7.18' #", "python_version"},
+		{"host-conflict", "host_capability:", "host_capability:\n  python_host_anchor: '2.7'", "Python series"},
+		{"product-conflict", "  - name: protenix", "  - name: protenix\n    product_python: '2.7'", "product_python"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := strings.Replace(string(template), tc.field, tc.replacement, 1)
+			path := filepath.Join(t.TempDir(), "build.yaml")
+			if err := os.WriteFile(path, []byte(input), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := LoadBuildConfig(path, false); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected %q, got %v", tc.want, err)
+			}
+		})
+	}
+}
+
 func TestBuildDeliveryRegistration(t *testing.T) {
 	template, err := os.ReadFile(filepath.Base(BuildTemplate))
 	if err != nil {

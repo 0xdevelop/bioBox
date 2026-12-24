@@ -8,7 +8,8 @@ SRC="${ROOT}/scripts/check_host_env.sh"
 [[ -f "${SRC}" ]] || { echo "missing ${SRC}" >&2; exit 1; }
 bash -n "${SRC}"
 source "$SRC"
-[[ "$BB_HOST_UV_PIN" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$BB_HOST_PYTHON_PIN" =~ ^3\.14\.[0-9]+$ ]] || exit 1
+bb_host_load_versions
+stale_python="${BB_HOST_PYTHON_PIN%.*}.$((${BB_HOST_PYTHON_PIN##*.} + 1))"
 mkdir -p "$ROOT/tmp"
 out="$(mktemp -d "$ROOT/tmp/check-host-env.XXXXXX")"
 trap 'rm -rf "${out}"' EXIT
@@ -44,7 +45,7 @@ if [[ "${1:-}" == "--version" ]]; then echo "uv $uv_pin"; exit 0; fi
 if [[ "$*" == "python install $python_pin --no-bin" ]]; then
   [[ ! -e "$HOME/python-failure" ]] || exit 88
   mkdir -p "$UV_PYTHON_INSTALL_DIR"
-  cp "$HOME/../bin/managed-python" "$UV_PYTHON_INSTALL_DIR/python-3.14"
+  cp "$HOME/../bin/managed-python" "$UV_PYTHON_INSTALL_DIR/python-managed"
   exit 0
 fi
 if [[ "${1:-}" == "python" && "${2:-}" == "find" && "${3:-}" == "$python_pin" ]]; then
@@ -53,11 +54,11 @@ if [[ "${1:-}" == "python" && "${2:-}" == "find" && "${3:-}" == "$python_pin" ]]
   [[ "$UV_CACHE_DIR" == "${UV_PYTHON_INSTALL_DIR%/python}/cache" ]] || exit 1
   [[ ! -f "$HOME/no-python" ]] || exit 1
   if [[ -f "$HOME/outside" ]]; then echo /usr/bin/true; exit 0; fi
-  [[ -x "$UV_PYTHON_INSTALL_DIR/python-3.14" ]] || exit 1
-  echo "${UV_PYTHON_INSTALL_DIR:-/tmp}/python-3.14"
+  [[ -x "$UV_PYTHON_INSTALL_DIR/python-managed" ]] || exit 1
+  echo "${UV_PYTHON_INSTALL_DIR:-/tmp}/python-managed"
   exit 0
 fi
-if [[ "$1 $2" == 'venv --python' && "$3" == "$UV_PYTHON_INSTALL_DIR/python-3.14" && "$4" == --seed ]]; then
+if [[ "$1 $2" == 'venv --python' && "$3" == "$UV_PYTHON_INSTALL_DIR/python-managed" && "$4" == --seed ]]; then
   mkdir -p "$5/bin"
   python=$3
   if [[ -f "$HOME/foreign-venv" ]]; then python=/usr/bin/true; fi
@@ -105,10 +106,24 @@ bb_test_host_fixture() {
     HOST_ENV_PREFIX="$out/private-prefix" CUDA_HOME="$out/cuda" UV="$out/foreign/uv" \
     UV_INSTALL_DIR="$out/foreign" UV_PYTHON_INSTALL_DIR="$out/foreign/python" UV_CACHE_DIR="$out/foreign/cache" \
     UV_BIN="$out/foreign/uv" BB_RUNTIME_PYTHON="$out/foreign/python" \
-    BB_HOST_UV_PIN=latest BB_HOST_PYTHON_PIN=3.14 \
+    BB_HOST_UV_PIN=latest BB_HOST_PYTHON_PIN=from-host \
     VIRTUAL_ENV="$out/foreign" UV_PYTHON="$out/foreign/python" \
     bash "$@"
 }
+mkdir "$out/standalone"
+cp "$SRC" "$out/standalone/"
+info="$out/standalone/BUILD_INFO.txt"
+for invalid in missing duplicate floating expression; do
+  case "$invalid" in
+    missing) ;;
+    duplicate) printf 'uv_version=%s\nuv_version=%s\npython_version=%s\n' "$BB_HOST_UV_PIN" "$BB_HOST_UV_PIN" "$BB_HOST_PYTHON_PIN" > "$info" ;;
+    floating) printf 'uv_version=latest\npython_version=%s\n' "$BB_HOST_PYTHON_PIN" > "$info" ;;
+    expression) printf 'uv_version=%s\npython_version=$(touch "$HOME/eval")\n' "$BB_HOST_UV_PIN" > "$info" ;;
+  esac
+  if bb_test_host_fixture "$out/standalone/check_host_env.sh" check > "$out/bad" 2>&1; then fail "accepted $invalid version metadata"; fi
+  grep -q '版本记录' "$out/bad" || fail "missed $invalid version metadata"
+  [[ ! -e "$out/home/eval" && ! -e "$out/private-prefix" ]] || fail 'executed metadata or modified prefix'
+done
 tools="$out/private-prefix/runtime/uv"
 mkdir -p "$out/foreign" "$out/home/.local/bin"
 cp "$out/bin/uv" "$out/foreign/uv"
@@ -116,7 +131,7 @@ cp "$out/bin/uv" "$out/home/.local/bin/uv"
 if bb_test_host_fixture "$SRC" check >"$out/report" 2>&1; then fail 'external uv accepted'; fi
 [[ ! -e "$out/home/uv-attempt" && ! -e "$out/private-prefix" ]] || fail 'external uv executed or prefix created'
 mkdir -p "$tools/bin" "$tools/python"
-cp "$out/bin/managed-python" "$tools/python/python-3.14"
+cp "$out/bin/managed-python" "$tools/python/python-managed"
 ln -s "$out/foreign/uv" "$tools/bin/uv"
 if bb_test_host_fixture "$SRC" check >"$out/report" 2>&1; then fail 'foreign uv symlink'; fi
 [[ ! -e "$out/home/uv-attempt" ]] || fail 'executed linked external uv'
@@ -127,7 +142,7 @@ if bb_test_host_fixture "$SRC" check >"$out/report" 2>&1; then fail 'external Py
 rm "$out/home/outside"
 bb_test_host_fixture "$SRC" check >"$out/report" 2>&1 || fail 'portable check'
 grep -q 'all required host checks passed' "$out/report" || fail 'missing summary'
-if grep -Eq 'GPU-fixture|UUID|private-prefix|/bin/uv|/bin/nvcc|python-3.14' "$out/report"; then
+if grep -Eq 'GPU-fixture|UUID|private-prefix|/bin/uv|/bin/nvcc|python-managed' "$out/report"; then
   fail 'host output includes private identifiers or paths'
 fi
 if bb_test_host_fixture "$SRC" install >"$out/obsolete" 2>&1; then
@@ -237,14 +252,14 @@ STUB
 touch "$out/home/python-failure"
 if bb_test_host_fixture "$ROOT/scripts/prepare_runtime_tools.sh" prepare >"$out/failed" 2>&1; then fail 'ignored Python install error'; fi
 grep -Fq "安装 Python $BB_HOST_PYTHON_PIN 失败" "$out/failed" || fail 'missing Python failure'
-[[ -x "$tools/uv" && ! -e "$tools/python/python-3.14" ]] || fail 'unexpected partial tools'
+[[ -x "$tools/uv" && ! -e "$tools/python/python-managed" ]] || fail 'unexpected partial tools'
 mv "$out/home/python-failure" "$out/empty/"
 printf '#!/bin/bash\ntouch "$HOME/network-attempt"\nexit 91\n' > "$out/portable/curl"
 bb_test_host_fixture "$ROOT/scripts/prepare_runtime_tools.sh" prepare >"$out/prepare" 2>&1 || fail 'local tool preparation failed'
 [[ ! -e "$out/home/network-attempt" ]] || fail 'reinstalled matching uv'
-[[ -x "$tools/uv" && -x "$tools/python/python-3.14" && ! -e "$out/foreign/python" ]] || fail 'wrong installation root'
+[[ -x "$tools/uv" && -x "$tools/python/python-managed" && ! -e "$out/foreign/python" ]] || fail 'wrong installation root'
 grep -Fxq "[host-env] 本套 uv $BB_HOST_UV_PIN 使用 $tools/uv" "$out/prepare" || fail 'missing uv identity'
-grep -Fxq "[host-env] 本套 Python $BB_HOST_PYTHON_PIN 使用 $tools/python/python-3.14" "$out/prepare" || fail 'missing Python identity'
+grep -Fxq "[host-env] 本套 Python $BB_HOST_PYTHON_PIN 使用 $tools/python/python-managed" "$out/prepare" || fail 'missing Python identity'
 bb_test_host_fixture "$SRC" check >"$out/after" 2>&1 || fail 'local uv not reused'
 bb_test_host_fixture -c '
   source "$1"
@@ -259,6 +274,7 @@ bb_test_suite_tools() (
   local script="$pkg/scripts/prepare_runtime_$suite.sh" conf="$prefix/conf/$suite.env"
   mkdir -p "$pkg/scripts" "$pkg/src/$suite" "$pkg/deps" "$pkg/conf" "$prefix/conf" "$prefix/bin"
   cp "$ROOT/scripts/"{check_host_env,prepare_runtime_tools,runtime_env}.sh "$pkg/scripts/"
+  cp "$ROOT/bb_build/gen_runtime_versions.env" "$pkg/BUILD_INFO.txt"
   cp "$ROOT/scripts/suites/$suite/prepare_runtime_$suite.sh" "$script"
   cp "$ROOT/bb_suites/$suite/$suite.env" "$pkg/conf/"
   touch "$pkg/src/$suite/setup.py" "$pkg/deps/$suite.txt"
@@ -279,7 +295,7 @@ CONF
   if bb_test_host_fixture -c "$prepare" _ "$script" "$pkg/outside" > "$pkg/rejected" 2>&1; then fail "$suite accepted external Python"; fi
   grep -q '未绑定本套托管的 Python' "$pkg/rejected" || fail "$suite missed external Python after venv creation"
   rm "$out/home/foreign-venv"
-  printf '#!/bin/bash\necho "Python 3.14.0"\n' > "$tools/python/old"
+  printf '#!/bin/bash\necho "Python %s"\n' "$stale_python" > "$tools/python/old"
   chmod +x "$tools/python/old"
   mkdir -p "$prefix/venv/bin"
   ln -s "$tools/python/old" "$prefix/venv/bin/python"
@@ -318,7 +334,7 @@ printf '#!/bin/bash\necho "uv 0.0.0"\n' > "$tools/uv"
 if bb_test_host_fixture "$SRC" check >"$out/version" 2>&1; then fail 'accepted stale uv'; fi
 grep -Fq "本包要求 $BB_HOST_UV_PIN" "$out/version" || fail 'missing uv version mismatch'
 cp "$out/bin/uv" "$tools/uv"
-printf '#!/bin/bash\necho "Python 3.14.0"\n' > "$tools/python/python-3.14"
+printf '#!/bin/bash\necho "Python %s"\n' "$stale_python" > "$tools/python/python-managed"
 if bb_test_host_fixture "$SRC" check >"$out/version" 2>&1; then fail 'accepted wrong Python version'; fi
 printf '#!/bin/bash\necho unknown\n' > "$tools/uv"
 printf '#!/bin/bash\nexit 91\n' > "$out/portable/curl"
@@ -326,7 +342,7 @@ if bb_test_host_fixture "$ROOT/scripts/prepare_runtime_tools.sh" prepare >"$out/
 grep -Fq '安装本套目录内的 uv' "$out/repair" || fail 'no local repair attempt'
 [[ ! -e "$out/home/uv-attempt" ]] || fail 'external uv fallback'
 cp "$out/bin/uv" "$tools/uv"
-cp "$out/bin/managed-python" "$tools/python/python-3.14"
+cp "$out/bin/managed-python" "$tools/python/python-managed"
 mv "$tools/cache" "$out/empty/cache"
 ln -s "$out/foreign" "$tools/cache"
 if bb_test_host_fixture "$ROOT/scripts/prepare_runtime_tools.sh" prepare >"$out/redirect" 2>&1; then fail 'foreign cache symlink'; fi
@@ -348,6 +364,7 @@ common_binds=(
   --bind "${out}/etc" /etc
   --bind "${out}" /tmp/out
   --ro-bind "${SRC}" /opt/check_host_env.sh
+  --ro-bind "$ROOT/bb_build/gen_runtime_versions.env" /opt/BUILD_INFO.txt
   --bind "${out}/hidden" /usr/bin/nvidia-smi
   --uid 1000 --gid 1000
   --setenv HOME /tmp/out/home

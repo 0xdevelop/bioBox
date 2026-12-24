@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -41,17 +42,69 @@ func runtimeBuildInfoValue(release, name string) (string, bool, error) {
 		return "", false, err
 	}
 	defer file.Close()
+	var result string
+	var found bool
 	scanner := bufio.NewScanner(file)
 	for scanner.Scan() {
 		key, value, ok := strings.Cut(strings.TrimSpace(scanner.Text()), "=")
 		if ok && strings.TrimSpace(key) == name {
-			return strings.TrimSpace(value), true, nil
+			if found {
+				return "", false, fmt.Errorf("%w: duplicate %s in BUILD_INFO.txt", ErrUnsupported, name)
+			}
+			result, found = strings.TrimSpace(value), true
 		}
 	}
 	if err := scanner.Err(); err != nil {
 		return "", false, err
 	}
-	return "", false, nil
+	return result, found, nil
+}
+
+var runtimePythonVersionRE = regexp.MustCompile(`^(3\.(?:0|[1-9][0-9]*))\.(?:0|[1-9][0-9]*)$`)
+var runtimePythonDirRE = regexp.MustCompile(`^python3\.(?:0|[1-9][0-9]*)$`)
+
+// runtimePythonSite 只读目标版本目录。旧安装无版本记录时只接受唯一的 Python 库目录。
+func runtimePythonSite(release string) (string, error) {
+	version, found, err := runtimeBuildInfoValue(release, "python_version")
+	if err != nil {
+		return "", err
+	}
+	lib := filepath.Join(release, "venv", "lib")
+	var dir string
+	if found {
+		parts := runtimePythonVersionRE.FindStringSubmatch(version)
+		if parts == nil {
+			return "", fmt.Errorf("%w: invalid python_version in BUILD_INFO.txt", ErrUnsupported)
+		}
+		dir = "python" + parts[1]
+	} else {
+		if _, recorded, err := runtimeBuildInfoValue(release, "uv_version"); err != nil {
+			return "", err
+		} else if recorded {
+			return "", fmt.Errorf("%w: missing python_version in BUILD_INFO.txt", ErrUnsupported)
+		}
+		entries, err := os.ReadDir(lib)
+		if err != nil {
+			return "", fmt.Errorf("%w: cannot read Python library directory", ErrUnsupported)
+		}
+		for _, entry := range entries {
+			if !entry.IsDir() || !runtimePythonDirRE.MatchString(entry.Name()) {
+				continue
+			}
+			if dir != "" {
+				return "", fmt.Errorf("%w: multiple Python versions without python_version", ErrUnsupported)
+			}
+			dir = entry.Name()
+		}
+		if dir == "" {
+			return "", fmt.Errorf("%w: Python library directory missing", ErrUnsupported)
+		}
+	}
+	site := filepath.Join(lib, dir, "site-packages")
+	if info, err := os.Stat(site); err != nil || !info.IsDir() {
+		return "", fmt.Errorf("%w: %s/site-packages missing", ErrUnsupported, dir)
+	}
+	return site, nil
 }
 
 func isFullCommitSHA(value string) bool {
@@ -159,7 +212,10 @@ func ValidateInstalled(kind, binary, root string) error {
 			return fmt.Errorf("%w: missing or non-executable runtime entry: %s", ErrUnsupported, entry)
 		}
 	}
-	site := filepath.Join(release, "venv/lib/python3.14/site-packages")
+	site, err := runtimePythonSite(release)
+	if err != nil {
+		return err
+	}
 	source := ""
 	if kind == "pxdesign" {
 		source, err = pxdesignSourceRoot(release)

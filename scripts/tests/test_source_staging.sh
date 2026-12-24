@@ -81,7 +81,7 @@ bb_test_source_reject() {
   cp "$ROOT"/{go.mod,go.sum} "$WORK/consumer/"
   cp "$ROOT"/scripts/{repo_src_defaults.sh,gen_pre_build_config.go,update_upstreams.sh} "$WORK/consumer/scripts/"
   cp "$ROOT"/bb_build/{pre_build_config_template,gen_pre_build_config_linux_amd64,gen_pre_build_config_linux_arm64}.yaml "$WORK/consumer/bb_build/"
-  cp "$ROOT/bb_build/config.go" "$WORK/consumer/bb_build/"
+  cp "$ROOT"/bb_build/{config.go,gen_runtime_versions.env} "$WORK/consumer/bb_build/"
   # 现场可固定为任意标签或 SHA。临时仓库使用自己的版本候选。
   sed -E 's/^( +source_ref:).*/\1 latest/' "$ROOT/bb_build/pre_build_config_template.yaml" > "$WORK/consumer/bb_build/pre_build_config_template.yaml"
   ROOT="$WORK/consumer"
@@ -137,6 +137,7 @@ bb_test_source_reject() {
   grep -Fq '[upstreams] source suite=protenix' "$WORK/preview" || die 'dry run must identify the Protenix source'
   grep -Fq '[upstreams] review-path suite=protenix path=runner/inference.py status=unverified' "$WORK/preview" || die 'dry run must report unverified source review paths'
   grep -Fq '[upstreams] generated-config path=gen_pre_build_config_linux_amd64.yaml status=' "$WORK/preview" || die 'dry run must report generated config status'
+  grep -Fq '[upstreams] generated-config path=gen_runtime_versions.env status=' "$WORK/preview" || die 'dry run must report runtime tool versions'
   grep -Fq '[upstreams] resource-material path=bb_config/default_resources.go' "$WORK/preview" || die 'dry run must report bioBox resource materials'
   git diff --quiet HEAD -- build_srcs bb_build || die 'dry run changed consumer'
   bb_test_pins nonexistent-tag
@@ -157,4 +158,25 @@ bb_test_source_reject() {
   if bb_source_stage_examples "$WORK/drift" "$rev" local 2>"$WORK/drift.log"; then die 'accepted uncommitted gitlink'; fi
   grep -q 'differs from gitlink' "$WORK/drift.log"
   echo 'PASS upstream sync: latest, annotated tag, SHA, offline index, drift and user files'
+
+  # 仅在临时仓库模拟跨系列升级，两个架构都必须由同一个模板生成并导出。
+  template=bb_build/pre_build_config_template.yaml
+  sed -E 's/^(  uv_version:).*/\1 "0.99.97"/; s/^(  python_version:).*/\1 "3.99.98"/' "$template" > "$WORK/next"
+  cp "$WORK/next" "$template"
+  for arch in amd64 arm64; do
+    cfg="bb_build/gen_pre_build_config_linux_$arch.yaml"
+    if go run scripts/gen_pre_build_config.go -export "$cfg" > "$WORK/stale" 2>&1; then die "accepted stale $arch"; fi
+    grep -Fq "$cfg" "$WORK/stale" || die "missing drift error for $arch"
+    if [[ "$arch" == arm64 ]] && grep -Fq 'gen_runtime_versions.env' "$WORK/stale"; then die 'incorrectly reported current tool versions'; fi
+    go run scripts/gen_pre_build_config.go -target "linux_$arch" >/dev/null
+    go run scripts/gen_pre_build_config.go -export "$cfg" > "$WORK/export"
+    source "$WORK/export"
+    [[ "$BB_HOST_UV_PIN" == 0.99.97 && "$BB_HOST_PYTHON_PIN" == 3.99.98 && "$HOST_PYTHON_ANCHOR" == 3.99 ]] || die "tool pins for $arch"
+    [[ "$PRODUCT_PROTENIX_PRODUCT_PYTHON" == 3.99 && "$PRODUCT_PXDESIGN_PRODUCT_PYTHON" == 3.99 ]] || die "product Python for $arch"
+  done
+  echo 'uv_version=latest' >> bb_build/gen_runtime_versions.env
+  if go run scripts/gen_pre_build_config.go -validate "$cfg" > "$WORK/stale" 2>&1; then die 'accepted edited runtime tool versions'; fi
+  grep -Fq 'gen_runtime_versions.env 的工具版本与模板不符' "$WORK/stale" || die 'missing drift error for host checks'
+  if grep -Fq "$cfg" "$WORK/stale"; then die 'incorrectly reported current target'; fi
+  echo 'PASS tool pins: template upgrade, both architectures, both products and stale outputs'
 )

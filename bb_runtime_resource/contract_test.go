@@ -105,6 +105,48 @@ func TestResourceInstalledRejectsMissingCommand(t *testing.T) {
 	}
 }
 
+func TestRuntimePythonSite(t *testing.T) {
+	for _, tc := range []struct {
+		name, info, want string
+		multiple         bool
+	}{
+		{"legacy", "", "python3.91", false},
+		{"old-record", "version=old\n", "python3.91", false},
+		{"ambiguous", "version=old\n", "", true},
+		{"selected", "python_version=3.92.7\n", "python3.92", true},
+		{"missing-series", "python_version=3.92.7\n", "", false},
+		{"invalid", "python_version=3.91\n", "", false},
+		{"incomplete", "uv_version=0.99.97\n", "", false},
+		{"duplicate", "python_version=3.91.1\npython_version=3.91.1\n", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			release := t.TempDir()
+			site := func(dir string) string { return filepath.Join(release, "venv", "lib", dir, "site-packages") }
+			if err := os.MkdirAll(site("python3.91"), 0755); err != nil {
+				t.Fatal(err)
+			}
+			if tc.multiple {
+				if err := os.MkdirAll(site("python3.92"), 0755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.info != "" {
+				if err := os.WriteFile(filepath.Join(release, "BUILD_INFO.txt"), []byte(tc.info), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := runtimePythonSite(release)
+			if tc.want == "" {
+				if !errors.Is(err, ErrUnsupported) {
+					t.Fatalf("expected unsupported installation, got %q %v", got, err)
+				}
+			} else if err != nil || got != site(tc.want) {
+				t.Fatalf("want %s, got %q %v", site(tc.want), got, err)
+			}
+		})
+	}
+}
+
 func TestPXDesignSourceRootFollowsInstalledBuildInfo(t *testing.T) {
 	release := t.TempDir()
 	newSHA := strings.Repeat("a", 40)

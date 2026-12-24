@@ -74,7 +74,7 @@ notes_file="${bundle}/${NOTES_NAME}"
   echo
   echo "一、自动更新（按 ${LIST_NAME}）"
   echo "- 服务二进制 ${APP_NAME}：必定更新。"
-  echo "- BUILD_INFO.txt 记录主程序版本、主程序摘要、运行时名单和各套件的资源检查项。"
+  echo "- BUILD_INFO.txt 记录主程序版本、主程序摘要、uv 和 Python 的精确版本、运行时名单和各套件的资源检查项。"
   echo "- 主程序或清单校验失败时，请把同一份新版整合包完整解压到空目录，指定原安装前缀重试。"
   echo "- ${APP_NAME}.service 是用户级单元模板。默认安装用原名，新自定义前缀按完整路径区分单元，旧安装沿用归属匹配的原单元。用菜单 5 核对实际路径。"
   echo "- 配置不同的监听端口后再并行运行。升级不改 linger。uv、托管 Python 与缓存限定在本套 runtime/uv/。"

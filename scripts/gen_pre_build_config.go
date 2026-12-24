@@ -26,8 +26,7 @@ func main() {
 		fail(err.Error())
 	}
 
-	switch {
-	case *sdks:
+	if *sdks {
 		items, err := bb_build.LoadBuildSDKs()
 		if err != nil {
 			fail(err.Error())
@@ -35,23 +34,26 @@ func main() {
 		for _, sdk := range items {
 			fmt.Printf("%s\t%s\n", sdk.Name, sdk.Prefix)
 		}
+		return
+	}
+	template, err := bb_build.LoadBuildConfig(bb_build.BuildTemplate, false)
+	if err != nil {
+		fail(err.Error())
+	}
+	switch {
 	case *sources:
-		cfg, err := bb_build.LoadBuildConfig(filepath.Join(root, bb_build.BuildTemplate), false)
-		if err != nil {
-			fail(err.Error())
-		}
-		for _, p := range cfg.Products {
+		for _, p := range template.Products {
 			fmt.Printf("%s\t%s\t%s\n", p.Name, p.SrcPath, p.SourceRef)
 		}
 	case *validatePath != "":
-		cfg, err := bb_build.LoadBuildConfig(filepath.Join(root, *validatePath), true)
+		cfg, err := template.LoadBuildTarget(*validatePath)
 		if err != nil {
 			fail(err.Error())
 		}
 		fmt.Printf("[gen_pre_build_config] ok validate %s (%s/%s, %d products)\n",
 			*validatePath, cfg.Target.Goos, cfg.Target.Goarch, len(cfg.Products))
 	case *exportPath != "":
-		cfg, err := bb_build.LoadBuildConfig(filepath.Join(root, *exportPath), true)
+		cfg, err := template.LoadBuildTarget(*exportPath)
 		if err != nil {
 			fail(err.Error())
 		}
@@ -68,7 +70,11 @@ func main() {
 		if err := generateFromTemplate(root, goos, goarch, outPath); err != nil {
 			fail(err.Error())
 		}
-		if _, err := bb_build.LoadBuildConfig(outPath, true); err != nil {
+		cfg, err := bb_build.LoadBuildConfig(outPath, true)
+		if err != nil {
+			fail(err.Error())
+		}
+		if err := os.WriteFile(filepath.Join(filepath.Dir(outPath), bb_build.BuildToolVersionsFile), []byte(cfg.BuildToolVersions()), 0644); err != nil {
 			fail(err.Error())
 		}
 		fmt.Printf("[gen_pre_build_config] wrote %s (%s/%s)\n", outName, goos, goarch)
@@ -126,6 +132,8 @@ func printExport(cfg *bb_build.BuildConfig) {
 	fmt.Printf("GOARCH_TARGET='%s'\n", escape(cfg.Target.Goarch))
 	fmt.Printf("ENV_STRATEGY='%s'\n", escape(cfg.EnvStrategy))
 	fmt.Printf("HOST_CUDA='%s'\n", escape(cfg.HostCapability.CUDA))
+	fmt.Printf("BB_HOST_UV_PIN='%s'\n", escape(cfg.HostCapability.UVVersion))
+	fmt.Printf("BB_HOST_PYTHON_PIN='%s'\n", escape(cfg.HostCapability.PythonVersion))
 	fmt.Printf("HOST_PYTHON_ANCHOR='%s'\n", escape(cfg.HostCapability.PythonHostAnchor))
 	fmt.Printf("HOST_NODE_LTS='%s'\n", escape(cfg.HostCapability.NodeLTS))
 	fmt.Printf("PRODUCT_PYTHON_MIN='%s'\n", escape(cfg.HostCapability.ProductPythonMin))

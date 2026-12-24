@@ -23,7 +23,7 @@
 `check_host_env.sh` 无参数或传 `check` 时只读，输出脱敏的检查结果。检测到缺项时返回非零状态，旧参数 `install` 会被拒绝。`prepare_runtime_tools.sh` 是开发准备和交付安装共用的内部脚本，在整合包中与 `install_bioBox.sh` 同级，在各套件包中位于 `scripts/` 下。
 
 - **驱动或 CUDA 检查失败时，先处理宿主环境。** 安装流程在准备用户工具前停止。即使 `nvcc --version` 显示 CUDA 13.x，也要单独确认 `nvidia-smi -L` 能列出 GPU。若该命令[返回 9](https://docs.nvidia.com/deploy/nvidia-smi/index.html)，驱动未加载。可用 `modinfo -k "$(uname -r)" nvidia` 核对当前内核的模块。查到模块只能说明模块存在。
-- **本套 uv 或 Python 缺失、版本不符时，可继续运行安装脚本。** 单独检查仍返回非零。安装和更新按随包 `check_host_env.sh` 顶部的 `BB_HOST_UV_PIN`、`BB_HOST_PYTHON_PIN` 选择精确版本。只复用本套目录内符合要求的工具，其他项目或全局安装的同名工具不参与选择。
+- **本套 uv 或 Python 缺失、版本不符时，可继续运行安装脚本。** 单独检查仍返回非零。安装和更新按包内 `BUILD_INFO.txt` 的 `uv_version`、`python_version` 选择精确版本。版本记录缺失、重复或格式错误时会停止，请检查下载包是否完整。版本维护见[构建手册](build.md#uv-和-python-版本)。只复用本套目录内符合要求的工具，其他项目或全局安装的同名工具不参与选择。
 - 安装器按 [Astral 的指定版本入口](https://docs.astral.sh/uv/getting-started/installation/) 准备 uv，按 [Python 补丁版本](https://docs.astral.sh/uv/concepts/python-versions/) 查找和安装解释器。每次补装后都复核实际版本。若中途失败，重新执行原操作，已经符合要求的工具会复用。版本固定只覆盖这两项工具，网络可用性和所有间接依赖的版本仍需单独验证。
 
 ### 宿主更新渠道
@@ -38,7 +38,7 @@
 
 公开 Release 不附带独立 `protenix_*` / `pxdesign_*` zip；若使用内部打出的单产品包，解压后在包目录执行安装脚本。
 
-系统需要 NVIDIA 驱动和 CUDA 13 工具链（`nvidia-smi`、`nvcc`，默认 `CUDA_HOME=/usr/local/cuda-13.0`）。[uv](https://docs.astral.sh/uv/getting-started/installation/) 和 Python 3.14 按上述用户工具规则处理。安装软件依赖需要网络，模型资源默认关闭自动下载。
+系统需要 NVIDIA 驱动和 CUDA 13 工具链（`nvidia-smi`、`nvcc`，默认 `CUDA_HOME=/usr/local/cuda-13.0`）。[uv](https://docs.astral.sh/uv/getting-started/installation/) 和 Python 按上述用户工具规则处理。安装软件依赖需要网络，模型资源默认关闭自动下载。
 
 ```bash
 unzip protenix_linux_arm64_release_v*.zip && cd protenix

@@ -6,6 +6,8 @@ Protenix 与 PXDesign 的依赖、包装入口和安装脚本在 `bb_suites/`。
 
 `protenix` 按主仓 gitlink 固定的 `bytedance/Protenix` 提交打包，版本选择见[上游版本选择](build.md#上游版本选择)。`pxdesign` 链依赖官方钉死的 Protenix v0.5.0+pxd。两者始终是独立 venv。独立模式各自安装；同机整合安装放在安装前缀的 `runtime/` 下（默认 `$INSTALL_HOME/.bioBox/runtime/`）。这不是两条命令必须在同一台机器上的配置约束。
 
+两套件使用同一份 [uv 和 Python 版本声明](build.md#uv-和-python-版本)，各自保留独立的虚拟环境。检查已安装的代码时，按该版本目录内 `BUILD_INFO.txt` 的 `python_version` 定位 `venv/lib/python<主版本>.<次版本>/site-packages`。旧安装没有版本记录时，只接受一个明确的 Python 3 库目录。回退后按回退目标的记录检查。
+
 ## 包装入口
 
 准备脚本和启动入口共用 `scripts/runtime_env.sh` 读取配置。安装时将它随入口放到套件的 `bin/` 下。更新保留原有 `.env` 文件。配置每行写一个 `KEY=value`，可加 `export` 前缀。带空格的值用单引号或双引号包住，注释单独成行。变量展开、命令替换和其他 Shell 表达式会中止当前步骤并提示行号。
