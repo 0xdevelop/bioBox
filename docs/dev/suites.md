@@ -29,6 +29,18 @@ Protenix 与 PXDesign 的依赖、包装入口和安装脚本在 `bb_suites/`。
 - 整合包的 `install_bioBox.sh` 按 `BUILD_INFO.txt` 选择套件，通过 `runtime/<suite>/install_<suite>.sh` 管理各自的运行环境。安装与更新读取解压包清单，状态查询与运行时回退读取已安装清单。
 - 内部准备脚本在仓库中为 `scripts/suites/<suite>/prepare_runtime_<suite>.sh`，打包后位于各套件的 `scripts/` 目录。`check_host_env.sh` 只做宿主检查，`prepare_runtime_tools.sh` 按需准备用户工具，并统一记录各套件的步骤和依赖下载进度。独立安装和整合更新共用 `install_common.sh` 的运行环境准备与切换逻辑。详见[安装进度与停服时机](install.md#安装进度与停服时机)。
 
+### 检查整合安装的套件隔离
+
+在 Linux 上完成安装或更新后，用安装用户在源码仓根目录执行以下只读检查。自定义安装目录时传入对应的绝对路径。检查复用安装目录锁，若有其他维护操作占用，请等它完成后再检查。
+
+```bash
+bash scripts/tests/check_install_update_restore.sh --installed-prefix "$HOME/.bioBox"
+```
+
+脚本按已安装清单检查至少两个套件的 `current` 版本，核对托管 Python 的真实路径、uv 和缓存归属，拒绝损坏或越出本版本的符号链接。按设备号和 inode 统计可写文件，跨套件共享数 `shared_between_suites` 和虚拟环境与工具目录之间的共享数 `linked_venv_tools` 都应为 0。允许同一缓存内部使用硬链接。检查不运行套件程序，不读业务数据，也不切换版本。保留历史共享工具的旧版本不能据此认定已隔离。
+
+`bash scripts/tests/check_install_update_restore.sh --environment-only` 用临时目录验证安装、更新失败恢复和回退。Linux 还会模拟跨套件硬链接、依赖与缓存硬链接及越界符号链接。该模式不检查实际安装。
+
 ## 资源准备入口
 
 整合包的安装报告使用安装目录中的 `bioBox` 查询状态。`status`、`prepare` 通过 `bb_resource.RunCLI` 使用 Go 控制器，`verify` 还会核对运行时版本和绑定。管理 API 的 `resource.status` 和异步 `resource.prepare` 直接调用同一个控制器。实际传输由 bioBox 的 Go 代码处理，没有执行 `bytedance/Protenix` 或 `bytedance/PXDesign` 仓库的下载脚本。

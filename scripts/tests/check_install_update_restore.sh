@@ -3,6 +3,62 @@
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$repo"
+
+# 只读核对整合安装的当前版本。不启动服务，不执行安装目录中的程序。
+bb_test_installed_isolation() (
+  local APP release tools
+  [[ $(uname -s) == Linux && $1 == /* && -d "$1" ]] || { echo '请在 Linux 上指定安装目录的绝对路径。' >&2; exit 1; }
+  source "$repo/example_files/install_bioBox.sh"
+  source "$repo/scripts/check_host_env.sh"
+  APP_DIR=$(realpath -e -- "$1") || exit 1
+  RUNTIME_DIR="$APP_DIR/runtime"
+  [[ -f "$APP_DIR/BUILD_INFO.txt" ]] || { echo '缺少整合安装清单。' >&2; exit 1; }
+  bb_install_lock || exit 1
+  bb_install_load_runtimes installed || exit 1
+  [[ ${#RUNTIME_APPS[@]} -ge 2 ]] || { echo '跨套件验收至少需要两个套件。' >&2; exit 1; }
+  bb_install_runtime_dirs_ok "${RUNTIME_APPS[@]}" || exit 1
+  for APP in "${RUNTIME_APPS[@]}"; do
+    printf -v "${APP^^}_PREFIX" %s "$RUNTIME_DIR/$APP" || exit 1
+    source "$repo/scripts/install_common.sh"
+    bb_runtime_verify_current || exit 1
+    release=$(realpath -e -- "$PREFIX/current") || exit 1
+    tools="$release/runtime/uv"
+    [[ -f "$release/BUILD_INFO.txt" && ! -L "$release/BUILD_INFO.txt" &&
+       $(sed -n '/^uv_scope=/p' "$release/BUILD_INFO.txt") == uv_scope=release &&
+       -d "$tools/cache" && -O "$tools/cache" && -w "$tools/cache" &&
+       ( -f "$tools/uv" && -x "$tools/uv" || -f "$tools/bin/uv" && -x "$tools/bin/uv" ) ]] ||
+      { echo "$APP 缺少版本私有工具或缓存。" >&2; exit 1; }
+    bb_host_check_venv "$release" "$release/venv" || exit 1
+    # 按完整路径检查符号链接，硬链接按设备号和 inode 判定，允许 uv 缓存内部复用。
+    find "$release/venv" "$tools" -type l -print0 | xargs -0 -r realpath -ez -- |
+      LC_ALL=C awk -v RS='\0' -v root="$release/" 'index($0, root) != 1 {bad=1} END {exit bad}' ||
+      { echo "$APP 存在损坏或越出本版本的链接。" >&2; exit 1; }
+    find "$release/venv" -type f -writable -printf "$APP venv %D:%i %n\n" || exit 1
+    find "$tools" -type f -writable -printf "$APP tools %D:%i %n\n" || exit 1
+    [[ "$PREFIX/current" -ef "$release" ]] || { echo "$APP 检查期间版本已切换。" >&2; exit 1; }
+  done | LC_ALL=C awk -v expected="${#RUNTIME_APPS[@]}" '
+    { files[$1]++; areas[$1,$2]++ }
+    $4 > 1 {
+      if ($3 in suite) {
+        if (suite[$3] != $1) shared[$3] = 1
+        if (area[$3] != $2) linked[$3] = 1
+      } else { suite[$3] = $1; area[$3] = $2 }
+    }
+    END {
+      if (length(areas) != 2 * expected) { print "套件可写文件检查不完整。" > "/dev/stderr"; exit 1 }
+      for (app in files) print app, "writable_files=" files[app]
+      print "shared_between_suites=" length(shared), "linked_venv_tools=" length(linked)
+      if (length(shared) || length(linked)) exit 1
+    }' || exit 1
+  echo "PASS installed runtime isolation"
+)
+
+if [[ ${1:-} == --installed-prefix ]]; then
+  [[ $# == 2 ]] || { echo "usage: $0 --installed-prefix /path/to/installation" >&2; exit 2; }
+  bb_test_installed_isolation "$2"
+  exit 0
+fi
+
 mkdir -p "$repo/tmp"
 out="${TEST_OUT:-$(mktemp -d "$repo/tmp/install-update-restore.XXXXXX")}"
 mkdir -p "$out"
@@ -659,7 +715,7 @@ ENVSTUB
   fi
 
   # 旧版仅写过配置和标记，没有 current 的实例需要在更新时首次安装套件。
-  PREFIX="$out/environment-$suite/legacy/runtime/$suite"
+  PREFIX="$out/environment-legacy/runtime/$suite"
   MARKER="$PREFIX/.installed_by"
   export BIOBOX_PREFIX="${PREFIX%/runtime/*}"
   mkdir -p "$PREFIX/conf"
@@ -671,8 +727,33 @@ ENVSTUB
   [[ $(current_of "$PREFIX/current") == "$target" && "$(<"$PREFIX/conf/$suite.env")" == keep ]] || fail 'lost legacy configuration'
   [[ "$(main --prepare update)" == "$target" ]] || fail 'did not reuse healthy version'
   [[ ! -e "$BIOBOX_PREFIX/runtime/uv" ]] || fail "$suite created shared tools"
+  mkdir -p "$PREFIX/current/runtime/uv/cache"
 )
 for suite in protenix pxdesign reader; do bb_test_runtime_environment "$suite"; done
+
+# 复用上面三个已升级的夹具，验证跨套件和同套件缓存的两种串用。
+bb_test_isolation_fixture() (
+  local root="$out/environment-legacy" first last log="$out/isolation.log"
+  first="$root/runtime/protenix/current"
+  last="$root/runtime/reader/current"
+  printf '%s\n' 'runtimes=protenix pxdesign reader' check_set.protenix= check_set.pxdesign= check_set.reader= > "$root/BUILD_INFO.txt"
+  bb_test_installed_isolation "$root"
+  if ( flock -n 8 && bb_test_installed_isolation "$root" ) 8< "$root" >"$log" 2>&1; then fail 'checked during update'; fi
+  grep -q '无法锁定安装目录' "$log" || fail 'missed concurrent update'
+  ln "$first/venv/fixture-version" "$last/venv/other name"
+  if bb_test_installed_isolation "$root" >"$log" 2>&1; then fail 'shared writable file accepted'; fi
+  grep -q '^shared_between_suites=1 ' "$log" || fail 'shared inode not reported'
+  rm "$last/venv/other name"
+  ln "$first/venv/fixture-version" "$first/runtime/uv/cache/file"
+  if bb_test_installed_isolation "$root" >"$log" 2>&1; then fail 'writable dependency linked to cache'; fi
+  grep -q 'linked_venv_tools=1$' "$log" || fail 'cache hard link not reported'
+  rm "$first/runtime/uv/cache/file"
+  ln -s "$first/runtime/uv/cache" "$last/venv/foreign"
+  if bb_test_installed_isolation "$root" >"$log" 2>&1; then fail 'foreign symlink accepted'; fi
+  grep -q '越出本版本' "$log" || fail 'foreign symlink not reported'
+  rm "$last/venv/foreign"
+)
+if [[ $(uname -s) == Linux ]]; then bb_test_isolation_fixture; fi
 
 # 从夹具加载原安装函数，服务管理只记录调用。覆盖 macOS 也能独立复核的清单边界。
 bb_test_install_inventory() (
