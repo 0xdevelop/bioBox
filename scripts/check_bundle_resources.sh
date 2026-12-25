@@ -12,14 +12,13 @@ trap 'rm -rf "$stage"' EXIT
 unzip -q "$archive" -d "$stage"
 root="$(cd "$stage/bioBox" && pwd)"
 [[ -f "$root/example_datas/README.md" ]] || { echo 'bundle missing example_datas' >&2; exit 1; }
-for script in bioBox check_host_env.sh prepare_runtime_tools.sh install_bioBox.sh example_datas/bbcall.sh; do
+for script in bioBox check_host_env.sh install_bioBox.sh example_datas/bbcall.sh; do
     [[ -x "$root/$script" ]] || { echo "bundle missing executable $script" >&2; exit 1; }
 done
 # 用已核对的包内安装脚本检查实际交付清单。加载函数不进入安装菜单。
 cmp example_files/install_bioBox.sh "$root/install_bioBox.sh"
-for script in check_host_env.sh prepare_runtime_tools.sh; do
-    cmp "scripts/$script" "$root/$script"
-done
+cmp scripts/check_host_env.sh "$root/check_host_env.sh"
+[[ ! -e "$root/prepare_runtime_tools.sh" ]] || { echo 'unexpected shared tool installer' >&2; exit 1; }
 source "$root/install_bioBox.sh"
 bb_install_check_package
 [[ -n "$BB_INSTALL_UNIT_BINARY_SHA256" ]] || { echo 'bundle missing user_unit_by_prefix_binary_sha256' >&2; exit 1; }
@@ -54,7 +53,7 @@ for suite in "${RUNTIME_APPS[@]}"; do
         [[ -x "$root/runtime/$suite/scripts/$script" ]] || { echo "bundle missing $suite script $script" >&2; exit 1; }
     done
     for script in check_host_env.sh prepare_runtime_tools.sh; do
-        cmp "$root/$script" "$root/runtime/$suite/scripts/$script"
+        cmp "scripts/$script" "$root/runtime/$suite/scripts/$script"
     done
     cmp scripts/install_common.sh "$root/runtime/$suite/scripts/install_common.sh"
     cmp "scripts/suites/$suite/prepare_runtime_$suite.sh" "$root/runtime/$suite/scripts/prepare_runtime_$suite.sh"

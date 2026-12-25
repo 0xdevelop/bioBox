@@ -55,7 +55,7 @@ git submodule update --init --recursive
 
 只在 [预构建模板](../../bb_build/pre_build_config_template.yaml) 顶部填写 `host_capability.uv_version` 和 `host_capability.python_version`。两项都要写到补丁号。执行 `bash scripts/gen_pre_build_config.sh all`，再按下节刷新依赖清单。核对并一并提交模板、两份架构 YAML、`bb_build/gen_runtime_versions.env` 和清单的实际改动。更新这两个版本无须同步子模块。
 
-生成器从 Python 精确版本推导主次版本，供各套件使用。源码目录的宿主检查读取生成的两行版本记录。配置导出和发版前检查都会核对生成结果。打包时把精确版本写入整合包和每个套件的 `BUILD_INFO.txt`，安装端只读本包记录。构建阶段不安装这两项工具。
+生成器从 Python 精确版本推导主次版本，供各套件使用。源码目录的宿主检查读取生成的两行版本记录。配置导出和发版前检查都会核对生成结果。打包时把精确版本写入整合包和每个套件的 `BUILD_INFO.txt`，安装端只读本包记录。各套件的 `BUILD_INFO.txt` 另记 `uv_scope=release`，用于区分旧整合包的共享工具布局。构建阶段不安装这两项工具。
 
 升级后仍需分别验证两个架构的工具可用性、各套件依赖和旧环境回退。可先用 `bash scripts/tests/test_source_staging.sh` 验证生成与导出，用 `bash scripts/tests/check_host_env.sh --portable` 验证工具选择。两项都使用本地测试数据。
 
@@ -117,7 +117,7 @@ PXDesign 自身环境对 Protenix 库的版本约束归 PXDesign。它与整合�
   - {name: reporter, bundle_requires: [reader]}
 ```
 
-列表按打包顺序排列，前置项必须已声明。配置加载时拒绝缺项、自依赖和循环依赖。套件不能命名为 `uv`、`biobox`，也不能以 `bb_sdk_` 开头，避免与共享工具目录、主程序前缀和 SDK 冲突。省略的路径按 [构建配置](../../bb_build/config.go) 中的既有目录约定展开，`source_ref` 缺省为 `latest`，实际打包仍用主仓 gitlink。`patches` 只取本套件目录中列出的补丁。
+列表按打包顺序排列，前置项必须已声明。配置加载时拒绝缺项、自依赖和循环依赖。套件不能命名为 `uv`、`biobox`，也不能以 `bb_sdk_` 开头，避免与旧整合包保留的工具目录、主程序前缀和 SDK 冲突。省略的路径按 [构建配置](../../bb_build/config.go) 中的既有目录约定展开，`source_ref` 缺省为 `latest`，实际打包仍用主仓 gitlink。`patches` 只取本套件目录中列出的补丁。
 
 需要资源检查的套件用 `check_set` 指定已实现的集合 ID，格式为 `<套件名>.<非空后缀>`。打包时将套件顺序写入整合包 `BUILD_INFO.txt` 的 `runtimes`，每个套件各有一行 `check_set.<套件名>=<集合 ID>`。省略 `check_set` 时保留等号并留空，安装时只检查该套件的运行环境。`UPDATE_LIST.txt` 必须且只能列一次 `BUILD_INFO.txt`。安装和更新沿用这份清单，无需另改安装菜单里的套件名单。
 

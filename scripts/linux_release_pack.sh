@@ -112,6 +112,7 @@ goos=${GOOS_TARGET}
 goarch=${GOARCH_TARGET}
 uv_version=${BB_HOST_UV_PIN}
 python_version=${BB_HOST_PYTHON_PIN}
+uv_scope=release
 dependency_lock_sha256=${!lock_var}
 source_ref=${!ref_var}
 src_sha=${src_sha}
@@ -151,15 +152,15 @@ bb_pack_service() {
   local f product up sub_var subdir set_var
   for f in "${ROOT}/example_files/${BB_BUILD_NAME}.service" \
            "${ROOT}/example_files/install_${BB_BUILD_NAME}.sh" \
-           "${ROOT}/scripts/check_host_env.sh" "${ROOT}/scripts/prepare_runtime_tools.sh"; do
+           "${ROOT}/scripts/check_host_env.sh"; do
     [[ -f "${f}" ]] || { echo "${TAG} missing ${f}" >&2; exit 1; }
   done
   [[ -d "${ROOT}/example_test" ]] || { echo "${TAG} missing example_test" >&2; exit 1; }
   bb_pack_build_service "${bundle}/${BB_BUILD_NAME}"
   cp -f "${ROOT}/example_files/${BB_BUILD_NAME}.service" "${bundle}/"
   cp -f "${ROOT}/example_files/install_${BB_BUILD_NAME}.sh" "${bundle}/install_${BB_BUILD_NAME}.sh"
-  cp -f "${ROOT}/scripts/check_host_env.sh" "${ROOT}/scripts/prepare_runtime_tools.sh" "${bundle}/"
-  chmod a+x "${bundle}/install_${BB_BUILD_NAME}.sh" "${bundle}/check_host_env.sh" "${bundle}/prepare_runtime_tools.sh"
+  cp -f "${ROOT}/scripts/check_host_env.sh" "${bundle}/"
+  chmod a+x "${bundle}/install_${BB_BUILD_NAME}.sh" "${bundle}/check_host_env.sh"
   mkdir -p "${bundle}/data" "${bundle}/conf"
   # 不把 config_example.yaml 打进包或装进 conf/config.yaml；首次启动由程序生成。
   cat > "${bundle}/BUILD_INFO.txt" <<SBINFO

@@ -97,7 +97,7 @@ stage_upstream_src() {
 
 source "$SCRIPTS_DIR/prepare_runtime_tools.sh"
 source "$SCRIPTS_DIR/runtime_env.sh"
-bb_runtime_prepare_tools "${BIOBOX_PREFIX:-$PREFIX}" "$VENV"
+bb_runtime_prepare_tools "$PREFIX" "$VENV"
 readonly PREFIX VENV
 
 resolve_src
@@ -125,7 +125,7 @@ echo "${TAG} src_sha=${SRC_SHA}"
 if [[ ! -x "$VENV/bin/python" ]]; then
   bb_runtime_run_step "$TAG" "$LOG_DIR" venv "$UV_BIN" venv --python "$BB_RUNTIME_PYTHON" "$VENV"
 fi
-bb_host_check_venv "${BIOBOX_PREFIX:-$PREFIX}" "$VENV" "$BB_RUNTIME_PYTHON"
+bb_host_check_venv "$PREFIX" "$VENV" "$BB_RUNTIME_PYTHON"
 export VIRTUAL_ENV="${VENV}"
 
 bb_runtime_install_dependencies
@@ -174,7 +174,7 @@ print("jax matmul", float((jnp.ones((256,256)) @ jnp.ones((256,256))).sum()))
 cat "${LOG_DIR}/install_verify_import.log"
 [[ -x "${VENV}/bin/pxdesign" ]] || die "pxdesign console_script missing"
 bb_runtime_run_step "$TAG" "$LOG_DIR" verify_cli "${VENV}/bin/pxdesign" pipeline --help
-bb_host_check_dependencies pxdesign "${BIOBOX_PREFIX:-$PREFIX}" "$VENV/bin/python" "$BB_RUNTIME_LOCK"
+bb_host_check_dependencies pxdesign "$PREFIX" "$VENV/bin/python" "$BB_RUNTIME_LOCK"
 "${UV_BIN}" pip freeze --python "${VENV}/bin/python" > "${PREFIX}/conf/pip-freeze.txt"
 
 

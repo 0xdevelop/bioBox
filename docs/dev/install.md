@@ -20,11 +20,11 @@
 | 独立单产品包根目录 | `./scripts/check_host_env.sh` | `install_protenix.sh` 或 `install_pxdesign.sh` |
 | API 整合包根目录 | `./check_host_env.sh` | `install_bioBox.sh` |
 
-`check_host_env.sh` 无参数或传 `check` 时只读，输出脱敏的检查结果。检测到缺项时返回非零状态，旧参数 `install` 会被拒绝。`prepare_runtime_tools.sh` 是开发准备和交付安装共用的内部脚本，在整合包中与 `install_bioBox.sh` 同级，在各套件包中位于 `scripts/` 下。
+`check_host_env.sh` 无参数或传 `check` 时默认只读检查宿主，缺项返回非零，输出隐藏本机路径，旧参数 `install` 会被拒绝。整合包根目录只提供宿主检查。`prepare_runtime_tools.sh` 随各套件的 `scripts/` 交付，由套件准备脚本调用。
 
 - **驱动或 CUDA 检查失败时，先处理宿主环境。** 安装流程在准备用户工具前停止。即使 `nvcc --version` 显示 CUDA 13.x，也要单独确认 `nvidia-smi -L` 能列出 GPU。若该命令[返回 9](https://docs.nvidia.com/deploy/nvidia-smi/index.html)，驱动未加载。可用 `modinfo -k "$(uname -r)" nvidia` 核对当前内核的模块。查到模块只能说明模块存在。
-- **本套 uv 或 Python 缺失、版本不符时，可继续运行安装脚本。** 单独检查仍返回非零。安装和更新按包内 `BUILD_INFO.txt` 的 `uv_version`、`python_version` 选择精确版本。版本记录缺失、重复或格式错误时会停止，请检查下载包是否完整。版本维护见[构建手册](build.md#uv-和-python-版本)。只复用本套目录内符合要求的工具，其他项目或全局安装的同名工具不参与选择。
-- 安装器按 [Astral 的指定版本入口](https://docs.astral.sh/uv/getting-started/installation/) 准备 uv，按 [Python 补丁版本](https://docs.astral.sh/uv/concepts/python-versions/) 查找和安装解释器。每次补装后都复核实际版本。若中途失败，重新执行原操作，已经符合要求的工具会复用。
+- **uv 和 Python 按套件版本准备。** 显式指定 `HOST_ENV_PREFIX` 为某个版本目录时，单独检查还会核对该目录内的工具。缺少工具可继续运行安装器。安装和更新按包内 `BUILD_INFO.txt` 的 `uv_version`、`python_version` 选择精确版本。版本记录缺失、重复或格式错误时会停止，请检查下载包是否完整。版本维护见[构建手册](build.md#uv-和-python-版本)。只复用本套件本版本目录内符合要求的工具，其他项目或全局安装的同名工具不参与选择。
+- 安装器按 [Astral 的指定版本入口](https://docs.astral.sh/uv/getting-started/installation/) 准备 uv，按 [Python 补丁版本](https://docs.astral.sh/uv/concepts/python-versions/) 查找和安装解释器。每次补装后都复核实际版本。安装或更新失败后可重试原操作。已通过核验的当前版本可复用，未完成的候选版本会重新准备。
 - 每个套件的直接依赖、间接依赖和构建约束随包锁定。安装仍需访问软件源，源码包还需要本机编译条件。若提示清单缺失、摘要不符或平台不匹配，先核对架构和下载包，再重新完整解压。不要从其他版本补拷清单。运行资源按[资源状态与复查](#资源状态与复查)单独检查。
 
 ### 宿主更新渠道
@@ -63,7 +63,7 @@ unzip pxdesign_linux_arm64_release_v*.zip && cd pxdesign
 
 ## 整合包
 
-在 [GitHub Release](https://github.com/0xdevelop/bioBox/releases) 中按架构选择 `bioBox_linux_<arch>_release_v*.zip`。当前源码的整合包包含服务二进制（前端已嵌入）、用户级 systemd 单元模板、`install_bioBox.sh`、`check_host_env.sh`、`prepare_runtime_tools.sh`、`example_datas/` 和 `runtime/protenix`、`runtime/pxdesign`。安装与更新均由 `install_bioBox.sh` 调用内部的用户工具准备脚本。
+在 [GitHub Release](https://github.com/0xdevelop/bioBox/releases) 中按架构选择 `bioBox_linux_<arch>_release_v*.zip`。当前源码的整合包包含服务二进制（前端已嵌入）、用户级 systemd 单元模板、`install_bioBox.sh`、`check_host_env.sh`、`example_datas/` 和 `runtime/protenix`、`runtime/pxdesign`。安装与更新均由 `install_bioBox.sh` 按清单调用各套件安装脚本。
 
 包内不含 `conf/config.yaml`。首次启动时若安装目录还没有该文件，由程序按缺省生成（端口从 17168 起，只绑 `127.0.0.1`，运行时路径相对安装前缀）。仓库里的 `example_files/config_example.yaml` 仅供参考。整合包安装和更新均保留已有配置。
 
@@ -73,7 +73,7 @@ unzip pxdesign_linux_arm64_release_v*.zip && cd pxdesign
 
 - 用即将运行服务的普通用户执行安装脚本。不要用纯 root 登录安装。不自动创建专用用户。
 - NVIDIA 驱动与 CUDA 13 工具链（`nvidia-smi`、`nvcc`，默认 `CUDA_HOME=/usr/local/cuda-13.0`）由宿主提供。缺少系统项时检查失败，脚本不会自动执行 `apt`。
-- 工具根目录为 `<安装前缀>/runtime/uv/`。检查只认其中的 `uv` 或 `bin/uv`、`python/` 下的托管解释器和本地 `cache/`。不会执行 `UV`、家目录或 `PATH` 中的其他 uv，也不沿用外部 Python 或缓存目录。只读检查不创建目录。安装使用 [Astral 指定目录安装](https://docs.astral.sh/uv/reference/installer/#unmanaged-installations)，不改用户的 shell 配置。
+- 工具根目录为 `<安装前缀>/runtime/<套件>/releases/<版本>/runtime/uv/`。检查只认其中的 `uv` 或 `bin/uv`、`python/` 下的托管解释器和本地 `cache/`。不会执行 `UV`、家目录或 `PATH` 中的其他 uv，也不沿用外部 Python 或缓存目录。只读检查不创建目录。安装使用 [Astral 指定目录安装](https://docs.astral.sh/uv/reference/installer/#unmanaged-installations)，不改用户的 shell 配置。
 - 创建 Python 环境时，uv/pip 可能需要联网。安装和更新不会下载模型资源，也不会修改资源下载开关。环境自检和资源检查分开进行，详见[计算套件](suites.md#资源准备入口)。
 
 ### 安装
@@ -124,7 +124,7 @@ sudo loginctl enable-linger "$USER"
 
 新版安装脚本还会核对主程序与清单里的 `user_unit_by_prefix_binary_sha256`。按路径命名的单元必须有这项摘要。默认安装和沿用 `bioBox.service` 的旧自定义安装可以使用未记录该字段的旧包。只要字段存在，重复、格式错误或文件不匹配都会在准备工具前退出。遇到提示时，请把可信的新版整合包完整解压到空目录，沿用原 `BIOBOX_PREFIX` 重试，勿单独换文件或手填摘要。
 
-工具准备完成后，脚本在安装目录暂存主程序、`BUILD_INFO.txt` 和 `UPDATE_LIST.txt`，复核通过后才准备套件。此后这三个文件只使用核验过的副本，退出时清理临时目录。其他安装材料仍从解压目录读取，请保留原目录直到操作结束。摘要用于发现混包，不能验证发布者身份。
+宿主检查通过后，脚本在安装目录暂存主程序、`BUILD_INFO.txt` 和 `UPDATE_LIST.txt`，复核通过后才准备套件。此后这三个文件只使用核验过的副本，退出时清理临时目录。其他安装材料仍从解压目录读取，请保留原目录直到操作结束。摘要用于发现混包，不能验证发布者身份。
 
 ### 安装进度与停服时机
 
@@ -132,7 +132,9 @@ sudo loginctl enable-linger "$USER"
 
 若 Astral 安装器提示 `shadowed by other commands in your PATH: uv uvx`，表示终端直接输入同名命令时可能先找到另一份。无需卸载系统工具或调整全局 `PATH`。查看随后两行 `[host-env] 本套 uv` 和 `[host-env] 本套 Python`，可核对版本和实际选用的绝对路径。安装前缀请使用绝对路径。单独运行 `check_host_env.sh` 仍隐藏本机路径。
 
-整合安装时，Protenix 和 PXDesign 从同一个 bioBox 安装目录选取工具，各自创建独立的虚拟环境。工具检查失败时只尝试在本套目录补装，再次检查失败就停止。两个套件都不调用 `uvx`，启动时直接执行各自虚拟环境中的命令。已有 `.env` 会保留，支持的写法见[套件配置](suites.md#包装入口)。
+每个套件版本独立保存 uv、Python、安装缓存和虚拟环境。安装依赖时固定采用 [uv 的复制模式](https://docs.astral.sh/uv/reference/settings/#link-mode)，避免原地修改依赖时影响缓存或其他套件。新版本需要独立的磁盘空间，准备时可能重新下载软件依赖。配置和数据仍由各套件跨版本保留，见[套件配置](suites.md#包装入口)。
+
+从使用共享工具的旧整合包升级时，仍按菜单 2 更新。保留的旧版本可借助原有 `runtime/uv/` 回退。升级成功且淘汰旧回退版本后，脚本核对所有保留版本，确认无需共享工具才清理。归属不明、出现额外文件或仍有旧版依赖时保留原目录。请勿手动删除。
 
 终端用套件名和 `step` 标明当前步骤。以 `step=torch` 为例，`uv` 报告下载时会显示依赖包名和它提供的大小，完成时显示已完成包数。并发下载按包名去重。看到 `依赖包下载完成` 和 `21/22` 表示当前已报告的 22 个软件依赖包中有 21 个完成，后续发现新包时分母还会增加。此进度不计入运行资源，依赖包全部下载完成后仍需检查资源清单。单个文件已传输的字节数无法从这些消息得出。命中缓存时可能只看到检查、安装或其他汇总信息。
 
@@ -216,7 +218,7 @@ systemctl --machine=<user>@.host --user status bioBox --no-pager
 | `example_test/`（旧版安装遗留） | 安装和更新均原地保留已有文件，新包不再向此目录写入示例。 |
 | `runtime/protenix/` | `bin/protenix-run`、`conf/protenix.env`、`data/`（权重与 CCD）、`releases/<版本>/venv`、`current`、`previous` |
 | `runtime/pxdesign/` | `bin/pxdesign-run`、`conf/pxdesign.env`、`data/`（权重、AF2/MPNN）、`releases/<版本>/venv`、`current`、`previous` |
-| `runtime/uv/` | 本套 uv、托管的 Python 解释器（venv 依赖它）与缓存 |
+| `runtime/<套件>/releases/<版本>/runtime/uv/` | 该版本的 uv、托管 Python 与安装缓存 |
 | `~/.config/systemd/user/bioBox.service` | 用户级 systemd 单元的默认路径。自定义路径见[安装](#安装)。 |
 
 当前 CLI 只在 bioBox 所在机器执行。`cli_cfg.protenix.host` 和 `cli_cfg.pxdesign.host` 均留空（`host: ""`），整合安装的 `binary` 指向本机 `<前缀>/runtime/<app>/bin/<app>-run`。`host` 非空时，`bb_cli_proc.Run` 拒绝启动对应命令，不会通过 SSH 分机执行。`protenix` 的 v2 需要授权权重，`cli_cfg.protenix.version_runtimes.v2.binary` 默认为空（未配置时直接拒绝，不回退 v1）。

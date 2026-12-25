@@ -67,6 +67,7 @@ if [[ "$1 $2" == 'venv --python' && "$3" == "$UV_PYTHON_INSTALL_DIR/python-manag
 fi
 # 到达首个依赖步骤即停止，不安装任何包。
 if [[ "$1 $2 $3" == 'pip install --python' ]]; then
+  [[ "$UV_LINK_MODE" == copy && "$UV_CACHE_DIR" == "${4%/venv/bin/python}/runtime/uv/cache" ]] || exit 84
   [[ "$*" == *' --no-deps '* && "$*" == *' --only-binary :all: --require-hashes -r '* ]] || exit 81
   grep -q '^torch==.* --hash=sha256:' "${!#}" || exit 82
   echo "$0 $4"
@@ -110,6 +111,7 @@ chmod +x "$out/portable/"*
 bb_test_host_fixture() {
   env -i PATH="$out/portable:$out/bin:/usr/bin:/bin" HOME="$out/home" \
     HOST_ENV_PREFIX="$out/private-prefix" CUDA_HOME="$out/cuda" UV="$out/foreign/uv" \
+    UV_LINK_MODE=hardlink \
     UV_INSTALL_DIR="$out/foreign" UV_PYTHON_INSTALL_DIR="$out/foreign/python" UV_CACHE_DIR="$out/foreign/cache" \
     UV_BIN="$out/foreign/uv" BB_RUNTIME_PYTHON="$out/foreign/python" \
     BB_HOST_UV_PIN=latest BB_HOST_PYTHON_PIN=from-host \
@@ -131,6 +133,11 @@ for invalid in missing duplicate floating expression; do
   [[ ! -e "$out/home/eval" && ! -e "$out/private-prefix" ]] || fail 'executed metadata or modified prefix'
 done
 tools="$out/private-prefix/runtime/uv"
+bb_test_host_fixture -c 'unset HOST_ENV_PREFIX; export BIOBOX_PREFIX="$HOME/old"; bash "$1" check' _ "$SRC" >"$out/system" 2>&1 ||
+  fail 'host checks required shared tools'
+if bb_test_host_fixture -c 'unset HOST_ENV_PREFIX; export BIOBOX_PREFIX="$HOME/old"; bash "$1" prepare' \
+    _ "$ROOT/scripts/prepare_runtime_tools.sh" >"$out/unbound" 2>&1; then fail 'prepared tools without a release'; fi
+[[ ! -e "$out/home/old" && ! -e "$out/home/network-attempt" ]] || fail 'prepared shared tools'
 mkdir -p "$out/foreign" "$out/home/.local/bin"
 cp "$out/bin/uv" "$out/foreign/uv"
 cp "$out/bin/uv" "$out/home/.local/bin/uv"
@@ -277,6 +284,12 @@ bb_test_host_fixture -c '
 
 bb_test_suite_tools() (
   local suite=$1 pkg="$out/package-$1" prefix="$out/private-prefix/runtime/$1"
+  local release="$prefix/releases/fixture" upper
+  local tools="$release/runtime/uv"
+  upper="$(echo "$suite" | tr 'a-z' 'A-Z')"
+  mkdir -p "$tools/python"
+  cp "$out/bin/uv" "$tools/uv"
+  cp "$out/bin/managed-python" "$tools/python/python-managed"
   local script="$pkg/scripts/prepare_runtime_$suite.sh" conf="$prefix/conf/$suite.env"
   mkdir -p "$pkg/scripts" "$pkg/src/$suite" "$pkg/deps" "$pkg/conf" "$prefix/conf" "$prefix/bin"
   cp "$ROOT/scripts/"{check_host_env,prepare_runtime_tools,runtime_env}.sh "$pkg/scripts/"
@@ -289,6 +302,14 @@ bb_test_suite_tools() (
   sed -n 's/^# src_sha=//p' "$lock" > "$pkg/src/SRC_SHA"
   digest=$(sha256sum < "$lock")
   printf 'dependency_lock_sha256=%s\n' "${digest%% *}" >> "$pkg/BUILD_INFO.txt"
+  local preflight='APP="$2" PKG="$3"; source "$1"; bb_runtime_check_host'
+  if bb_test_host_fixture -c "$preflight" _ "$ROOT/scripts/install_common.sh" "$suite" "$pkg" >"$pkg/preflight" 2>&1; then
+    fail "$suite accepted a new package without a tool scope"
+  fi
+  grep -q '工具归属' "$pkg/preflight" || fail "$suite missed invalid tool scope"
+  echo 'uv_scope=release' >> "$pkg/BUILD_INFO.txt"
+  bb_test_host_fixture -c "$preflight" _ "$ROOT/scripts/install_common.sh" "$suite" "$pkg" >"$pkg/preflight" 2>&1 ||
+    { cat "$pkg/preflight" >&2; fail "$suite release preflight"; }
   sed "s|@PREFIX@|$prefix|g" "$pkg/conf/$suite.env" > "$conf"
   cat >> "$conf" <<CONF
 UV_BIN=$out/foreign/uv
@@ -300,31 +321,28 @@ export CUDA_VISIBLE_DEVICES='7'
 RUNTIME_CACHE_DIR="custom cache"
 CONF
   cp "$conf" "$pkg/original"
-  local prepare='export BIOBOX_PREFIX="$HOST_ENV_PREFIX" PREFIX_ROOT="$2" SKIP_WEIGHTS=1; exec bash "$1"'
-  if bb_test_host_fixture -c "export BB_TEST_MACHINE=aarch64; $prepare" _ "$script" "$pkg/wrong" > "$pkg/rejected" 2>&1; then fail "$suite accepted wrong architecture"; fi
+  local prepare="export ${upper}_PREFIX=\"\$2\" ${upper}_ENV_FILE=\"\$3\" BIOBOX_PREFIX=\"\$HOST_ENV_PREFIX\" SKIP_WEIGHTS=1; exec bash \"\$1\""
+  if bb_test_host_fixture -c "export BB_TEST_MACHINE=aarch64; $prepare" _ "$script" "$release" "$conf" > "$pkg/rejected" 2>&1; then fail "$suite accepted wrong architecture"; fi
   grep -q '依赖清单与平台' "$pkg/rejected" || { cat "$pkg/rejected" >&2; fail "$suite lock architecture"; }
   echo 'extra==1' >> "$lock"
-  if bb_test_host_fixture -c "$prepare" _ "$script" "$pkg/wrong" > "$pkg/rejected" 2>&1; then fail "$suite accepted modified lock"; fi
+  if bb_test_host_fixture -c "$prepare" _ "$script" "$release" "$conf" > "$pkg/rejected" 2>&1; then fail "$suite accepted modified lock"; fi
   grep -q '依赖清单缺失或摘要不符' "$pkg/rejected" || fail "$suite missed lock digest"
   cp "$ROOT/bb_suites/$suite/locks/linux_amd64.txt" "$lock"
   touch "$out/home/foreign-venv"
-  if bb_test_host_fixture -c "$prepare" _ "$script" "$pkg/outside" > "$pkg/rejected" 2>&1; then fail "$suite accepted external Python"; fi
+  if bb_test_host_fixture -c "$prepare" _ "$script" "$release" "$conf" > "$pkg/rejected" 2>&1; then fail "$suite accepted external Python"; fi
   grep -q '未绑定本套托管的 Python' "$pkg/rejected" || fail "$suite missed external Python after venv creation"
   rm "$out/home/foreign-venv"
   printf '#!/bin/bash\necho "Python %s"\n' "$stale_python" > "$tools/python/old"
   chmod +x "$tools/python/old"
-  mkdir -p "$prefix/venv/bin"
-  ln -s "$tools/python/old" "$prefix/venv/bin/python"
-  bb_host_check_venv "$out/private-prefix" "$prefix/venv" || fail "$suite rollback refused old local interpreter"
-  if bb_test_host_fixture -c "$prepare" _ "$script" "$out/private-prefix/runtime" > "$pkg/stale" 2>&1; then fail "$suite reused old Python"; fi
+  ln -sfn "$tools/python/old" "$release/venv/bin/python"
+  bb_host_check_venv "$release" "$release/venv" || fail "$suite rollback refused old local interpreter"
+  if bb_test_host_fixture -c "$prepare" _ "$script" "$release" "$conf" > "$pkg/stale" 2>&1; then fail "$suite reused old Python"; fi
   grep -Fq '未使用本次选定的 Python' "$pkg/stale" || fail "$suite missed interpreter mismatch"
-  mv "$prefix/venv" "$pkg/old-venv"
-  if bb_test_host_fixture -c "$prepare" _ "$script" "$out/private-prefix/runtime" > "$pkg/log" 2>&1; then fail "$suite ignored dependency failure"; fi
+  mv "$release/venv" "$pkg/old-venv"
+  if bb_test_host_fixture -c "$prepare" _ "$script" "$release" "$conf" > "$pkg/log" 2>&1; then fail "$suite ignored dependency failure"; fi
   grep -Fq '命令 rc=83' "$pkg/log" || { cat "$pkg/log" >&2; fail "$suite did not reach local uv"; }
-  grep -Fxq "$tools/uv $prefix/venv/bin/python" "$prefix/logs/install_torch.log" || fail "$suite tool paths"
+  grep -Fxq "$tools/uv $release/venv/bin/python" "$release/logs/install_torch.log" || fail "$suite tool paths"
   cp "$ROOT/bb_suites/$suite/$suite-run" "$ROOT/scripts/runtime_env.sh" "$prefix/bin/"
-  mkdir -p "$prefix/releases/fixture"
-  mv "$prefix/venv" "$prefix/releases/fixture/"
   ln -s releases/fixture "$prefix/current"
   cat > "$prefix/current/venv/bin/$suite" <<'CLI'
 #!/bin/bash

@@ -127,46 +127,23 @@ print_uv_instructions() {
   fi
 }
 
-owner_home() {
-  local user=$1 home=""
-  home=$(getent passwd "${user}" 2>/dev/null | cut -d: -f6 || true)
-  if [[ -z "${home}" && "$user" == "$(id -un)" ]]; then
-    home="${HOME:-}"
-  fi
-  if [[ -z "${home}" || "${home}" == "~${user}" ]]; then
-    return 1
-  fi
-  printf '%s\n' "${home}"
-}
-
 resolve_prefix() {
-  local user home explicit
-  explicit="${HOST_ENV_PREFIX:-${BIOBOX_PREFIX:-}}"
+  PREFIX="${HOST_ENV_PREFIX:-}"
+  [[ "$PREFIX" == /* && "$PREFIX" != / ]] || { log "工具目录需要明确的套件版本前缀。"; return 1; }
   if [[ "$(id -u)" -eq 0 ]]; then
     if [[ -z "${SUDO_USER:-}" || "${SUDO_USER}" == "root" ]]; then
-      if [[ -z "${explicit}" ]]; then
-        log "refusing to assume /root as the default prefix; run as the regular user (default is that user's ~/.bioBox) or set BIOBOX_PREFIX / HOST_ENV_PREFIX"
-        return 1
-      fi
       # Detection only: an explicit prefix may be inspected, but nothing is installed as root.
       INSTALL_USER="root"
-      PREFIX="${explicit}"
       return 0
     fi
     if ! id -u "${SUDO_USER}" >/dev/null 2>&1 || [[ "$(id -u "${SUDO_USER}")" -eq 0 ]]; then
       log "refusing to use SUDO_USER: must be a valid regular user, not root"
       return 1
     fi
-    user="${SUDO_USER}"
+    INSTALL_USER="${SUDO_USER}"
   else
-    user="$(id -un)"
+    INSTALL_USER="$(id -un)"
   fi
-  home=$(owner_home "${user}") || {
-    log "cannot resolve home directory for installation user"
-    return 1
-  }
-  INSTALL_USER="${user}"
-  PREFIX="${explicit:-${home}/.bioBox}"
 }
 
 as_install_user() {
@@ -181,6 +158,17 @@ as_install_user() {
   fi
 }
 
+bb_host_check_tool_paths() {
+  local root=$1 tools="${1%/}/runtime/uv" path
+  for path in "$root" "$root/runtime" "$tools" "$tools/bin" "$tools/uv" "$tools/bin/uv" \
+    "$tools/python" "$tools/cache"; do
+    if [[ -L "$path" ]]; then
+      log "本套工具路径包含符号链接，拒绝跨目录使用。" >&2
+      return 1
+    fi
+  done
+}
+
 # 返回本套托管解释器的真实路径。虚拟环境里的 python 通常是指向它的链接。
 bb_host_python_path() {
   local path
@@ -192,6 +180,7 @@ bb_host_python_path() {
 # 新建、复用和回退时都核对解释器的实际归属，允许 venv 内正常的 Python 链接。
 bb_host_check_venv() {
   local root=$1 venv=$2 expected=${3:-} actual
+  bb_host_check_tool_paths "$root" || return 1
   if [[ -L "$venv" || -L "$venv/bin" ]] || ! actual=$(bb_host_python_path "$root" "$venv/bin/python"); then
     log "虚拟环境未绑定本套托管的 Python，拒绝使用。请在本套目录重新准备运行环境。" >&2
     return 1
@@ -215,7 +204,7 @@ bb_host_check_lock() {
 # 离线比对实际安装清单。套件自身由源码提交和原有入口自检覆盖。
 bb_host_check_dependencies() {
   local app=$1 root=$2 python=$3 lock=$4 uv="" cand expected actual
-  [[ ! -L "$root/runtime" && ! -L "$root/runtime/uv" ]] || return 1
+  bb_host_check_tool_paths "$root" || return 1
   for cand in "$root/runtime/uv/uv" "$root/runtime/uv/bin/uv"; do
     [[ -x "$cand" && -f "$cand" && ! -L "$cand" && ! -L "${cand%/*}" ]] || continue
     uv=$cand
@@ -337,14 +326,18 @@ check_uv() {
   return 1
 }
 
-bb_host_init() {
-  local path
+bb_host_init_system() {
   bb_host_load_versions || { log "uv 或 Python 版本记录缺失、无效或重复。请完整解压同一版本的安装包，源码目录请重新生成预构建配置。"; return 1; }
   CUDA_HOME="${CUDA_HOME:-/usr/local/cuda-13.0}"
   map_product_arch || return 1
   bb_host_detect_system /
+  log "product_arch=$PRODUCT_ARCH platform=$BB_HOST_PLATFORM${UBUNTU_VERSION:+ ubuntu=$UBUNTU_VERSION}"
+}
+
+bb_host_init() {
+  bb_host_init_system || return 1
   resolve_prefix || return 1
-  [[ "$PREFIX" == /* ]] || { log "安装前缀必须是绝对路径。"; return 1; }
+  bb_host_check_tool_paths "$PREFIX" || return 1
   # 不继承调用者的工具、虚拟环境、缓存或 Python 搜索路径。
   unset UV UV_BIN BB_RUNTIME_PYTHON UV_PYTHON UV_CONFIG_FILE UV_PROJECT_ENVIRONMENT UV_UNMANAGED_INSTALL \
     UV_SYSTEM_PYTHON UV_PYTHON_PREFERENCE UV_NO_MANAGED_PYTHON VIRTUAL_ENV CONDA_PREFIX PYTHONHOME PYTHONPATH
@@ -353,15 +346,8 @@ bb_host_init() {
     UV_NO_BUILD_ISOLATION UV_NO_BUILD_ISOLATION_PACKAGE UV_VENV_SEED UV_PYTHON_PLATFORM
   UV_INSTALL_DIR="${PREFIX%/}/runtime/uv"
   export UV_PYTHON_INSTALL_DIR="$UV_INSTALL_DIR/python" UV_CACHE_DIR="$UV_INSTALL_DIR/cache"
-  export UV_NO_CONFIG=1 PYTHONNOUSERSITE=1
-  for path in "$PREFIX" "$PREFIX/runtime" "$UV_INSTALL_DIR" "$UV_INSTALL_DIR/bin" \
-    "$UV_INSTALL_DIR/uv" "$UV_INSTALL_DIR/bin/uv" "$UV_PYTHON_INSTALL_DIR" "$UV_CACHE_DIR"; do
-    if [[ -L "$path" ]]; then
-      log "本套工具路径包含符号链接，拒绝跨目录使用。"
-      return 1
-    fi
-  done
-  log "product_arch=$PRODUCT_ARCH platform=$BB_HOST_PLATFORM${UBUNTU_VERSION:+ ubuntu=$UBUNTU_VERSION}"
+  # 补丁和依赖写入只作用于当前 venv，不与安装缓存共享可写文件。
+  export UV_LINK_MODE=copy UV_NO_CONFIG=1 PYTHONNOUSERSITE=1
 }
 
 bb_host_check_system() {
@@ -382,6 +368,12 @@ bb_host_check() {
     check) ;;
     *) bb_host_usage >&2; return 2 ;;
   esac
+  if [[ -z "${HOST_ENV_PREFIX:-}" ]]; then
+    bb_host_init_system || return 1
+    bb_host_check_system || return 1
+    log "宿主检查通过，uv 与 Python 由各套件按版本检查。"
+    return 0
+  fi
   bb_host_init || return 1
   bb_host_check_system || rc=1
   if ! check_uv; then

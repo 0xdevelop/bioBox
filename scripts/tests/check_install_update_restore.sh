@@ -302,7 +302,7 @@ BINARY
     check_set.protenix=protenix.v1 check_set.pxdesign=pxdesign.preview > "$pkg/BUILD_INFO.txt"
   cat "$repo/bb_build/gen_runtime_versions.env" >> "$pkg/BUILD_INFO.txt"
   cp -f example_files/install_bioBox.sh "$pkg/install_bioBox.sh"
-  cp -f scripts/check_host_env.sh scripts/prepare_runtime_tools.sh "$pkg/"
+  cp -f scripts/check_host_env.sh "$pkg/"
   chmod a+x "$pkg/install_bioBox.sh" "$pkg/check_host_env.sh"
   bash "$repo/scripts/write_update_materials.sh" "$pkg"
   write_runtime_stub "$pkg/runtime/protenix/install_protenix.sh"
@@ -509,6 +509,7 @@ bb_test_runtime_environment() (
   cp "$repo/scripts/check_host_env.sh" "$repo/scripts/runtime_env.sh" "$PKG/scripts/"
   ln -s releases/old "$PREFIX/current"
   echo "version=fixture" > "$PKG/BUILD_INFO.txt"
+  echo "uv_scope=release" >> "$PKG/BUILD_INFO.txt"
   echo 'fixture==1 --hash=sha256:example' > "$PKG/deps/$suite.txt"
   local digest
   digest=$(sha256sum < "$PKG/deps/$suite.txt")
@@ -535,17 +536,14 @@ if [[ -n "${FIXTURE_FAIL_PREPARE:-}" ]]; then
   echo 'failure details' > "${!var}/logs/install_deps.log"
   exit 42
 fi
-mkdir -p "${!var}/venv/bin"
-if [[ -z "${BIOBOX_PREFIX:-}" ]]; then
-  mkdir -p "${!var}/runtime/uv/python"
-  cp /usr/bin/true "${!var}/runtime/uv/python/python"
-fi
-tool="${BIOBOX_PREFIX:-${!var}}/runtime/uv/uv"
+mkdir -p "${!var}/venv/bin" "${!var}/runtime/uv/python"
+cp /usr/bin/true "${!var}/runtime/uv/python/python"
+tool="${!var}/runtime/uv/uv"
 echo 1 > "${!var}/venv/fixture-version"
 printf '%s\n' '#!/bin/bash' '[[ -z "${UV_CONFIG_FILE:-}" && "$*" == "--no-config --offline --no-cache pip freeze --python "* ]] || exit 50' \
   'echo "fixture==$(<"${7%/bin/python}/fixture-version")"' > "$tool"
 chmod +x "$tool"
-ln -s "${BIOBOX_PREFIX:-${!var}}/runtime/uv/python/python" "${!var}/venv/bin/python"
+ln -s "${!var}/runtime/uv/python/python" "${!var}/venv/bin/python"
 printf '#!/bin/bash\nexit %s\n' "${FIXTURE_VERIFY_RC:-0}" > "${!var}/venv/bin/$suite"
 chmod +x "${!var}/venv/bin/$suite"
 ENVSTUB
@@ -599,6 +597,14 @@ ENVSTUB
   export BIOBOX_PREFIX="$out/environment-$suite/user"
   mkdir -p "$BIOBOX_PREFIX/runtime/uv/python"
   cp /usr/bin/true "$BIOBOX_PREFIX/runtime/uv/python/python"
+  # 存量整合版本的解释器属于旧共享工具。仅状态检查与回退可用，不能复用为新版。
+  mv "$PREFIX/current/runtime" "$PKG/standalone-tools"
+  ln -sfn "$BIOBOX_PREFIX/runtime/uv/python/python" "$PREFIX/current/venv/bin/python"
+  cp "$PKG/standalone-tools/uv/uv" "$BIOBOX_PREFIX/runtime/uv/uv"
+  cp "$PKG/deps/$suite.txt" "$PREFIX/current/dependency.lock"
+  grep -v '^uv_scope=' "$PKG/BUILD_INFO.txt" > "$PREFIX/current/BUILD_INFO.txt"
+  main status || fail "$suite legacy status"
+  if verify_release "$PREFIX/current"; then fail "$suite reused shared Python"; fi
   ln -s releases/fixture-upgrade "$PREFIX/previous"
   echo old > "$PREFIX/bin/$suite-run"
   if ( export FIXTURE_FAIL_PREPARE=1; main --prepare update ); then fail 'preparation failure lost'; fi
@@ -611,16 +617,52 @@ ENVSTUB
   echo 'extra==1' >> "$PREFIX/releases/$target/dependency.lock"
   if ( main --activate "$target" new ); then fail "$suite accepted lock changed after preparation"; fi
   cp "$PKG/deps/$suite.txt" "$PREFIX/releases/$target/dependency.lock"
+  ln -sfn "$BIOBOX_PREFIX/runtime/uv/python/python" "$PREFIX/releases/$target/venv/bin/python"
+  if ( main --activate "$target" new ); then fail "$suite accepted redirected candidate"; fi
+  ln -sfn "$PREFIX/releases/$target/runtime/uv/python/python" "$PREFIX/releases/$target/venv/bin/python"
   main --activate "$target" new
   [[ $(current_of "$PREFIX/current") == "$target" && $(current_of "$PREFIX/previous") == new ]] || fail 'switch failed'
   [[ "$(main --prepare update)" == "$target" ]] || fail "$suite rebuilt the verified suffixed release"
+  main status --previous || fail "$suite lost shared rollback tools"
+  ln -s "$BIOBOX_PREFIX/runtime/uv" "$PREFIX/current/runtime/uv/cache"
+  if main status; then fail "$suite accepted a cache redirected to shared tools"; fi
+  rm "$PREFIX/current/runtime/uv/cache"
+  mv "$PREFIX/current/runtime" "$PKG/hidden-tools"
+  ln -sfn "$BIOBOX_PREFIX/runtime/uv/python/python" "$PREFIX/current/venv/bin/python"
+  if main status; then fail "$suite missing new tools fell back to legacy"; fi
+  mv "$PKG/hidden-tools" "$PREFIX/current/runtime"
+  ln -sfn "$PREFIX/releases/$target/runtime/uv/python/python" "$PREFIX/current/venv/bin/python"
+  main rollback
+  main rollback
+  [[ "$(current_of "$PREFIX/current")" == new && ! -L "$PREFIX/previous" ]] || fail "$suite legacy rollback flipped"
+  main rollback --restore "$target" new
+  [[ "$(current_of "$PREFIX/current")" == "$target" ]] || fail "$suite could not restore private version"
+  if [[ "$suite" == reader ]]; then
+    (
+      source "$repo/example_files/install_bioBox.sh"
+      SCRIPT_DIR="$PKG/scripts" RUNTIME_DIR="$BIOBOX_PREFIX/runtime"
+      bb_install_prune_legacy_uv
+      [[ -x "$PREFIX/previous/venv/bin/python" ]] || fail 'pruned active rollback tools'
+      mv "$PREFIX/previous" "$PKG/saved-link"
+      mv "$PREFIX/releases/new" "$PKG/saved-old"
+      mkdir "$RUNTIME_DIR/unlisted"
+      bb_install_prune_legacy_uv
+      [[ -d "$RUNTIME_DIR/uv" ]] || fail 'unrecognized suite lost tools'
+      rmdir "$RUNTIME_DIR/unlisted"
+      touch "$RUNTIME_DIR/uv/.keep"
+      bb_install_prune_legacy_uv
+      [[ -f "$RUNTIME_DIR/uv/.keep" ]] || fail 'pruned unrecognized files'
+      rm "$RUNTIME_DIR/uv/.keep"
+      bb_install_prune_legacy_uv
+      [[ ! -e "$RUNTIME_DIR/uv" && -x "$PREFIX/current/venv/bin/python" ]] || fail 'unused shared tools not reclaimed'
+    )
+  fi
 
   # 旧版仅写过配置和标记，没有 current 的实例需要在更新时首次安装套件。
   PREFIX="$out/environment-$suite/legacy/runtime/$suite"
   MARKER="$PREFIX/.installed_by"
   export BIOBOX_PREFIX="${PREFIX%/runtime/*}"
-  mkdir -p "$PREFIX/conf" "$BIOBOX_PREFIX/runtime/uv/python"
-  cp /usr/bin/true "$BIOBOX_PREFIX/runtime/uv/python/python"
+  mkdir -p "$PREFIX/conf"
   echo "$suite" > "$MARKER"
   echo keep > "$PREFIX/conf/$suite.env"
   target="$(main --prepare install)"
@@ -628,6 +670,7 @@ ENVSTUB
   main --activate "$target" ""
   [[ $(current_of "$PREFIX/current") == "$target" && "$(<"$PREFIX/conf/$suite.env")" == keep ]] || fail 'lost legacy configuration'
   [[ "$(main --prepare update)" == "$target" ]] || fail 'did not reuse healthy version'
+  [[ ! -e "$BIOBOX_PREFIX/runtime/uv" ]] || fail "$suite created shared tools"
 )
 for suite in protenix pxdesign reader; do bb_test_runtime_environment "$suite"; done
 
@@ -641,7 +684,7 @@ bb_test_install_inventory() (
   SYSTEMD_PATH="$root/home/.config/systemd/user"
   INSTALL_USER=fixture HAVE_BOOT_AUTH=0
   id() { [[ "$1" == -u ]] && echo 1000; }
-  bb_install_prepare_tools() { :; }
+  bb_install_check_host() { :; }
   linger_state() { echo no; }
   systemctl_user() {
     echo "$*" >> "$root/state/systemctl.log"
@@ -836,13 +879,13 @@ DATE
   cp "$state/valid-info" "$pkg/BUILD_INFO.txt"
   cp "$state/valid-program" "$pkg/bioBox"
   # 预检之后换包，停服前仍要拒绝。套件开始安装后只能使用已核验的副本。
-  cp "$pkg/prepare_runtime_tools.sh" "$state/prepare"
-  printf '%s\n' '#!/bin/bash' 'echo swapped > "$(dirname "$0")/bioBox"' > "$pkg/prepare_runtime_tools.sh"
+  cp "$pkg/check_host_env.sh" "$state/check"
+  printf '%s\n' '#!/bin/bash' 'echo swapped > "$(dirname "$0")/bioBox"' > "$pkg/check_host_env.sh"
   bb_test_instance_reject_package '2\nyes\n' 'SHA-256 摘要不符'
   cp "$state/valid-program" "$pkg/bioBox"
-  printf '%s\n' '#!/bin/bash' 'echo version=other > "$(dirname "$0")/BUILD_INFO.txt"' > "$pkg/prepare_runtime_tools.sh"
+  printf '%s\n' '#!/bin/bash' 'echo version=other > "$(dirname "$0")/BUILD_INFO.txt"' > "$pkg/check_host_env.sh"
   bb_test_instance_reject_package '2\nyes\n' 'BUILD_INFO.txt 或 UPDATE_LIST.txt 已变化'
-  cp "$state/prepare" "$pkg/prepare_runtime_tools.sh"
+  cp "$state/check" "$pkg/check_host_env.sh"
   cp "$state/valid-info" "$pkg/BUILD_INFO.txt"
   local stub="$pkg/runtime/protenix/install_protenix.sh"
   cp "$stub" "$state/runtime-stub"

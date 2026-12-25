@@ -96,7 +96,7 @@ stage_upstream_src() {
 
 source "$SCRIPTS_DIR/prepare_runtime_tools.sh"
 source "$SCRIPTS_DIR/runtime_env.sh"
-bb_runtime_prepare_tools "${BIOBOX_PREFIX:-$PREFIX}" "$VENV"
+bb_runtime_prepare_tools "$PREFIX" "$VENV"
 readonly PREFIX VENV
 
 resolve_src
@@ -142,8 +142,8 @@ STAGE="${PREFIX}/src/protenix-${SRC_SHA:0:12}"
 if [[ "${SKIP_WEIGHTS:-0}" != "1" && "${RECREATE_VENV:-0}" != "1" && -x "${VENV}/bin/protenix" && -x "${VENV}/bin/python" && -s "${CKPT}" && -f "${STAGE}/setup.py" ]]; then
   PYV="$("${VENV}/bin/python" -c 'import sys;print("%d.%d.%d"%sys.version_info[:3])')"
   if [[ "$PYV" == "$BB_HOST_PYTHON_PIN" ]] &&
-     bb_host_check_dependencies protenix "${BIOBOX_PREFIX:-$PREFIX}" "$VENV/bin/python" "$BB_RUNTIME_LOCK"; then
-    bb_host_check_venv "${BIOBOX_PREFIX:-$PREFIX}" "$VENV" "$BB_RUNTIME_PYTHON"
+     bb_host_check_dependencies protenix "$PREFIX" "$VENV/bin/python" "$BB_RUNTIME_LOCK"; then
+    bb_host_check_venv "$PREFIX" "$VENV" "$BB_RUNTIME_PYTHON"
     {
       echo "src_sha=${SRC_SHA}"
       echo "model=${PROTENIX_MODEL}"
@@ -162,7 +162,7 @@ fi
 if [[ ! -x "${VENV}/bin/python" ]]; then
   bb_runtime_run_step "$TAG" "$LOG_DIR" venv "$UV_BIN" venv --python "$BB_RUNTIME_PYTHON" "$VENV"
 fi
-bb_host_check_venv "${BIOBOX_PREFIX:-$PREFIX}" "$VENV" "$BB_RUNTIME_PYTHON"
+bb_host_check_venv "$PREFIX" "$VENV" "$BB_RUNTIME_PYTHON"
 PYV="$("${VENV}/bin/python" -c 'import sys;print("%d.%d.%d"%sys.version_info[:3])')"
 [[ "${PYV}" == "$BB_HOST_PYTHON_PIN" ]] || die "venv python is ${PYV}, expected $BB_HOST_PYTHON_PIN (RECREATE_VENV=1 to rebuild)"
 echo "${TAG} python=${PYV}"
@@ -187,7 +187,7 @@ print("biotite", biotite.__version__, "rdkit", rdkit.__version__, "cuequivarianc
 '
 cat "${LOG_DIR}/install_verify_import.log"
 bb_runtime_run_step "$TAG" "$LOG_DIR" verify_cli "${VENV}/bin/protenix" --help
-bb_host_check_dependencies protenix "${BIOBOX_PREFIX:-$PREFIX}" "$VENV/bin/python" "$BB_RUNTIME_LOCK"
+bb_host_check_dependencies protenix "$PREFIX" "$VENV/bin/python" "$BB_RUNTIME_LOCK"
 "${UV_BIN}" pip freeze --python "${VENV}/bin/python" > "${PREFIX}/conf/pip-freeze.txt"
 echo "${TAG} freeze -> ${PREFIX}/conf/pip-freeze.txt"
 

@@ -127,7 +127,7 @@ bb_runtime_prepare_tools() {
     bb_runtime_install_uv_python || return 1
     check_uv || return 1
   fi
-  readonly UV_BIN BB_RUNTIME_PYTHON UV_INSTALL_DIR UV_PYTHON_INSTALL_DIR UV_CACHE_DIR UV_NO_CONFIG
+  readonly UV_BIN BB_RUNTIME_PYTHON UV_INSTALL_DIR UV_PYTHON_INSTALL_DIR UV_CACHE_DIR UV_LINK_MODE UV_NO_CONFIG
   log "本套 uv $BB_RUNTIME_UV_VERSION 使用 $UV_BIN"
   log "本套 Python $BB_RUNTIME_PYTHON_VERSION 使用 $BB_RUNTIME_PYTHON"
 }

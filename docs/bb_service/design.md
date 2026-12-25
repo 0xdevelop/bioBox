@@ -32,7 +32,7 @@
 
 - 本机主程序、SDK server、SDK client 及各自的 ZIP 位于 `build/local/<mode>/`。本机 ZIP 不含 Linux 安装脚本、systemd 单元、`runtime/` 或宿主检测脚本。
 - Linux `pack` 将整合包、两份 SDK 包和两个独立单产品包写入 `build/upload_tmp_dir/`。公开 Release 只上传 `bioBox_*.zip`，详见 [发版工作流](../dev/build.md#发版工作流)。
-- 整合包 `bioBox_linux_<arch>_<mode>_<version>.zip` 含服务二进制、`install_bioBox.sh`、用户级 systemd 单元、`check_host_env.sh`、`prepare_runtime_tools.sh`、`example_datas/`、`BUILD_INFO.txt` 和更新清单及说明。包内不带 `conf/config.yaml`，已有配置保留，缺失时由程序生成。
+- 整合包 `bioBox_linux_<arch>_<mode>_<version>.zip` 含服务二进制、`install_bioBox.sh`、用户级 systemd 单元、`check_host_env.sh`、`example_datas/`、`BUILD_INFO.txt` 和更新清单及说明。包内不带 `conf/config.yaml`，已有配置保留，缺失时由程序生成。
 - `runtime/<app>/` 与对应单产品包共用安装材料。`install_<app>.sh` 是对外入口，`scripts/` 下有 `install_common.sh`、`prepare_runtime_<app>.sh`、`check_host_env.sh` 和 `prepare_runtime_tools.sh`。其余材料包括命令入口 `bin/<app>-run`、配置模板 `conf/<app>.env`、`git archive` 上游快照（`src/<app>/` + `src/SRC_SHA`）、`deps/`、`patches/`、`README.md` 和 `BUILD_INFO.txt`。
 - 套件顶层 `examples/` 沿用原有读取位置。若同一份锁定快照含 `src/<app>/examples/`，打包时将其移到顶层，只保留一份。
 
@@ -43,7 +43,7 @@
 2026-12-23，bioBox 原会话 `f9e6b552-65de-4bf5-a7f6-1f5bc4afa69a`，断点 `5f1f24e8`。用户要求「成套独立啊要。不管用户还是啥 要么彻底隔离」。安装目录决定操作哪套程序和运行环境，系统用户决定由谁管理。服务归属不明时拒绝操作。并行部署需要为每套实例单独配置端口和数据路径，详见[安装](../dev/install.md#安装)。
 
 - 独立模式（单产品包 `install_<app>.sh`）：安装目录默认 `~/.local/share/<app>`（`<APP>_PREFIX` 覆盖），不需要 sudo
-- 整合包由运行服务的普通用户通过 `install_bioBox.sh` 安装。安装前缀默认为 `$INSTALL_HOME/.bioBox`，可用 `BIOBOX_PREFIX` 覆盖。安装脚本调用包内 `runtime/<app>/install_<app>.sh` 并显式传入 `<APP>_PREFIX`，运行时位于 `<安装前缀>/runtime/<app>/`，uv 托管的 Python 与缓存位于 `<安装前缀>/runtime/uv/`。用户身份与权限见 [安装规则](../dev/install.md#前缀与身份)。
+- 整合包由运行服务的普通用户通过 `install_bioBox.sh` 安装。安装前缀默认为 `$INSTALL_HOME/.bioBox`，可用 `BIOBOX_PREFIX` 覆盖。安装脚本调用包内 `runtime/<app>/install_<app>.sh` 并显式传入 `<APP>_PREFIX`，运行时位于 `<安装前缀>/runtime/<app>/`，每个套件版本在各自的 `releases/<版本>/runtime/uv/` 下管理 uv、托管 Python 和安装缓存。用户身份与权限见 [安装规则](../dev/install.md#前缀与身份)。
 - Python 环境和权重不打进 ZIP。安装时用 uv/pip 现场建 venv，通过环境自检后保留。服务启动时按套件检查资源，缺件只限制相关功能。成员可查询 [resource.availability](ability_resource.md)，入队和执行前分别复查。资源准备权限和下载策略仍由管理员控制。`WEIGHTS_REUSE_FROM` 已退役。
 - `releases/<版本>/` 每版一套 venv。`update` 自检通过后切换 `current`，将切换前的版本记为 `previous`。`rollback` 成功后用掉 `previous`，再次调用保持当前版本。整合包回退失败时按本次快照恢复两条链接，全部恢复后才重启原本运行的服务。
 - 2026-12-23，bioBox 原会话 `f9e6b552-65de-4bf5-a7f6-1f5bc4afa69a` 断点 `00b7b453`、任务 `5534f862`。用户要求「记住你的回退不会回跷跷板」，并确认「可以，先按 P0、P1 推进」。主程序默认只选升级备份，回退前创建的保护副本须显式选择。验收要检查目标版本、配置、服务状态及失败后的重试结果。见[运行时回退](../dev/install.md#失败恢复与脚本清理)和[主程序回退](../dev/online_update.md#回退目标与失败恢复)。

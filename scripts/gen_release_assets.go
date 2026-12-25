@@ -640,7 +640,7 @@ func requiredPackageMaterials(p string) []string {
 	root := p + "/"
 	req := []string{root + "install_" + p + ".sh"}
 	if p == "bioBox" {
-		req = append(req, root+p+".service", root+"check_host_env.sh", root+"prepare_runtime_tools.sh",
+		req = append(req, root+p+".service", root+"check_host_env.sh",
 			root+"example_datas/README.md", root+"example_datas/bbcall.sh", root+"example_datas/INDEX.md",
 			root+"UPDATE_LIST.txt", root+"UPDATE_NOTES.txt")
 		for _, suite := range bbReleaseConfig.Products {
@@ -741,6 +741,9 @@ func (t bbReleaseTarget) inspectZip(file, p string) error {
 		"python_version": bbReleaseConfig.HostCapability.PythonVersion,
 	}
 	if p == "bioBox" {
+		if members[root+"prepare_runtime_tools.sh"] != nil {
+			return errors.New("unexpected shared tool installer in bioBox package root")
+		}
 		extra["runtimes"] = strings.Join(bbReleaseSuites(), " ")
 		for _, suite := range bbReleaseConfig.Products {
 			extra["check_set."+suite.Name] = suite.CheckSet
@@ -750,6 +753,7 @@ func (t bbReleaseTarget) inspectZip(file, p string) error {
 		if err != nil || len(lock) == 0 {
 			return fmt.Errorf("%s: missing dependency lock", p)
 		}
+		extra["uv_scope"] = "release"
 		extra["dependency_lock_sha256"] = fmt.Sprintf("%x", sha256.Sum256(lock))
 	}
 	if err = t.checkBI(bi, p, extra); err != nil {
@@ -800,6 +804,7 @@ func (t bbReleaseTarget) inspectZip(file, p string) error {
 				return fmt.Errorf("%sBUILD_INFO.txt: %w", r, err)
 			}
 			if err = t.checkBI(b, suite.Name, map[string]string{
+				"uv_scope":               "release",
 				"dependency_lock_sha256": fmt.Sprintf("%x", sha256.Sum256(lock)),
 				"uv_version":             extra["uv_version"], "python_version": extra["python_version"],
 				"src_sha": sha, "source_ref": suite.SourceRef, "env_policy": suite.EnvPolicy, "pinned_protenix_ref": suite.PinnedProtenixRef,
@@ -1376,7 +1381,7 @@ func selfTest() error {
 	}
 	// Standalone archive parser fixtures: real ZIP format, deliberately not runtime acceptance.
 	zipPath := filepath.Join(root, "standalone.zip")
-	for _, tc := range []string{"complete", "missing-setup", "wrong-arch", "missing-python", "wrong-uv", "missing-lock", "modified-lock", "duplicate-member", "traversal"} {
+	for _, tc := range []string{"complete", "missing-setup", "wrong-arch", "missing-python", "wrong-uv", "missing-scope", "missing-lock", "modified-lock", "duplicate-member", "traversal"} {
 		f, e := os.Create(zipPath)
 		must(e)
 		w := zip.NewWriter(f)
@@ -1407,6 +1412,9 @@ func selfTest() error {
 			members["protenix/BUILD_INFO.txt"] = append(bi("protenix", "arm64"), "uv_version=wrong\npython_version="+bbReleaseConfig.HostCapability.PythonVersion+"\n"...)
 		}
 		const lockPath = "protenix/deps/protenix.txt"
+		if tc != "missing-scope" {
+			members["protenix/BUILD_INFO.txt"] = append(members["protenix/BUILD_INFO.txt"], "uv_scope=release\n"...)
+		}
 		members["protenix/BUILD_INFO.txt"] = fmt.Appendf(members["protenix/BUILD_INFO.txt"], "dependency_lock_sha256=%x\n", sha256.Sum256(members[lockPath]))
 		if tc == "missing-lock" {
 			delete(members, lockPath)

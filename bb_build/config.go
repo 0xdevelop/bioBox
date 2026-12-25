@@ -249,7 +249,7 @@ func (cfg *BuildConfig) validateBuild(requireConcreteTarget bool) error {
 	seen := map[string]bool{}
 	for i := range cfg.Products {
 		p := &cfg.Products[i]
-		// uv 占用共享工具目录，biobox 会与整合安装前缀 BIOBOX_PREFIX 同名。
+		// uv 是旧整合包保留的共享工具目录名，biobox 会与整合安装前缀 BIOBOX_PREFIX 同名。
 		if !buildNameRE.MatchString(p.Name) || strings.HasPrefix(p.Name, "bb_sdk_") || p.Name == "uv" || p.Name == "biobox" {
 			return fmt.Errorf("invalid products[%d].name %q", i, p.Name)
 		}

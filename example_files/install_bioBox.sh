@@ -380,15 +380,10 @@ function runtime_pkg_ok() {
     done
 }
 
-function bb_install_prepare_tools() {
-    local tools="${SCRIPT_DIR}/prepare_runtime_tools.sh"
-    [[ -f "$tools" && -f "${SCRIPT_DIR}/check_host_env.sh" ]] || {
-        echo "missing prepare_runtime_tools.sh or check_host_env.sh" >&2
-        return 1
-    }
-    as_owner env HOST_ENV_PREFIX="${APP_DIR}" BIOBOX_PREFIX="${APP_DIR}" \
-        CUDA_HOME="${CUDA_HOME:-/usr/local/cuda-13.0}" \
-        bash "$tools" prepare
+function bb_install_check_host() {
+    # 整合包只检查宿主。工具由各套件在自己的实际版本目录准备。
+    as_owner env -u HOST_ENV_PREFIX CUDA_HOME="${CUDA_HOME:-/usr/local/cuda-13.0}" \
+        bash "$SCRIPT_DIR/check_host_env.sh" check
 }
 
 # 整合模式：显式把运行时目录传给 install_<app>.sh（<APP>_PREFIX），覆盖调用者环境里的同名变量，
@@ -551,6 +546,39 @@ function bb_install_activate_prepared() {
         unset 'BB_INSTALL_PREPARED[i]'
     done
 }
+
+# 只回收本次更新淘汰的旧工具。核对磁盘上所有套件，包含新包未列出的旧套件。
+function bb_install_prune_legacy_uv() (
+    local tools="$RUNTIME_DIR/uv" dir release entry
+    [[ -d "$tools" && ! -L "$tools" && ! -L "$RUNTIME_DIR" && -x "$tools/uv" && -d "$tools/python" &&
+       -r "$tools" && -r "$RUNTIME_DIR" ]] || return 0
+    shopt -s dotglob nullglob
+    for entry in "$tools"/*; do
+        [[ ! -L "$entry" ]] || return 0
+        case "${entry##*/}" in
+            uv|uvx) [[ -f "$entry" ]] || return 0 ;;
+            python|cache) [[ -d "$entry" ]] || return 0 ;;
+            *) return 0 ;;
+        esac
+    done
+    source "$SCRIPT_DIR/check_host_env.sh" || return 0
+    for dir in "$RUNTIME_DIR"/*; do
+        [[ "$dir" != "$tools" ]] || continue
+        [[ ! -L "$dir" && -f "$dir/.installed_by" && ! -L "$dir/.installed_by" && -L "$dir/current" &&
+           "$(<"$dir/.installed_by")" == "${dir##*/}" && -r "$dir/releases" && -d "$dir/releases" && ! -L "$dir/releases" ]] || return 0
+        for entry in "$dir/current" "$dir/previous"; do
+            [[ -e "$entry" || -L "$entry" ]] || continue
+            [[ -L "$entry" && -d "$entry" && "$(readlink "$entry")" =~ ^releases/[^./][^/]*$ ]] || return 0
+        done
+        for release in "$dir/releases"/*; do
+            [[ -d "$release" && ! -L "$release" && -f "$release/BUILD_INFO.txt" && ! -L "$release/BUILD_INFO.txt" ]] || return 0
+            grep -Fxq 'uv_scope=release' "$release/BUILD_INFO.txt" || return 0
+            bb_host_check_venv "$release" "$release/venv" || return 0
+        done
+    done
+    as_owner rm -rf -- "$tools" || { echo "旧工具未能清理，已保留现有运行环境。" >&2; return 0; }
+    echo "已清理不再被保留版本使用的旧 runtime/uv。"
+)
 
 function bb_install_service_status_hint() {
     if [[ "$(id -u)" -eq 0 ]]; then
@@ -860,7 +888,7 @@ function bb_install_apply_package() (
     local -a BB_INSTALL_PREPARED=()
     bb_install_check_package || return 1
     bb_install_runtime_dirs_ok "${RUNTIME_APPS[@]}" || return 1
-    bb_install_prepare_tools || return
+    bb_install_check_host || return
     [[ -d "$APP_DIR" ]] || owner_mkdir "$APP_DIR" || return 1
     staged=$(mktemp -d "$APP_DIR/.$APP_NAME.XXXXXXXX") || return 1
     trap 'bb_install_discard_prepared; rm -f -- "$staged/$APP_NAME" "$staged/BUILD_INFO.txt" "$staged/$UPDATE_LIST_NAME"; rmdir -- "$staged"' EXIT
@@ -1013,7 +1041,7 @@ function updateBinary() {
         echo "update 不需要 root，也不会为升级去 sudo 或改动 lingering。继续以 ${INSTALL_USER} 更新用户前缀中的二进制和运行时。"
     fi
     echo "开始更新 ${APP_NAME}：安装目录 ${APP_DIR}，用户单元 ${SYSTEMD_PATH}/${BB_INSTALL_UNIT}，用户 ${INSTALL_USER}"
-    local i app runtime_rc=0 BB_INSTALL_INFO_BAK="" BB_INSTALL_INFO_NEW=0
+    local i app runtime_rc=0 BB_INSTALL_INFO_BAK="" BB_INSTALL_INFO_NEW=0 previous_uv=0
     if [[ -L "$APP_DIR/BUILD_INFO.txt" || ( -e "$APP_DIR/BUILD_INFO.txt" && ! -f "$APP_DIR/BUILD_INFO.txt" ) ]]; then
         echo "已安装的 BUILD_INFO.txt 不是普通文件，停止更新。" >&2
         return 1
@@ -1036,6 +1064,10 @@ function updateBinary() {
               -L "$RUNTIME_DIR/$app/releases/${BB_INSTALL_PREPARED[i]}" ]]; then
             echo "$app 运行环境在准备期间已变化，取消更新，未停止服务。" >&2
             return 1
+        fi
+        if [[ -L "$RUNTIME_DIR/$app/previous" && -x "$RUNTIME_DIR/$app/previous/venv/bin/python" &&
+              "$(readlink -f "$RUNTIME_DIR/$app/previous/venv/bin/python" 2>/dev/null)" == "$RUNTIME_DIR/uv/python/"* ]]; then
+            previous_uv=1
         fi
     done
     bb_install_require_unit stable || return 1
@@ -1063,6 +1095,7 @@ function updateBinary() {
         if [[ -n "$BB_INSTALL_INFO_BAK" ]]; then
             rm -f -- "$BB_INSTALL_INFO_BAK"
         fi
+        if (( previous_uv && runtime_rc == 0 )); then bb_install_prune_legacy_uv; fi
         bb_install_report
         return "$runtime_rc"
     fi

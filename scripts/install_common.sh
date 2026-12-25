@@ -85,13 +85,23 @@ bb_prepare_runtime_release() {
   fi
 }
 
+# 新建、同版复用只接受版本私有工具。仅核验已安装的旧整合版本时识别历史共享目录。
 verify_release() {
-  local rel="$1" tool_root="${BIOBOX_PREFIX:-}"
-  [[ -x "${rel}/venv/bin/${CLI}" ]] || { echo "${TAG} 缺少 ${rel}/venv/bin/${CLI}" >&2; return 1; }
-  # 独立包在各自的版本目录准备工具，整合包在 bioBox 安装目录准备。
-  if [[ -z "$tool_root" ]]; then
-    tool_root="$(readlink -f "$rel")" || return 1
-    [[ "${tool_root%/*}" -ef "$PREFIX/releases" ]] || { echo "$TAG 版本目录不属于本套安装。" >&2; return 1; }
+  local rel tool_root scope=""
+  rel="$(readlink -f "$1")" || return 1
+  [[ ! -L "$PREFIX/releases" && "${rel%/*}" -ef "$PREFIX/releases" ]] ||
+    { echo "$TAG 版本目录不属于本套安装。" >&2; return 1; }
+  [[ -x "$rel/venv/bin/$CLI" ]] || { echo "$TAG 缺少 $rel/venv/bin/$CLI" >&2; return 1; }
+  if [[ -e "$rel/BUILD_INFO.txt" || -L "$rel/BUILD_INFO.txt" ]]; then
+    [[ -f "$rel/BUILD_INFO.txt" && ! -L "$rel/BUILD_INFO.txt" ]] || return 1
+    scope="$(sed -n '/^uv_scope=/p' "$rel/BUILD_INFO.txt")" || return 1
+    [[ -z "$scope" || "$scope" == uv_scope=release ]] || return 1
+  fi
+  tool_root="$rel"
+  if [[ -z "$scope" && "${2:-}" == installed && -n "${BIOBOX_PREFIX:-}" &&
+        "$PREFIX" == "$BIOBOX_PREFIX/runtime/$APP" && ! -e "$rel/runtime" && ! -L "$rel/runtime" ]]; then
+    tool_root="$BIOBOX_PREFIX"
+    say "历史版本 ${rel##*/} 使用旧整合包的共享工具。"
   fi
   source "$PKG/scripts/check_host_env.sh" || return 1
   bb_host_check_venv "$tool_root" "$rel/venv" || return 1
@@ -135,8 +145,9 @@ prune_releases() {
 # 在新建版本目录、改写配置或切换链接前拒绝不满足条件的宿主。
 bb_runtime_check_host() (
   source "$PKG/scripts/check_host_env.sh"
-  HOST_ENV_PREFIX="$PREFIX"
-  bb_host_init
+  [[ "$PREFIX" == /* && "$PREFIX" != / && ! -L "$PREFIX" ]] || die "套件安装目录必须是绝对路径且不能是符号链接"
+  bb_host_init_system
+  [[ "$(sed -n '/^uv_scope=/p' "$PKG/BUILD_INFO.txt")" == uv_scope=release ]] || die "安装包缺少或重复声明套件版本工具归属"
   bb_host_check_lock "$PKG/deps/$APP.txt" "$PKG/BUILD_INFO.txt" || die "安装包依赖清单缺失或摘要不符"
   bb_host_check_system
 )
@@ -188,6 +199,9 @@ bb_runtime_activate() {
      ! cmp -s "$PKG/deps/$APP.txt" "$PREFIX/releases/$id/dependency.lock"; then
     die "准备好的版本与安装包不符，取消切换"
   fi
+  # 整合包准备与启用分开执行，切换前复查解释器归属。
+  source "$PKG/scripts/check_host_env.sh"
+  bb_host_check_venv "$PREFIX/releases/$id" "$PREFIX/releases/$id/venv" || die "准备好的运行环境已变化"
   install_entry
   if [[ "$id" == "$cur" ]]; then return 0; fi
   if [[ -n "$cur" ]]; then switch_link previous "releases/$cur"; fi
@@ -219,7 +233,7 @@ bb_runtime_verify_previous() {
   [[ -L "$PREFIX/previous" && -d "$PREFIX/previous" ]] || die "previous 未指向有效版本目录"
   bb_runtime_check_target "$(readlink "$PREFIX/previous")" previous
   [[ ! "$PREFIX/current" -ef "$PREFIX/previous" ]] || die "当前版本与上一版本相同"
-  verify_release "$PREFIX/previous" || die "上一版本 $(link_target_name "$PREFIX/previous") 自检失败，不回退"
+  verify_release "$PREFIX/previous" installed || die "上一版本 $(link_target_name "$PREFIX/previous") 自检失败，不回退"
 }
 
 cmd_rollback() {
@@ -231,7 +245,7 @@ cmd_rollback() {
        ! -L "$PREFIX/previous" && ! -e "$PREFIX/previous" && "$2" != "$3" &&
        "$(readlink "$PREFIX/current")" == "releases/$3" ]] || die "运行时与回退快照不符"
     bb_runtime_check_target "releases/$2" current
-    verify_release "$PREFIX/releases/$2" || die "操作前的版本 $2 自检失败"
+    verify_release "$PREFIX/releases/$2" installed || die "操作前的版本 $2 自检失败"
     switch_link current "releases/$2"
     switch_link previous "releases/$3"
     say "已恢复操作前的版本 $2，保留回退目标 $3"
@@ -291,7 +305,7 @@ cmd_status() {
   if [[ "${APP}" == "protenix" ]]; then
     say "模型：$(info_get "${PREFIX}/conf/${APP}.env" PROTENIX_MODEL)"
   fi
-  if verify_release "${PREFIX}/current"; then
+  if verify_release "${PREFIX}/current" installed; then
     say "运行环境自检通过，资源状态单独检查。"
   else
     say "状态：已安装但不可运行（重新执行 update 或 install）"
