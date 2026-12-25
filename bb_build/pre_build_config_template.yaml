@@ -1,6 +1,6 @@
 project:
   name: bioBox
-  version: v0.0.20
+  version: v0.0.21
 
 # 用户工具版本只改下面两行，然后依次执行 bash scripts/gen_pre_build_config.sh all 和 bash scripts/gen_pre_build_config.sh locks。
 # 两个架构和各套件的 Python 系列由精确版本推导。
