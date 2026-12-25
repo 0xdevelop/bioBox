@@ -3,6 +3,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	"flag"
 	"fmt"
 	"os"
@@ -13,6 +14,8 @@ import (
 )
 
 func main() {
+	locks := flag.Bool("locks", false, "显式解析并更新所有套件的两架构依赖清单")
+	pack := flag.Bool("pack", false, "导出时核对当前检出的依赖清单")
 	validatePath := flag.String("validate", "", "校验已有 gen yaml 路径")
 	exportPath := flag.String("export", "", "导出 shell 变量（供 build.sh source）")
 	sources := flag.Bool("sources", false, "从模板读取各子模块的同步目标")
@@ -41,6 +44,10 @@ func main() {
 		fail(err.Error())
 	}
 	switch {
+	case *locks:
+		if err := template.GenerateBuildLocks(); err != nil {
+			fail(err.Error())
+		}
 	case *sources:
 		for _, p := range template.Products {
 			fmt.Printf("%s\t%s\t%s\n", p.Name, p.SrcPath, p.SourceRef)
@@ -56,6 +63,19 @@ func main() {
 		cfg, err := template.LoadBuildTarget(*exportPath)
 		if err != nil {
 			fail(err.Error())
+		}
+		if *pack {
+			for _, product := range cfg.Products {
+				sha, err := product.BuildSourceCommit()
+				if err != nil {
+					fail(err.Error())
+				}
+				data, err := cfg.LoadBuildLock(product, cfg.Target.Goarch, sha)
+				if err != nil {
+					fail(err.Error())
+				}
+				fmt.Printf("PRODUCT_%s_LOCK_SHA256='%x'\n", strings.ToUpper(product.Name), sha256.Sum256(data))
+			}
 		}
 		printExport(cfg)
 	case *target != "":
@@ -80,7 +100,7 @@ func main() {
 		fmt.Printf("[gen_pre_build_config] wrote %s (%s/%s)\n", outName, goos, goarch)
 	default:
 		fmt.Fprintf(os.Stderr, "usage:\n")
-		fmt.Fprintf(os.Stderr, "  go run scripts/gen_pre_build_config.go -sources|-sdks\n")
+		fmt.Fprintf(os.Stderr, "  go run scripts/gen_pre_build_config.go -sources|-sdks|-locks\n")
 		fmt.Fprintf(os.Stderr, "  go run scripts/gen_pre_build_config.go -target linux_amd64|linux_arm64\n")
 		fmt.Fprintf(os.Stderr, "  go run scripts/gen_pre_build_config.go -validate bb_build/gen_pre_build_config_linux_amd64.yaml\n")
 		fmt.Fprintf(os.Stderr, "  go run scripts/gen_pre_build_config.go -export bb_build/gen_pre_build_config_linux_amd64.yaml\n")

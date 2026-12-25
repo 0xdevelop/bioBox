@@ -58,15 +58,20 @@ if [[ "${1:-}" == "python" && "${2:-}" == "find" && "${3:-}" == "$python_pin" ]]
   echo "${UV_PYTHON_INSTALL_DIR:-/tmp}/python-managed"
   exit 0
 fi
-if [[ "$1 $2" == 'venv --python' && "$3" == "$UV_PYTHON_INSTALL_DIR/python-managed" && "$4" == --seed ]]; then
-  mkdir -p "$5/bin"
+if [[ "$1 $2" == 'venv --python' && "$3" == "$UV_PYTHON_INSTALL_DIR/python-managed" && $# == 4 ]]; then
+  mkdir -p "$4/bin"
   python=$3
   if [[ -f "$HOME/foreign-venv" ]]; then python=/usr/bin/true; fi
-  ln -s "$python" "$5/bin/python"
+  ln -s "$python" "$4/bin/python"
   exit 0
 fi
 # 到达首个依赖步骤即停止，不安装任何包。
-if [[ "$1 $2 $3" == 'pip install --python' ]]; then echo "$0 $4"; exit 83; fi
+if [[ "$1 $2 $3" == 'pip install --python' ]]; then
+  [[ "$*" == *' --no-deps '* && "$*" == *' --only-binary :all: --require-hashes -r '* ]] || exit 81
+  grep -q '^torch==.* --hash=sha256:' "${!#}" || exit 82
+  echo "$0 $4"
+  exit 83
+fi
 exit 93
 UVSTUB
 cat > "${out}/bin/nvidia-smi" <<'SMISTUB'
@@ -87,6 +92,7 @@ NVCCSTUB
 chmod a+x "${out}/bin/uv" "${out}/bin/nvidia-smi" "${out}/cuda/bin/nvcc"
 # 本地验证兼容性和拒绝路径，全部输入来自夹具，不调用真实安装器。
 mkdir -p "$out/portable"
+ln -s "$(command -v sha256sum)" "$out/portable/sha256sum"
 cat > "$out/portable/uname" <<'STUB'
 #!/bin/bash
 case "$1" in -s) echo Linux ;; -m) echo "${BB_TEST_MACHINE:-x86_64}" ;; -r) echo fixture-kernel ;; *) exit 1 ;; esac
@@ -277,8 +283,12 @@ bb_test_suite_tools() (
   cp "$ROOT/bb_build/gen_runtime_versions.env" "$pkg/BUILD_INFO.txt"
   cp "$ROOT/scripts/suites/$suite/prepare_runtime_$suite.sh" "$script"
   cp "$ROOT/bb_suites/$suite/$suite.env" "$pkg/conf/"
-  touch "$pkg/src/$suite/setup.py" "$pkg/deps/$suite.txt"
-  echo fixture > "$pkg/src/SRC_SHA"
+  touch "$pkg/src/$suite/setup.py"
+  local lock="$pkg/deps/$suite.txt" digest
+  cp "$ROOT/bb_suites/$suite/locks/linux_amd64.txt" "$lock"
+  sed -n 's/^# src_sha=//p' "$lock" > "$pkg/src/SRC_SHA"
+  digest=$(sha256sum < "$lock")
+  printf 'dependency_lock_sha256=%s\n' "${digest%% *}" >> "$pkg/BUILD_INFO.txt"
   sed "s|@PREFIX@|$prefix|g" "$pkg/conf/$suite.env" > "$conf"
   cat >> "$conf" <<CONF
 UV_BIN=$out/foreign/uv
@@ -291,6 +301,12 @@ RUNTIME_CACHE_DIR="custom cache"
 CONF
   cp "$conf" "$pkg/original"
   local prepare='export BIOBOX_PREFIX="$HOST_ENV_PREFIX" PREFIX_ROOT="$2" SKIP_WEIGHTS=1; exec bash "$1"'
+  if bb_test_host_fixture -c "export BB_TEST_MACHINE=aarch64; $prepare" _ "$script" "$pkg/wrong" > "$pkg/rejected" 2>&1; then fail "$suite accepted wrong architecture"; fi
+  grep -q '依赖清单与平台' "$pkg/rejected" || { cat "$pkg/rejected" >&2; fail "$suite lock architecture"; }
+  echo 'extra==1' >> "$lock"
+  if bb_test_host_fixture -c "$prepare" _ "$script" "$pkg/wrong" > "$pkg/rejected" 2>&1; then fail "$suite accepted modified lock"; fi
+  grep -q '依赖清单缺失或摘要不符' "$pkg/rejected" || fail "$suite missed lock digest"
+  cp "$ROOT/bb_suites/$suite/locks/linux_amd64.txt" "$lock"
   touch "$out/home/foreign-venv"
   if bb_test_host_fixture -c "$prepare" _ "$script" "$pkg/outside" > "$pkg/rejected" 2>&1; then fail "$suite accepted external Python"; fi
   grep -q '未绑定本套托管的 Python' "$pkg/rejected" || fail "$suite missed external Python after venv creation"

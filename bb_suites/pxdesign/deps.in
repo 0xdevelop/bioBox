@@ -1,0 +1,9 @@
+# 上游 requirements.txt 之外的直接依赖。Git 源固定完整提交。
+protenix @ git+https://github.com/bytedance/Protenix.git@d18aa1daadd02a001b32bc7fa2278fc8a2f8f025
+pxdbench @ git+https://github.com/bytedance/PXDesignBench.git@f6d0d72496c23ca1374df5943754f3454ae8c549
+colabdesign @ git+https://github.com/sokrypton/ColabDesign.git@8fd167defd1b0f98e29f00584ff4f3987e6935dc
+jax[cuda13]
+einops
+natsort
+dm-tree
+posix_ipc

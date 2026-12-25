@@ -137,6 +137,9 @@ while IFS=$'\t' read -r suite path ref; do
       echo "$suite SHA not available locally; fetch and validation deferred until sync"
     fi
   fi
+  if [[ "$old" != "$next" ]]; then
+    echo "[upstreams] $suite source changed: review dependencies and run bash scripts/gen_pre_build_config.sh locks after sync"
+  fi
   printf '%s\t%s\t%s\t%s\n' "$suite" "$path" "$old" "$next" >> "$work/plan"
 done < "$work/products"
 generated=(gen_pre_build_config_linux_amd64.yaml gen_pre_build_config_linux_arm64.yaml gen_runtime_versions.env)

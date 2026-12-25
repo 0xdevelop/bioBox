@@ -12,7 +12,7 @@
 
 - `build_srcs/protenix` 引用 [bytedance/Protenix](https://github.com/bytedance/Protenix)，`build_srcs/pxdesign` 引用 [bytedance/PXDesign](https://github.com/bytedance/PXDesign)。主仓以两个 gitlink 锁定构建提交。Linux `pack` 要求子模块已检出且 HEAD 与 gitlink 一致，再用 `git archive` 导出快照，在 `src/SRC_SHA` 记录来源。
 - `products[].source_ref` 只供 [显式更新上游](../dev/build.md#上游版本选择) 选择目标。默认 `latest` 指远端默认分支 HEAD。构建不自动解析这个值，更新子模块也不改 PXDesign 自身的依赖。
-- 上游 `requirements.txt` 钉位在 3.14/aarch64/cu130 上不可用时，用仓库 `bb_suites/<suite>/deps.txt` 覆盖，并在文件内逐条写原因
+- 上游 `requirements.txt` 中有不兼容的版本时，在 `bb_suites/<suite>/deps.txt` 声明覆盖及理由。仅在生成[套件依赖清单](../dev/build.md#套件依赖清单)时解析覆盖，安装使用目标架构已锁定的结果。
 - 运行期兼容补丁（如 argparse `%`、pxdbench json float32）只打在 prefix 内快照或 site-packages，不回写 submodule
 
 ## 双 prefix

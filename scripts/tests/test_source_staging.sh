@@ -81,7 +81,7 @@ bb_test_source_reject() {
   cp "$ROOT"/{go.mod,go.sum} "$WORK/consumer/"
   cp "$ROOT"/scripts/{repo_src_defaults.sh,gen_pre_build_config.go,update_upstreams.sh} "$WORK/consumer/scripts/"
   cp "$ROOT"/bb_build/{pre_build_config_template,gen_pre_build_config_linux_amd64,gen_pre_build_config_linux_arm64}.yaml "$WORK/consumer/bb_build/"
-  cp "$ROOT"/bb_build/{config.go,gen_runtime_versions.env} "$WORK/consumer/bb_build/"
+  cp "$ROOT"/bb_build/{config.go,dependency_lock.go,gen_runtime_versions.env} "$WORK/consumer/bb_build/"
   # 现场可固定为任意标签或 SHA。临时仓库使用自己的版本候选。
   sed -E 's/^( +source_ref:).*/\1 latest/' "$ROOT/bb_build/pre_build_config_template.yaml" > "$WORK/consumer/bb_build/pre_build_config_template.yaml"
   ROOT="$WORK/consumer"

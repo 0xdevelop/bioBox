@@ -1,0 +1,2 @@
+# 上游 requirements.txt 之外的直接依赖。版本覆盖沿用 deps.txt。
+cuequivariance-ops-torch-cu13

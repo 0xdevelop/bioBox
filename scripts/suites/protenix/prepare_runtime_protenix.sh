@@ -23,23 +23,10 @@ else
   PREFIX="${PROTENIX_PREFIX:-${ROOT}/bb_prefix/protenix}"
 fi
 
-if [[ -n "${PROTENIX_OVERRIDES:-}" ]]; then
-  OVERRIDES="${PROTENIX_OVERRIDES}"
-elif [[ -f "${ROOT}/bb_suites/protenix/deps.txt" ]]; then
-  OVERRIDES="${ROOT}/bb_suites/protenix/deps.txt"
-else
-  OVERRIDES="${ROOT}/deps/protenix.txt"
-fi
-TORCH_INDEX_URL="${TORCH_INDEX_URL:-https://download.pytorch.org/whl/cu130}"
-PYPI_INDEX_URL="${PYPI_INDEX_URL:-https://pypi.org/simple}"
 export CUDA_HOME="${CUDA_HOME:-/usr/local/cuda-13.0}"
 VENV="${PREFIX}/venv"
 LOG_DIR="${PREFIX}/logs"
 TAG="[prepare_runtime_protenix]"
-
-TORCH_SPEC=(torch==2.14.1+cu130 torchvision==0.29.1+cu130)
-EXTRA_REQS=(cuequivariance-ops-torch-cu13)
-NO_BUILD_ISOLATION_PKGS=(deepspeed)
 
 die() { echo "${TAG} FAIL: $*" >&2; exit 1; }
 
@@ -104,7 +91,6 @@ stage_upstream_src() {
   mv "${STAGE}.partial" "${STAGE}"
 }
 
-
 # 归档回归只加载函数，禁止在 source 时执行准备动作。
 [[ "${BASH_SOURCE[0]}" == "$0" ]] || return 0
 
@@ -113,13 +99,13 @@ source "$SCRIPTS_DIR/runtime_env.sh"
 bb_runtime_prepare_tools "${BIOBOX_PREFIX:-$PREFIX}" "$VENV"
 readonly PREFIX VENV
 
-[[ -f "${OVERRIDES}" ]] || die "override file missing: ${OVERRIDES}"
 resolve_src
 case "${SRC_MODE}" in copy|git) ;; *) die "invalid PROTENIX_SRC_MODE: ${SRC_MODE} (expected copy or git)" ;; esac
 [[ -f "${SRC}/setup.py" ]] || die "Protenix setup.py missing under ${SRC}"
+resolve_src_sha
+bb_runtime_load_lock protenix "$ROOT" "$SRC_SHA"
 
 mkdir -p "${PREFIX}"/{logs,conf,src}
-resolve_src_sha
 echo "${TAG} src_sha=${SRC_SHA}"
 
 ENV_FILE="${PROTENIX_ENV_FILE:-${PREFIX}/conf/protenix.env}"
@@ -155,7 +141,8 @@ READY_MARK="${PREFIX}/conf/install.ready"
 STAGE="${PREFIX}/src/protenix-${SRC_SHA:0:12}"
 if [[ "${SKIP_WEIGHTS:-0}" != "1" && "${RECREATE_VENV:-0}" != "1" && -x "${VENV}/bin/protenix" && -x "${VENV}/bin/python" && -s "${CKPT}" && -f "${STAGE}/setup.py" ]]; then
   PYV="$("${VENV}/bin/python" -c 'import sys;print("%d.%d.%d"%sys.version_info[:3])')"
-  if [[ "${PYV}" == "$BB_HOST_PYTHON_PIN" ]]; then
+  if [[ "$PYV" == "$BB_HOST_PYTHON_PIN" ]] &&
+     bb_host_check_dependencies protenix "${BIOBOX_PREFIX:-$PREFIX}" "$VENV/bin/python" "$BB_RUNTIME_LOCK"; then
     bb_host_check_venv "${BIOBOX_PREFIX:-$PREFIX}" "$VENV" "$BB_RUNTIME_PYTHON"
     {
       echo "src_sha=${SRC_SHA}"
@@ -173,7 +160,7 @@ if [[ "${RECREATE_VENV:-0}" == "1" && -d "${VENV}" ]]; then
   rm -f "${READY_MARK}"
 fi
 if [[ ! -x "${VENV}/bin/python" ]]; then
-  bb_runtime_run_step "$TAG" "$LOG_DIR" venv "$UV_BIN" venv --python "$BB_RUNTIME_PYTHON" --seed "$VENV"
+  bb_runtime_run_step "$TAG" "$LOG_DIR" venv "$UV_BIN" venv --python "$BB_RUNTIME_PYTHON" "$VENV"
 fi
 bb_host_check_venv "${BIOBOX_PREFIX:-$PREFIX}" "$VENV" "$BB_RUNTIME_PYTHON"
 PYV="$("${VENV}/bin/python" -c 'import sys;print("%d.%d.%d"%sys.version_info[:3])')"
@@ -181,22 +168,10 @@ PYV="$("${VENV}/bin/python" -c 'import sys;print("%d.%d.%d"%sys.version_info[:3]
 echo "${TAG} python=${PYV}"
 export VIRTUAL_ENV="${VENV}"
 
-bb_runtime_run_step "$TAG" "$LOG_DIR" torch "${UV_BIN}" pip install --python "${VENV}/bin/python" \
-  --index-url "${PYPI_INDEX_URL}" --extra-index-url "${TORCH_INDEX_URL}" --index-strategy unsafe-best-match \
-  "${TORCH_SPEC[@]}"
-
-bb_runtime_run_step "$TAG" "$LOG_DIR" build_tools "${UV_BIN}" pip install --python "${VENV}/bin/python" --index-url "${PYPI_INDEX_URL}" \
-  setuptools wheel ninja packaging cython "numpy>=2.4.1,<2.5"
-
+bb_runtime_install_dependencies
 stage_upstream_src
-
-NBI_ARGS=()
-for p in "${NO_BUILD_ISOLATION_PKGS[@]}"; do NBI_ARGS+=(--no-build-isolation-package "${p}"); done
-bb_runtime_run_step "$TAG" "$LOG_DIR" protenix env DS_BUILD_OPS=0 "${UV_BIN}" pip install --python "${VENV}/bin/python" \
-  --override "${OVERRIDES}" \
-  --index-url "${PYPI_INDEX_URL}" --extra-index-url "${TORCH_INDEX_URL}" --index-strategy unsafe-best-match \
-  "${NBI_ARGS[@]}" \
-  "${STAGE}" "${EXTRA_REQS[@]}"
+bb_runtime_run_step "$TAG" "$LOG_DIR" protenix env DS_BUILD_OPS=0 "$UV_BIN" pip install --python "$VENV/bin/python" \
+  --no-deps --no-index --no-build-isolation "$STAGE"
 
 [[ -x "${VENV}/bin/protenix" ]] || die "protenix console_script missing after install"
 export PATH="${VENV}/bin:${CUDA_HOME}/bin:${PATH}"
@@ -212,6 +187,7 @@ print("biotite", biotite.__version__, "rdkit", rdkit.__version__, "cuequivarianc
 '
 cat "${LOG_DIR}/install_verify_import.log"
 bb_runtime_run_step "$TAG" "$LOG_DIR" verify_cli "${VENV}/bin/protenix" --help
+bb_host_check_dependencies protenix "${BIOBOX_PREFIX:-$PREFIX}" "$VENV/bin/python" "$BB_RUNTIME_LOCK"
 "${UV_BIN}" pip freeze --python "${VENV}/bin/python" > "${PREFIX}/conf/pip-freeze.txt"
 echo "${TAG} freeze -> ${PREFIX}/conf/pip-freeze.txt"
 

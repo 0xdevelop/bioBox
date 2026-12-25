@@ -14,11 +14,16 @@ if ! command -v go >/dev/null 2>&1; then
 fi
 
 usage() {
-  echo "Usage: $0 <linux_amd64|linux_arm64|validate <yaml>|export <yaml>|all>" >&2
+  echo "Usage: $0 <linux_amd64|linux_arm64|validate <yaml>|export <yaml>|all|locks>" >&2
   exit 2
 }
 
 case "${1:-}" in
+  locks)
+    [[ $# == 1 ]] || usage
+    mkdir -p tmp
+    go run scripts/gen_pre_build_config.go -locks
+    ;;
   linux_amd64|linux_arm64)
     go run scripts/gen_pre_build_config.go -target "$1"
     ;;

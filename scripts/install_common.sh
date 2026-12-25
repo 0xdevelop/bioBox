@@ -57,15 +57,18 @@ bb_prepare_runtime_release() {
   mkdir -p "${rel}"
   say "准备运行环境 ${id} -> ${rel}"
   local rc=0
-  local -a runtime_env=(PREFIX_ROOT= "${PREFIX_VAR}=${rel}" "${APP_UPPER}_ENV_FILE=${PREFIX}/conf/${APP}.env")
+  # 从 ZIP 安装时，源码和提交只取包内快照。仓内准备仍可显式选择开发目录。
+  local -a runtime_env=(-u SRC_SHA -u SRC_SHA_FILE -u "${APP_UPPER}_SRC" -u "${APP_UPPER}_SRC_MODE"
+    -u "REPO_${APP_UPPER}_SRC" PREFIX_ROOT= "${PREFIX_VAR}=${rel}" "${APP_UPPER}_ENV_FILE=${PREFIX}/conf/${APP}.env")
   if [[ "$APP" == pxdesign ]]; then
     runtime_env+=("PXDESIGN_DATA=${PREFIX}/data")
   fi
   env "${runtime_env[@]}" bash "${PKG}/scripts/prepare_runtime_${APP}.sh" || rc=$?
   if [[ $rc == 0 ]]; then
-    cp -f "${PKG}/BUILD_INFO.txt" "${rel}/BUILD_INFO.txt"
-    [[ -d "${PKG}/examples" ]] && cp -a "${PKG}/examples" "${rel}/examples"
-    verify_release "$rel" || rc=$?
+    cp -f "${PKG}/BUILD_INFO.txt" "${rel}/BUILD_INFO.txt" || rc=1
+    cp "$PKG/deps/$APP.txt" "$rel/dependency.lock" || rc=1
+    if [[ -d "${PKG}/examples" ]]; then cp -a "${PKG}/examples" "${rel}/examples" || rc=1; fi
+    if [[ $rc == 0 ]]; then verify_release "$rel" || rc=$?; fi
   fi
   if [[ ${rc} -ne 0 ]]; then
     # 日志与半成品分开，失败后仍可查本套件最近一次失败的同名步骤。
@@ -92,6 +95,13 @@ verify_release() {
   fi
   source "$PKG/scripts/check_host_env.sh" || return 1
   bb_host_check_venv "$tool_root" "$rel/venv" || return 1
+  # 旧版没有锁文件，回退时沿用旧版自检。新版按目标自己的清单核验。
+  if [[ -e "$rel/dependency.lock" || -L "$rel/dependency.lock" ]] ||
+     grep -q '^dependency_lock_sha256=' "$rel/BUILD_INFO.txt" 2>/dev/null; then
+    bb_host_check_lock "$rel/dependency.lock" "$rel/BUILD_INFO.txt" ||
+      { say "运行环境缺少依赖清单或摘要不符" >&2; return 1; }
+    bb_host_check_dependencies "$APP" "$tool_root" "$rel/venv/bin/python" "$rel/dependency.lock" || return 1
+  fi
   # 上游 import 时可能触发自定义内核，需与运行期一致的环境
   local help_args=(--help)
   [[ "${CLI}" == "pxdesign" ]] && help_args=(pipeline --help)
@@ -127,6 +137,7 @@ bb_runtime_check_host() (
   source "$PKG/scripts/check_host_env.sh"
   HOST_ENV_PREFIX="$PREFIX"
   bb_host_init
+  bb_host_check_lock "$PKG/deps/$APP.txt" "$PKG/BUILD_INFO.txt" || die "安装包依赖清单缺失或摘要不符"
   bb_host_check_system
 )
 
@@ -155,7 +166,10 @@ bb_runtime_prepare_change() {
     echo "$APP" > "$MARKER"
   fi
   write_conf_if_missing
-  if [[ "$BB_RUNTIME_TARGET" == "$cur" ]] && verify_release "$PREFIX/current"; then
+  # 同版重建可能已占用原目录名，用包记录和自检结果识别可复用的当前版本。
+  if [[ -n "$cur" ]] && cmp -s "$PKG/BUILD_INFO.txt" "$PREFIX/current/BUILD_INFO.txt" &&
+     bb_runtime_verify_current && verify_release "$PREFIX/current"; then
+    BB_RUNTIME_TARGET=$cur
     say "复用已自检的运行环境 $cur"
     return 0
   fi
@@ -170,9 +184,9 @@ bb_runtime_activate() {
   [[ -f "$MARKER" && ! -L "$MARKER" && "$(<"$MARKER")" == "$APP" && "$(link_target_name "$PREFIX/current")" == "$cur" ]] ||
     die "准备期间安装归属或当前版本已变化，取消切换"
   bb_runtime_check_target "releases/$id" "准备好的运行环境"
-  if [[ "$id" != "$cur" ]]; then
-    cmp -s "$PKG/BUILD_INFO.txt" "$PREFIX/releases/$id/BUILD_INFO.txt" ||
-      die "准备好的版本与安装包不符，取消切换"
+  if ! cmp -s "$PKG/BUILD_INFO.txt" "$PREFIX/releases/$id/BUILD_INFO.txt" ||
+     ! cmp -s "$PKG/deps/$APP.txt" "$PREFIX/releases/$id/dependency.lock"; then
+    die "准备好的版本与安装包不符，取消切换"
   fi
   install_entry
   if [[ "$id" == "$cur" ]]; then return 0; fi

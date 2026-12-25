@@ -53,11 +53,27 @@ git submodule update --init --recursive
 
 ## uv 和 Python 版本
 
-只在 [预构建模板](../../bb_build/pre_build_config_template.yaml) 顶部填写 `host_capability.uv_version` 和 `host_capability.python_version`。两项都要写到补丁号。执行 `bash scripts/gen_pre_build_config.sh all`，核对并一并提交模板、两份架构 YAML 和 `bb_build/gen_runtime_versions.env` 的实际改动。更新这两个版本无须同步子模块。
+只在 [预构建模板](../../bb_build/pre_build_config_template.yaml) 顶部填写 `host_capability.uv_version` 和 `host_capability.python_version`。两项都要写到补丁号。执行 `bash scripts/gen_pre_build_config.sh all`，再按下节刷新依赖清单。核对并一并提交模板、两份架构 YAML、`bb_build/gen_runtime_versions.env` 和清单的实际改动。更新这两个版本无须同步子模块。
 
 生成器从 Python 精确版本推导主次版本，供各套件使用。源码目录的宿主检查读取生成的两行版本记录。配置导出和发版前检查都会核对生成结果。打包时把精确版本写入整合包和每个套件的 `BUILD_INFO.txt`，安装端只读本包记录。构建阶段不安装这两项工具。
 
 升级后仍需分别验证两个架构的工具可用性、各套件依赖和旧环境回退。可先用 `bash scripts/tests/test_source_staging.sh` 验证生成与导出，用 `bash scripts/tests/check_host_env.sh --portable` 验证工具选择。两项都使用本地测试数据。
+
+## 套件依赖清单
+
+日常构建、Actions 和安装都使用已提交的清单。只有维护者变更工具版本、上游提交、依赖声明、CUDA 索引或补丁时，才在仓库根用模板指定的 uv 执行 `bash scripts/gen_pre_build_config.sh locks`。先确认子模块已检出目标提交。此操作会访问软件源，解析两个 Linux 架构，无须 GPU。常规 `all` 和上游预览都不会更新依赖版本。
+
+| 维护位置 | 用途 |
+| --- | --- |
+| `build_srcs/<套件>/requirements.txt` | 读取子模块当前提交声明的直接依赖 |
+| `bb_suites/<套件>/deps.in` | 补充直接依赖，Git 来源写完整提交 |
+| `bb_suites/<套件>/deps.txt` | 解析时覆盖上游要求，逐项记录兼容原因 |
+| `bb_suites/tools.txt` | 套件虚拟环境需要的构建工具 |
+| `bb_suites/build.txt` | 仅为隔离构建解析的后端与工具约束 |
+
+生成结果位于 `bb_suites/<套件>/locks/linux_{amd64,arm64}.txt`。审查依赖增删、精确版本、候选分发文件的 SHA-256 和 Git 提交。清单头还绑定套件、架构、工具版本、源码提交和输入摘要。普通行供 uv 安装，`# sdist` 标识源码包，`# build` 和 `# git` 分别供现有准备脚本提取构建约束与 Git 来源。
+
+`pack` 在导出配置时核对选定架构的清单。文件缺失或输入变化时停止，请先确认变更是否符合预期，再决定恢复输入还是重新生成。每个套件沿用包内 `deps/<套件>.txt`，摘要写入同包 `BUILD_INFO.txt`。详见[上传前检查](../bb_build/native_release.md#上传前检查)。
 
 ## 上游版本选择
 
@@ -67,7 +83,7 @@ git submodule update --init --recursive
 
 执行 `./scripts/update_upstreams.sh` 时，脚本先取得并验证两个候选版本，再切换检出并刷新两份架构配置和工具版本记录。若子模块有本地改动、gitlink 已暂存，或需要覆盖固化文件的未提交手改，脚本会停止。中断后可按原配置重跑。
 
-脚本不自动提交。请核对模板、生成文件和 `build_srcs/protenix`、`build_srcs/pxdesign` 两个 gitlink，自行提交实际改动。构建和发版按主仓 gitlink 取源码，不自动查询上游最新版本。
+脚本不自动提交。gitlink 变动时，核对上游依赖后按[套件依赖清单](#套件依赖清单)刷新。请核对模板、生成文件和 `build_srcs/protenix`、`build_srcs/pxdesign` 两个 gitlink，一并提交实际改动。构建和发版按主仓 gitlink 取源码，不自动查询上游最新版本。
 
 ## 包内示例
 

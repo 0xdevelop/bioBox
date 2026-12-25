@@ -132,6 +132,69 @@ bb_runtime_prepare_tools() {
   log "本套 Python $BB_RUNTIME_PYTHON_VERSION 使用 $BB_RUNTIME_PYTHON"
 }
 
+# 仓内和离仓共用同一份锁定结果。这里不解析版本范围，不读宿主的依赖覆盖文件。
+bb_runtime_load_lock() {
+  local app=$1 root=$2 source=$3 lock digest
+  if [[ -f "$root/scripts/gen_pre_build_config.go" ]]; then
+    lock="$root/bb_suites/$app/locks/$PRODUCT_ARCH.txt"
+    digest=$(sed '1,4d' "$lock" | sha256sum) || return 1
+    [[ "$(sed -n '4p' "$lock")" == "# packages_sha256=${digest%% *}" ]] || {
+      log "$app 仓内依赖清单摘要不符，请核对生成结果。" >&2
+      return 1
+    }
+  else
+    lock="$root/deps/$app.txt"
+    bb_host_check_lock "$lock" "$root/BUILD_INFO.txt" || {
+      log "$app 依赖清单缺失或摘要不符，请核对安装包。" >&2
+      return 1
+    }
+  fi
+  if [[ ! -s "$lock" || -L "$lock" ||
+        "$(sed -n '1p' "$lock")" != "# $app $PRODUCT_ARCH uv=$BB_HOST_UV_PIN python=$BB_HOST_PYTHON_PIN" ||
+        "$(sed -n '2p' "$lock")" != "# src_sha=$source" ]]; then
+    log "$app 依赖清单与平台、工具版本或源码不符，停止准备。" >&2
+    return 1
+  fi
+  readonly BB_RUNTIME_LOCK="$lock"
+}
+
+# 先安装已核验的 wheel，再构建只有源码包的依赖。隔离构建有独立的哈希约束。
+bb_runtime_install_dependencies() (
+  local work step cuda
+  work=$(mktemp -d "$LOG_DIR/.deps.XXXXXXXX") || return 1
+  trap 'rm -rf -- "$work"' EXIT
+  awk -v dir="$work" '
+    /^# build / {sub(/^# build /,""); print > (dir "/build"); next}
+    /^# git / {sub(/^# git /,""); print > (dir "/git"); next}
+    /^#/ {next}
+    / # sdist$/ {print > (dir "/sdist"); next}
+    /^torch==/ {print > (dir "/torch"); next}
+    {print > (dir "/wheels")}
+  ' "$BB_RUNTIME_LOCK" || return 1
+  [[ -s "$work/build" && -s "$work/wheels" ]] || { echo "$TAG 依赖清单不完整" >&2; return 1; }
+  local -a install=("$UV_BIN" pip install --python "$VENV/bin/python" --no-deps)
+  local -a index=(--index-url https://pypi.org/simple)
+  if [[ -s "$work/torch" ]]; then
+    cuda=$(sed -n 's/^torch==[^ ]*+\(cu[0-9]*\) .*/\1/p' "$work/torch")
+    [[ "$cuda" =~ ^cu[0-9]+$ ]] || { echo "$TAG torch 缺少 CUDA 版本" >&2; return 1; }
+    index+=(--extra-index-url "https://download.pytorch.org/whl/$cuda" --index-strategy unsafe-best-match)
+  fi
+  for step in torch wheels; do
+    [[ -s "$work/$step" ]] || continue
+    bb_runtime_run_step "$TAG" "$LOG_DIR" "$step" "${install[@]}" "${index[@]}" \
+      --only-binary :all: --require-hashes -r "$work/$step" || return 1
+  done
+  if [[ -s "$work/sdist" ]]; then
+    bb_runtime_run_step "$TAG" "$LOG_DIR" sdist env DS_BUILD_OPS=0 "${install[@]}" "${index[@]}" \
+      --require-hashes --build-constraints "$work/build" --require-build-hashes \
+      --no-build-isolation-package deepspeed -r "$work/sdist" || return 1
+  fi
+  if [[ -s "$work/git" ]]; then
+    bb_runtime_run_step "$TAG" "$LOG_DIR" git env DS_BUILD_OPS=0 "${install[@]}" \
+      --no-index --no-build-isolation -r "$work/git" || return 1
+  fi
+)
+
 # prepare 会先查状态。只接收 stdout 的状态，确认提示和错误直接显示在终端。
 bb_runtime_resource_command() {
   local native="$1" root="$2" env_file="$3" action="$4" set_id="$5"

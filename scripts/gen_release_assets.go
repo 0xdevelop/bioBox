@@ -745,6 +745,12 @@ func (t bbReleaseTarget) inspectZip(file, p string) error {
 		for _, suite := range bbReleaseConfig.Products {
 			extra["check_set."+suite.Name] = suite.CheckSet
 		}
+	} else {
+		lock, err := readEntry(members[root+"deps/"+p+".txt"], 1<<20)
+		if err != nil || len(lock) == 0 {
+			return fmt.Errorf("%s: missing dependency lock", p)
+		}
+		extra["dependency_lock_sha256"] = fmt.Sprintf("%x", sha256.Sum256(lock))
 	}
 	if err = t.checkBI(bi, p, extra); err != nil {
 		return err
@@ -765,12 +771,37 @@ func (t bbReleaseTarget) inspectZip(file, p string) error {
 			}); err != nil {
 				return fmt.Errorf("%s@%s: %w", suite.Name, sha, err)
 			}
+			lock, err := readEntry(members[r+"deps/"+suite.Name+".txt"], 1<<20)
+			if err != nil || len(lock) == 0 {
+				return fmt.Errorf("%s: missing dependency lock", suite.Name)
+			}
+			if t.gitlinks != nil {
+				want, err := bbReleaseConfig.LoadBuildLock(suite, t.arch, sha)
+				if err != nil {
+					return err
+				}
+				if !bytes.Equal(lock, want) {
+					return fmt.Errorf("%s: packaged dependency lock differs from %s", suite.Name, suite.BuildLockPath(t.arch))
+				}
+				for _, patch := range suite.Patches {
+					path := filepath.Join("bb_suites", suite.Name, "patches", patch)
+					want, err := os.ReadFile(path)
+					if err != nil {
+						return err
+					}
+					got, err := readEntry(members[r+"patches/"+patch], 1<<20)
+					if err != nil || !bytes.Equal(got, want) {
+						return fmt.Errorf("%s: packaged patch differs from %s", suite.Name, path)
+					}
+				}
+			}
 			b, err := readEntry(members[r+"BUILD_INFO.txt"], 1<<20)
 			if err != nil {
 				return fmt.Errorf("%sBUILD_INFO.txt: %w", r, err)
 			}
 			if err = t.checkBI(b, suite.Name, map[string]string{
-				"uv_version": extra["uv_version"], "python_version": extra["python_version"],
+				"dependency_lock_sha256": fmt.Sprintf("%x", sha256.Sum256(lock)),
+				"uv_version":             extra["uv_version"], "python_version": extra["python_version"],
 				"src_sha": sha, "source_ref": suite.SourceRef, "env_policy": suite.EnvPolicy, "pinned_protenix_ref": suite.PinnedProtenixRef,
 			}); err != nil {
 				return err
@@ -1345,7 +1376,7 @@ func selfTest() error {
 	}
 	// Standalone archive parser fixtures: real ZIP format, deliberately not runtime acceptance.
 	zipPath := filepath.Join(root, "standalone.zip")
-	for _, tc := range []string{"complete", "missing-setup", "wrong-arch", "missing-python", "wrong-uv", "duplicate-member", "traversal"} {
+	for _, tc := range []string{"complete", "missing-setup", "wrong-arch", "missing-python", "wrong-uv", "missing-lock", "modified-lock", "duplicate-member", "traversal"} {
 		f, e := os.Create(zipPath)
 		must(e)
 		w := zip.NewWriter(f)
@@ -1374,6 +1405,14 @@ func selfTest() error {
 		}
 		if tc == "wrong-uv" {
 			members["protenix/BUILD_INFO.txt"] = append(bi("protenix", "arm64"), "uv_version=wrong\npython_version="+bbReleaseConfig.HostCapability.PythonVersion+"\n"...)
+		}
+		const lockPath = "protenix/deps/protenix.txt"
+		members["protenix/BUILD_INFO.txt"] = fmt.Appendf(members["protenix/BUILD_INFO.txt"], "dependency_lock_sha256=%x\n", sha256.Sum256(members[lockPath]))
+		if tc == "missing-lock" {
+			delete(members, lockPath)
+		}
+		if tc == "modified-lock" {
+			members[lockPath] = []byte("changed")
 		}
 		if tc == "traversal" {
 			members["protenix/../outside"] = []byte("fixture")

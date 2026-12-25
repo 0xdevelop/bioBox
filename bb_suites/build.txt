@@ -1,0 +1,10 @@
+# 仅供 uv 的隔离构建环境使用，包含源码发行包声明的构建后端。
+setuptools>=64
+wheel
+packaging
+cython>=3.0.10
+numpy>=2.0,<2.5
+setuptools-scm>=8
+hatchling
+hatch-vcs==0.4
+hatch-cython==0.5

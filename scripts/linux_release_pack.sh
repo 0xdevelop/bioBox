@@ -62,7 +62,7 @@ bb_pack_product() {
   local src_var="PRODUCT_${up}_SRC" sub_var="PRODUCT_${up}_BUILD_SUBDIR" env_var="PRODUCT_${up}_ENV"
   local wrap_var="PRODUCT_${up}_WRAPPER" inst_var="PRODUCT_${up}_INSTALL" prep_var="PRODUCT_${up}_RUNTIME_PREPARE"
   local policy_var="PRODUCT_${up}_ENV_POLICY" pinned_var="PRODUCT_${up}_PINNED_PROTENIX_REF" torch_var="PRODUCT_${up}_TORCH_HINT"
-  local ref_var="PRODUCT_${up}_SOURCE_REF" src_sha
+  local ref_var="PRODUCT_${up}_SOURCE_REF" lock_var="PRODUCT_${up}_LOCK_SHA256" src_sha
   local src="${!src_var}" subdir="${!sub_var}" envf="${!env_var}" wrapper="${!wrap_var}"
   local install_sh="${!inst_var}" runtime_prepare="${!prep_var}"
   local policy="${!policy_var}" pinned_ref="${!pinned_var}" torch_hint="${!torch_var}"
@@ -78,7 +78,8 @@ bb_pack_product() {
   printf '%s\n' "${src_sha}" > "${out_dir}/src/SRC_SHA"
   [[ -f "${out_dir}/src/${name}/setup.py" ]] || { echo "${TAG} git archive missing setup.py for ${name}" >&2; exit 1; }
 
-  cp -f "${ROOT}/bb_suites/${name}/deps.txt" "${out_dir}/deps/${name}.txt"
+  cp -f "${ROOT}/bb_suites/${name}/locks/linux_${GOARCH_TARGET}.txt" "${out_dir}/deps/${name}.txt"
+  printf '%s  %s\n' "${!lock_var}" "${out_dir}/deps/${name}.txt" | sha256sum -c - >/dev/null || return 1
   local patches_var="PRODUCT_${up}_PATCHES" patch
   for patch in ${!patches_var}; do
     cp -f "${ROOT}/bb_suites/${name}/patches/${patch}" "${out_dir}/patches/"
@@ -111,6 +112,7 @@ goos=${GOOS_TARGET}
 goarch=${GOARCH_TARGET}
 uv_version=${BB_HOST_UV_PIN}
 python_version=${BB_HOST_PYTHON_PIN}
+dependency_lock_sha256=${!lock_var}
 source_ref=${!ref_var}
 src_sha=${src_sha}
 env_policy=${policy}
@@ -231,7 +233,7 @@ bb_pack_target() (
   local config_file="$1" mode="$2" export_file product
   export_file="$(mktemp tmp/pack-config.XXXXXX)"
   trap 'rm -f -- "$export_file"' EXIT
-  go run scripts/gen_pre_build_config.go -export "$config_file" > "$export_file"
+  go run scripts/gen_pre_build_config.go -export "$config_file" -pack > "$export_file"
   source "$export_file"
   if [[ "$PROJECT_NAME" != "$BB_BUILD_NAME" || "$PROJECT_VERSION" != "$BB_BUILD_VERSION" ]]; then
     echo "$TAG $config_file project or version differs from bb_config/config.go" >&2

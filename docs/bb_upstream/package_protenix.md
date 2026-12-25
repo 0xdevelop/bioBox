@@ -8,7 +8,7 @@
 
 - NVIDIA 驱动与 CUDA 13 工具链（有 `nvidia-smi`、`nvcc`，默认 `CUDA_HOME=/usr/local/cuda-13.0`）
 - [uv](https://github.com/astral-sh/uv) 与 Python 3.14 属于用户工具，交付安装流程可按需补齐
-- 安装软件依赖需要网络。模型资源另行管理，默认关闭自动下载。
+- 安装软件依赖需要网络。版本和文件摘要见包内 `deps/protenix.txt`，清单摘要见 `BUILD_INFO.txt`。若提示清单缺失、摘要或架构不符，请核对下载包并重新完整解压。模型资源另行管理，默认关闭自动下载。
 - 不需要 sudo、Docker、conda
 
 ## 安装

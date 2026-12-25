@@ -203,6 +203,35 @@ bb_host_check_venv() {
   fi
 }
 
+# 安装包和已安装版本都以各自的 BUILD_INFO.txt 核对清单，不能借用另一版本。
+bb_host_check_lock() {
+  local file=$1 info=$2 want got
+  [[ -f "$file" && ! -L "$file" && -f "$info" && ! -L "$info" ]] || return 1
+  want=$(sed -n 's/^dependency_lock_sha256=//p' "$info") || return 1
+  got=$(sha256sum < "$file") || return 1
+  [[ "$want" =~ ^[0-9a-f]{64}$ && "${got%% *}" == "$want" ]]
+}
+
+# 离线比对实际安装清单。套件自身由源码提交和原有入口自检覆盖。
+bb_host_check_dependencies() {
+  local app=$1 root=$2 python=$3 lock=$4 uv="" cand expected actual
+  [[ ! -L "$root/runtime" && ! -L "$root/runtime/uv" ]] || return 1
+  for cand in "$root/runtime/uv/uv" "$root/runtime/uv/bin/uv"; do
+    [[ -x "$cand" && -f "$cand" && ! -L "$cand" && ! -L "${cand%/*}" ]] || continue
+    uv=$cand
+    break
+  done
+  [[ -n "$uv" ]] || { log "$app 找不到本套 uv，无法核对依赖。" >&2; return 1; }
+  expected=$(awk '/^# git / {sub(/^# git /,""); print; next} /^[^#]/ {print $1}' "$lock" | LC_ALL=C sort) || return 1
+  # status 和 rollback 不经过工具初始化。显式 UV_CONFIG_FILE 即使有 --no-config 也会被读取。
+  actual=$(env -i TMPDIR="${TMPDIR:-/tmp}" "$uv" --no-config --offline --no-cache pip freeze \
+    --python "$python" --exclude "$app" | LC_ALL=C sort) || return 1
+  if [[ -z "$expected" || "$expected" != "$actual" ]]; then
+    log "$app 已安装的依赖与本版本锁定清单不符，不能复用。" >&2
+    return 1
+  fi
+}
+
 # 同时识别既有的两种本地布局。
 pick_uv() {
   local cand python report
@@ -319,6 +348,9 @@ bb_host_init() {
   # 不继承调用者的工具、虚拟环境、缓存或 Python 搜索路径。
   unset UV UV_BIN BB_RUNTIME_PYTHON UV_PYTHON UV_CONFIG_FILE UV_PROJECT_ENVIRONMENT UV_UNMANAGED_INSTALL \
     UV_SYSTEM_PYTHON UV_PYTHON_PREFERENCE UV_NO_MANAGED_PYTHON VIRTUAL_ENV CONDA_PREFIX PYTHONHOME PYTHONPATH
+  unset UV_CONSTRAINT UV_BUILD_CONSTRAINT UV_OVERRIDE UV_REQUIREMENT UV_INDEX UV_DEFAULT_INDEX UV_INDEX_URL \
+    UV_EXTRA_INDEX_URL UV_FIND_LINKS UV_TARGET UV_PREFIX UV_NO_VERIFY_HASHES UV_NO_VERIFY_BUILD_HASHES \
+    UV_NO_BUILD_ISOLATION UV_NO_BUILD_ISOLATION_PACKAGE UV_VENV_SEED UV_PYTHON_PLATFORM
   UV_INSTALL_DIR="${PREFIX%/}/runtime/uv"
   export UV_PYTHON_INSTALL_DIR="$UV_INSTALL_DIR/python" UV_CACHE_DIR="$UV_INSTALL_DIR/cache"
   export UV_NO_CONFIG=1 PYTHONNOUSERSITE=1

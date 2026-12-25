@@ -56,6 +56,8 @@ for suite in "${RUNTIME_APPS[@]}"; do
     for script in check_host_env.sh prepare_runtime_tools.sh; do
         cmp "$root/$script" "$root/runtime/$suite/scripts/$script"
     done
+    cmp scripts/install_common.sh "$root/runtime/$suite/scripts/install_common.sh"
+    cmp "scripts/suites/$suite/prepare_runtime_$suite.sh" "$root/runtime/$suite/scripts/prepare_runtime_$suite.sh"
 done
 [[ ! -f "$root/conf/config.yaml" ]] || { echo 'bundle must not ship conf/config.yaml' >&2; exit 1; }
 python3 - "$root" "${RUNTIME_APPS[@]}" <<'PYCODE'

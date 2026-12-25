@@ -1,11 +1,82 @@
 package bb_build
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestBuildDependencyLock(t *testing.T) {
+	cfg, err := LoadBuildConfig(filepath.Base(BuildTemplate), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(t.TempDir())
+	p := BuildProduct{Name: "fixture", Patches: []string{"local.patch"}}
+	write := func(path, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	inputs := []string{"tools.txt", "build.txt", "fixture/deps.txt", "fixture/deps.in", "fixture/patches/local.patch"}
+	for _, path := range inputs {
+		write("bb_suites/"+path, "original")
+	}
+	source := strings.Repeat("a", 40)
+	header, err := cfg.buildLockHeader(p, "arm64", source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := fmt.Sprintf("# build backend==1 --hash=sha256:%x\nexample==1 --hash=sha256:%x\n", sha256.Sum256(nil), sha256.Sum256([]byte("example")))
+	data := fmt.Sprintf("%s# packages_sha256=%x\n%s", header, sha256.Sum256([]byte(body)), body)
+	path := p.BuildLockPath("arm64")
+	write(path, data)
+	if _, err := cfg.LoadBuildLock(p, "arm64", source); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cfg.LoadBuildLock(p, "arm64", strings.Repeat("b", 40)); err == nil {
+		t.Fatal("accepted a different source commit")
+	}
+	for _, invalid := range []string{strings.Replace(data, "linux_arm64", "linux_amd64", 1), data + "extra==2\n"} {
+		write(path, invalid)
+		if _, err := cfg.LoadBuildLock(p, "arm64", source); err == nil {
+			t.Fatal("accepted a mismatched lock")
+		}
+	}
+	write(path, data)
+	for _, file := range inputs {
+		write("bb_suites/"+file, "changed")
+		if _, err := cfg.LoadBuildLock(p, "arm64", source); err == nil {
+			t.Fatalf("did not detect change to %s", file)
+		}
+		write("bb_suites/"+file, "original")
+	}
+}
+
+func TestBuildLockRequirements(t *testing.T) {
+	const pkg = "[[packages]]\nname = 'example'\nversion = '1.2'\n"
+	sha := strings.Repeat("a", 40)
+	git := pkg + "vcs = { type = 'git', url = 'https://github.com/example/sample.git', commit-id = '" + sha + "', requested-revision = '" + sha + "' }\n"
+	wheel := pkg + "wheels = [{hashes = {sha256 = '" + strings.Repeat("1", 64) + "'}}]\n"
+	if got, err := buildLockRequirements([]byte(git), false); err != nil || !strings.HasSuffix(string(got), "@"+sha+"\n") {
+		t.Fatalf("fixed revision: %s %v", got, err)
+	}
+	if got, err := buildLockRequirements([]byte(wheel), true); err != nil || !strings.HasPrefix(string(got), "# build example==1.2 --hash=sha256:") {
+		t.Fatalf("hashed build package: %s %v", got, err)
+	}
+	for _, input := range []string{"", pkg, wheel + wheel, strings.Replace(git, "requested-revision = '"+sha, "requested-revision = 'main", 1)} {
+		if _, err := buildLockRequirements([]byte(input), false); err == nil {
+			t.Fatalf("accepted invalid resolution %q", input)
+		}
+	}
+}
 
 func TestBuildToolVersions(t *testing.T) {
 	template, err := os.ReadFile(filepath.Base(BuildTemplate))

@@ -23,18 +23,6 @@ else
   PREFIX="${PXDESIGN_PREFIX:-${ROOT}/bb_prefix/pxdesign}"
 fi
 
-PINNED_PROTENIX_REF="${PINNED_PROTENIX_REF:-d18aa1daadd02a001b32bc7fa2278fc8a2f8f025}"
-PXDBENCH_REF="${PXDBENCH_REF:-f6d0d72496c23ca1374df5943754f3454ae8c549}"
-COLABDESIGN_REF="${COLABDESIGN_REF:-8fd167defd1b0f98e29f00584ff4f3987e6935dc}"
-if [[ -n "${PXDESIGN_OVERRIDES:-}" ]]; then
-  OVERRIDES="${PXDESIGN_OVERRIDES}"
-elif [[ -f "${ROOT}/bb_suites/pxdesign/deps.txt" ]]; then
-  OVERRIDES="${ROOT}/bb_suites/pxdesign/deps.txt"
-else
-  OVERRIDES="${ROOT}/deps/pxdesign.txt"
-fi
-TORCH_INDEX_URL="${TORCH_INDEX_URL:-https://download.pytorch.org/whl/cu130}"
-PYPI_INDEX_URL="${PYPI_INDEX_URL:-https://pypi.org/simple}"
 export CUDA_HOME="${CUDA_HOME:-/usr/local/cuda-13.0}"
 VENV="${PREFIX}/venv"
 LOG_DIR="${PREFIX}/logs"
@@ -112,10 +100,11 @@ source "$SCRIPTS_DIR/runtime_env.sh"
 bb_runtime_prepare_tools "${BIOBOX_PREFIX:-$PREFIX}" "$VENV"
 readonly PREFIX VENV
 
-[[ -f "${OVERRIDES}" ]] || die "override file missing: ${OVERRIDES}"
 resolve_src
 case "${SRC_MODE}" in copy|git) ;; *) die "invalid PXDESIGN_SRC_MODE: ${SRC_MODE} (expected copy or git)" ;; esac
 [[ -f "${SRC}/setup.py" ]] || die "PXDesign setup.py missing under ${SRC}"
+resolve_src_sha
+bb_runtime_load_lock pxdesign "$ROOT" "$SRC_SHA"
 
 DATA="${PXDESIGN_DATA:-${PREFIX}}"
 if [[ -n "${WEIGHTS_REUSE_FROM:-}" ]]; then die "WEIGHTS_REUSE_FROM is retired for managed preparation; configure existing paths or a directory symlink (no copy)"; fi
@@ -131,20 +120,15 @@ if [[ -f "${ENV_FILE}" ]]; then
 fi
 
 mkdir -p "${PREFIX}"/{logs,conf,src} "${DATA}"/{release_data/checkpoint,tool_weights,protenix_data}
-resolve_src_sha
-echo "${TAG} src_sha=${SRC_SHA:0:12} protenix=${PINNED_PROTENIX_REF} pxdbench=${PXDBENCH_REF}"
+echo "${TAG} src_sha=${SRC_SHA}"
 
 if [[ ! -x "$VENV/bin/python" ]]; then
-  bb_runtime_run_step "$TAG" "$LOG_DIR" venv "$UV_BIN" venv --python "$BB_RUNTIME_PYTHON" --seed "$VENV"
+  bb_runtime_run_step "$TAG" "$LOG_DIR" venv "$UV_BIN" venv --python "$BB_RUNTIME_PYTHON" "$VENV"
 fi
 bb_host_check_venv "${BIOBOX_PREFIX:-$PREFIX}" "$VENV" "$BB_RUNTIME_PYTHON"
 export VIRTUAL_ENV="${VENV}"
 
-bb_runtime_run_step "$TAG" "$LOG_DIR" torch "${UV_BIN}" pip install --python "${VENV}/bin/python" \
-  --index-url "${PYPI_INDEX_URL}" --extra-index-url "${TORCH_INDEX_URL}" --index-strategy unsafe-best-match \
-  "torch==2.14.1+cu130"
-bb_runtime_run_step "$TAG" "$LOG_DIR" build_tools "${UV_BIN}" pip install --python "${VENV}/bin/python" --index-url "${PYPI_INDEX_URL}" \
-  setuptools wheel ninja packaging cython "numpy>=2.0,<2.5"
+bb_runtime_install_dependencies
 
 STAGE="${PREFIX}/src/pxdesign-${SRC_SHA:0:12}"
 stage_upstream_src
@@ -161,20 +145,8 @@ else
   patch -p1 -d "${STAGE}" -N -f -i "${STAGE_PATCH}" || die "apply ${STAGE_PATCH} failed"
 fi
 
-REQS=(
-  -r "${STAGE}/requirements.txt"
-  "protenix @ git+https://github.com/bytedance/Protenix.git@${PINNED_PROTENIX_REF}"
-  "pxdbench @ git+https://github.com/bytedance/PXDesignBench.git@${PXDBENCH_REF}"
-  "colabdesign @ git+https://github.com/sokrypton/ColabDesign.git@${COLABDESIGN_REF}"
-  "jax[cuda13]"
-  einops natsort dm-tree posix_ipc
-  -e "${STAGE}"
-)
-bb_runtime_run_step "$TAG" "$LOG_DIR" deps env DS_BUILD_OPS=0 "${UV_BIN}" pip install --python "${VENV}/bin/python" \
-  --override "${OVERRIDES}" \
-  --index-url "${PYPI_INDEX_URL}" --extra-index-url "${TORCH_INDEX_URL}" --index-strategy unsafe-best-match \
-  --no-build-isolation-package deepspeed \
-  "${REQS[@]}"
+bb_runtime_run_step "$TAG" "$LOG_DIR" pxdesign env DS_BUILD_OPS=0 "$UV_BIN" pip install --python "$VENV/bin/python" \
+  --no-deps --no-index --no-build-isolation -e "$STAGE"
 
 if [[ -f "${ROOT}/bb_suites/pxdesign/patches/pxdbench-json-float.patch" ]]; then
   PATCH_FILE="${ROOT}/bb_suites/pxdesign/patches/pxdbench-json-float.patch"
@@ -202,6 +174,7 @@ print("jax matmul", float((jnp.ones((256,256)) @ jnp.ones((256,256))).sum()))
 cat "${LOG_DIR}/install_verify_import.log"
 [[ -x "${VENV}/bin/pxdesign" ]] || die "pxdesign console_script missing"
 bb_runtime_run_step "$TAG" "$LOG_DIR" verify_cli "${VENV}/bin/pxdesign" pipeline --help
+bb_host_check_dependencies pxdesign "${BIOBOX_PREFIX:-$PREFIX}" "$VENV/bin/python" "$BB_RUNTIME_LOCK"
 "${UV_BIN}" pip freeze --python "${VENV}/bin/python" > "${PREFIX}/conf/pip-freeze.txt"
 
 

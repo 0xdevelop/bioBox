@@ -505,10 +505,16 @@ bb_test_runtime_environment() (
   export "$prefix_var=$out/environment-$suite/user/runtime/$suite"
   source "$repo/scripts/install_common.sh"
   [[ "$PREFIX" == "$out/environment-$suite/user/runtime/$suite" ]] || fail "$suite escaped the test prefix"
-  mkdir -p "$PKG/scripts" "$PREFIX/releases/old"
+  mkdir -p "$PKG/scripts" "$PKG/deps" "$PREFIX/releases/old"
   cp "$repo/scripts/check_host_env.sh" "$repo/scripts/runtime_env.sh" "$PKG/scripts/"
   ln -s releases/old "$PREFIX/current"
   echo "version=fixture" > "$PKG/BUILD_INFO.txt"
+  echo 'fixture==1 --hash=sha256:example' > "$PKG/deps/$suite.txt"
+  local digest
+  digest=$(sha256sum < "$PKG/deps/$suite.txt")
+  echo "dependency_lock_sha256=${digest%% *}" >> "$PKG/BUILD_INFO.txt"
+  export SRC_SHA=foreign SRC_SHA_FILE=foreign UV_CONFIG_FILE=foreign
+  export "${APP_UPPER}_SRC=foreign" "${APP_UPPER}_SRC_MODE=git" "REPO_${APP_UPPER}_SRC=foreign"
   cat > "$PKG/scripts/prepare_runtime_$suite.sh" <<'ENVSTUB'
 #!/bin/bash
 [[ "${SKIP_WEIGHTS:-}" == 1 ]] || exit 10
@@ -516,6 +522,10 @@ suite=$(basename "$0" .sh)
 suite=${suite#prepare_runtime_}
 var="$(echo "$suite" | tr 'a-z' 'A-Z')_PREFIX"
 env_file="${var%_PREFIX}_ENV_FILE"
+src="${var%_PREFIX}_SRC"
+mode="${src}_MODE"
+repo_src="REPO_$src"
+[[ -z "${SRC_SHA:-}${SRC_SHA_FILE:-}${!src}${!mode}${!repo_src}" ]] || exit 43
 [[ "${!env_file}" == "${!var%/releases/*}/conf/$suite.env" ]] || exit 41
 if [[ "$suite" == pxdesign ]]; then
   [[ "$PXDESIGN_DATA" == "${!var%/releases/*}/data" ]] || exit 42
@@ -530,6 +540,11 @@ if [[ -z "${BIOBOX_PREFIX:-}" ]]; then
   mkdir -p "${!var}/runtime/uv/python"
   cp /usr/bin/true "${!var}/runtime/uv/python/python"
 fi
+tool="${BIOBOX_PREFIX:-${!var}}/runtime/uv/uv"
+echo 1 > "${!var}/venv/fixture-version"
+printf '%s\n' '#!/bin/bash' '[[ -z "${UV_CONFIG_FILE:-}" && "$*" == "--no-config --offline --no-cache pip freeze --python "* ]] || exit 50' \
+  'echo "fixture==$(<"${7%/bin/python}/fixture-version")"' > "$tool"
+chmod +x "$tool"
 ln -s "${BIOBOX_PREFIX:-${!var}}/runtime/uv/python/python" "${!var}/venv/bin/python"
 printf '#!/bin/bash\nexit %s\n' "${FIXTURE_VERIFY_RC:-0}" > "${!var}/venv/bin/$suite"
 chmod +x "${!var}/venv/bin/$suite"
@@ -548,6 +563,13 @@ ENVSTUB
   if ( cmd_rollback ); then fail "$suite standalone rollback accepted foreign Python"; fi
   [[ "$(current_of "$PREFIX/current")" == old ]] || fail "$suite switched after failed ownership check"
   ln -sfn "$PREFIX/releases/new/runtime/uv/python/python" "$PREFIX/previous/venv/bin/python"
+  echo 2 > "$PREFIX/previous/venv/fixture-version"
+  if ( cmd_rollback ); then fail "$suite accepted dependency drift"; fi
+  echo 1 > "$PREFIX/previous/venv/fixture-version"
+  echo 'extra==1' >> "$PREFIX/previous/dependency.lock"
+  if ( cmd_rollback ); then fail "$suite accepted damaged dependency lock"; fi
+  [[ "$(current_of "$PREFIX/current")" == old ]] || fail "$suite switched on lock failure"
+  cp "$PKG/deps/$suite.txt" "$PREFIX/previous/dependency.lock"
   cmd_rollback
   [[ "$(current_of "$PREFIX/current")" == new && ! -L "$PREFIX/previous" && -d "$PREFIX/releases/old" ]] || fail "$suite did not consume the target"
   cmd_rollback
@@ -560,6 +582,15 @@ ENVSTUB
   main update
   cmp -s "$repo/scripts/runtime_env.sh" "$PREFIX/bin/runtime_env.sh" || fail "$suite missing runtime config reader"
   [[ "$(current_of "$PREFIX/current")" == fixture-upgrade && "$(current_of "$PREFIX/previous")" == new ]] || fail "$suite wrong target after next upgrade"
+  main update
+  [[ "$(current_of "$PREFIX/current")" == fixture-upgrade ]] || fail "$suite refused verified environment"
+  echo 2 > "$PREFIX/current/venv/fixture-version"
+  if ( export FIXTURE_FAIL_PREPARE=1; main update ); then fail "$suite reused altered environment"; fi
+  echo 1 > "$PREFIX/current/venv/fixture-version"
+  [[ "$(current_of "$PREFIX/current")" == fixture-upgrade ]] || fail "$suite switched on dependency failure"
+  # 回退到没有锁定清单的历史版本时，仍然执行解释器和入口校验。
+  echo 'version=legacy' > "$PREFIX/previous/BUILD_INFO.txt"
+  rm "$PREFIX/previous/dependency.lock"
   cmd_rollback
   [[ "$(current_of "$PREFIX/current")" == new && ! -L "$PREFIX/previous" ]] || fail "$suite failed rollback after upgrade"
 
@@ -577,8 +608,12 @@ ENVSTUB
   [[ $(current_of "$PREFIX/current") == new && $(current_of "$PREFIX/previous") == fixture-upgrade &&
      -e "$PREFIX/previous/venv/bin/$suite" && "$(<"$PREFIX/bin/$suite-run")" == old ]] || fail 'early switch'
   if ( main --activate "$target" changed ); then fail 'old version changed during preparation'; fi
+  echo 'extra==1' >> "$PREFIX/releases/$target/dependency.lock"
+  if ( main --activate "$target" new ); then fail "$suite accepted lock changed after preparation"; fi
+  cp "$PKG/deps/$suite.txt" "$PREFIX/releases/$target/dependency.lock"
   main --activate "$target" new
   [[ $(current_of "$PREFIX/current") == "$target" && $(current_of "$PREFIX/previous") == new ]] || fail 'switch failed'
+  [[ "$(main --prepare update)" == "$target" ]] || fail "$suite rebuilt the verified suffixed release"
 
   # 旧版仅写过配置和标记，没有 current 的实例需要在更新时首次安装套件。
   PREFIX="$out/environment-$suite/legacy/runtime/$suite"

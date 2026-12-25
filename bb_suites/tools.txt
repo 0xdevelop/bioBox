@@ -1,0 +1,7 @@
+# 在套件虚拟环境内构建本地源码所需的工具。pip 也由清单安装。
+pip
+setuptools
+wheel
+ninja
+packaging
+cython
