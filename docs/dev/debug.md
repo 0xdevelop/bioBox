@@ -16,6 +16,8 @@
 
 显式 `test_ui_cfg.enabled: true` / `false` 覆盖上表缺省。release 缺省不加载调试页；正式服务可以直接调任务 API，不依赖 test_ui。`go run .` 在 `mRunMode` 为空时按 debug 处理。
 
+如果在首次启动服务前执行 `bioBox resource status <集合 ID>`，新生成的配置会保留调试台的监听地址和端口，省略 `test_ui_cfg.enabled`。服务启动时按上表决定是否监听。升级保留原配置，已有的显式开关继续生效。
+
 `example_files/config_local.yaml` 已被 gitignore。文件不存在或为空时，按代码缺省生成（端口从 17168 起，只绑 `127.0.0.1`）。也可从 `example_files/config_example.yaml` 复制后再改；示例文件里若仍是 `13001` 起的端口，只是示例，不是代码缺省，也不会被安装拷贝。
 
 ## 默认端口

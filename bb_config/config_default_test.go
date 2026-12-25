@@ -9,6 +9,7 @@ import (
 
 	"github.com/0xdevelop/bioBox/bb_api/bb_api_auth/bb_api_auth_config"
 	"github.com/0xdevelop/xjbBox"
+	"github.com/goccy/go-yaml"
 )
 
 func TestGenerateDefaultConfigUsesLocalPortsAndRelativeRuntimes(t *testing.T) {
@@ -91,6 +92,33 @@ func TestEnsureConfigFileCreatesDefaultWhenMissing(t *testing.T) {
 	}
 	if !strings.Contains(string(raw), "auto: false") || !strings.Contains(string(raw), "github-release") || !strings.Contains(string(raw), "bioBox_linux_{arch}_release_{version}.zip") {
 		t.Fatalf("generated config missing update section:\n%s", raw)
+	}
+}
+
+func TestBBConfigResourceFirstStartUsesServiceTestUIDefault(t *testing.T) {
+	app, cfg := CurrentApp, GlobalConfig
+	t.Cleanup(func() { CurrentApp, GlobalConfig = app, cfg })
+	CurrentApp = nil
+	path := filepath.Join(t.TempDir(), "conf", "config.yaml")
+	if err := EnsureConfigFile(path); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	GlobalConfig = &FileConfig{}
+	if err := yaml.Unmarshal(raw, GlobalConfig); err != nil {
+		t.Fatal(err)
+	}
+	if ui := GlobalConfig.TestUICfg; ui == nil || ui.Port != apiPortDefault+2 || ui.BindAddress != "127.0.0.1" {
+		t.Fatal("missing test UI listener configuration")
+	}
+	for _, mode := range []xjbBox.RunMode{xjbBox.RunModeRelease, xjbBox.RunModeTest, xjbBox.RunModeDebug} {
+		CurrentApp = NewApp(ProjectName, ProjectBundleID, "test", mode)
+		if TestUIEnabled() != (mode != xjbBox.RunModeRelease) {
+			t.Fatalf("resource command overrode test UI default for %s", mode)
+		}
 	}
 }
 

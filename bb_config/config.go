@@ -45,7 +45,7 @@ var (
 )
 
 type TestUIConfig struct {
-	Enabled     *bool  `yaml:"enabled" json:"enabled" toml:"enabled" comment:"是否提供调试台；缺省非 release 开、release 关；显式 true/false 覆盖缺省"`
+	Enabled     *bool  `yaml:"enabled,omitempty" json:"enabled,omitempty" toml:"enabled,omitempty" comment:"是否提供调试台；缺省非 release 开、release 关；显式 true/false 覆盖缺省"`
 	BindAddress string `yaml:"bind_address" json:"bind_address" toml:"bind_address" comment:"监听地址（必填）：127.0.0.1 仅本机；0.0.0.0 对外"`
 	Port        int    `yaml:"port" json:"port" toml:"port"`
 }
@@ -391,7 +391,6 @@ func generateDefaultConfig() *FileConfig {
 			Port:        apiPortDefault + 5,
 		},
 		TestUICfg: &TestUIConfig{
-			Enabled:     configBool(testUIEnabledDefault()),
 			BindAddress: bindLocal,
 			Port:        apiPortDefault + 2,
 		},
@@ -461,6 +460,10 @@ func generateDefaultConfig() *FileConfig {
 	}
 	if err := fillGeneratedAuthSecrets(fileCfg); err != nil {
 		panic(err)
+	}
+	// resource 命令先生成配置时尚未初始化服务，调试台开关留给服务按运行模式决定。
+	if CurrentApp != nil {
+		fileCfg.TestUICfg.Enabled = configBool(testUIEnabledDefault())
 	}
 	// 相对可执行文件目录解析，跟随安装前缀，不写死 /bioBox。
 	fileCfg.CliCfg.Protenix.Binary = "./runtime/protenix/bin/protenix-run"
