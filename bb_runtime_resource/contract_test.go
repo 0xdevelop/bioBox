@@ -92,7 +92,7 @@ func TestOfficialManifestCompletenessAndRelativeSymlinkRoots(t *testing.T) {
 func TestResourceInstalledRejectsMissingCommand(t *testing.T) {
 	root := t.TempDir()
 	prefix := filepath.Join(root, "runtime", "protenix")
-	bin := filepath.Join(prefix, "current", "venv", "bin")
+	bin := filepath.Join(prefix, "venv", "bin")
 	if err := os.MkdirAll(bin, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -103,6 +103,91 @@ func TestResourceInstalledRejectsMissingCommand(t *testing.T) {
 	if !errors.Is(err, ErrUnsupported) || !strings.Contains(err.Error(), "runtime entry: protenix") {
 		t.Fatalf("missing command was not identified: %v", err)
 	}
+}
+
+func TestRuntimeInstalledPython(t *testing.T) {
+	root := t.TempDir()
+	prefix := filepath.Join(root, "runtime", "reader")
+	release := filepath.Join(prefix, "releases", "v1")
+	binary := filepath.Join(prefix, "bin", "reader-run")
+	write := func(path, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(label string, want bool) {
+		t.Helper()
+		err := ValidateInstalled("reader", binary, root)
+		if (err == nil) != want || (err != nil && !errors.Is(err, ErrUnsupported)) {
+			t.Errorf("%s: want ready=%v, got %v", label, want, err)
+		}
+	}
+	link := func(target, name string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(name), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(name); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(binary, "entry")
+	write(filepath.Join(prefix, "venv/bin/reader"), "command")
+	write(filepath.Join(prefix, "venv/bin/python"), "local")
+	write(filepath.Join(prefix, "venv/lib/python3.14/site-packages/fixture"), "")
+	check("flat development directory", true)
+	write(filepath.Join(prefix, ".installed_by"), "reader\n")
+	check("installed without current", false)
+	write(filepath.Join(release, "venv/lib/python3.14/site-packages/fixture"), "")
+	info := filepath.Join(release, "BUILD_INFO.txt")
+	write(info, "uv_scope=release\n")
+	current := filepath.Join(prefix, "current")
+	link("releases/v1", current)
+	python := filepath.Join(release, "venv/bin/python")
+	managed := filepath.Join(release, "runtime/uv/python/managed")
+	shared := filepath.Join(root, "runtime/uv/python/managed")
+	foreign := filepath.Join(root, "runtime/other/releases/v1/runtime/uv/python/managed")
+	write(managed, "local")
+	write(shared, "legacy")
+	write(foreign, "other")
+	link(managed, python)
+	check("missing command", false)
+	write(filepath.Join(release, "venv/bin/reader"), "command")
+	check("private", true)
+	cache := filepath.Join(release, "runtime/uv/cache")
+	link(filepath.Dir(shared), cache)
+	check("redirected cache", false)
+	if err := os.Remove(cache); err != nil {
+		t.Fatal(err)
+	}
+	link(foreign, python)
+	check("foreign", false)
+	link(shared, python)
+	check("private using legacy Python", false)
+	if err := os.Rename(filepath.Join(release, "runtime"), filepath.Join(release, "saved")); err != nil {
+		t.Fatal(err)
+	}
+	check("private tools removed", false)
+	write(info, "version=legacy\n")
+	check("legacy", true)
+	link(foreign, python)
+	check("legacy using foreign Python", false)
+	link(shared, python)
+	write(info, "uv_scope=unknown\n")
+	check("invalid scope", false)
+	write(info, "version=legacy\n")
+	link("../reader/releases/v1", current)
+	check("indirect current", false)
+	link("releases/v1", current)
+	write(filepath.Join(prefix, ".installed_by"), "other\n")
+	check("wrong owner", false)
 }
 
 func TestRuntimePythonSite(t *testing.T) {

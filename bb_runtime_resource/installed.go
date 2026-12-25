@@ -193,6 +193,67 @@ func ValidateBundledCode(kind string, readFile func(string) ([]byte, error)) err
 	return nil
 }
 
+// runtimeInstalledRelease 只在没有安装标记和 current 的开发目录使用平铺布局。
+func runtimeInstalledRelease(kind, prefix, root string) (string, error) {
+	marker := filepath.Join(prefix, ".installed_by")
+	target, err := os.Readlink(filepath.Join(prefix, "current"))
+	if os.IsNotExist(err) {
+		if _, markErr := os.Lstat(marker); os.IsNotExist(markErr) {
+			return prefix, nil
+		}
+	}
+	name := filepath.Base(target)
+	if err != nil || strings.HasPrefix(name, ".") || target != filepath.Join("releases", name) {
+		return "", fmt.Errorf("%w: invalid current release", ErrUnsupported)
+	}
+	if fi, err := os.Lstat(marker); err != nil || !fi.Mode().IsRegular() {
+		return "", fmt.Errorf("%w: missing runtime marker", ErrUnsupported)
+	}
+	if owner, err := os.ReadFile(marker); err != nil || strings.TrimRight(string(owner), "\n") != kind {
+		return "", fmt.Errorf("%w: runtime marker mismatch", ErrUnsupported)
+	}
+	release := filepath.Join(prefix, target)
+	for _, dir := range []string{filepath.Dir(release), release} {
+		if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {
+			return "", fmt.Errorf("%w: missing or redirected release directory", ErrUnsupported)
+		}
+	}
+	meta := filepath.Join(release, "BUILD_INFO.txt")
+	if fi, err := os.Lstat(meta); !os.IsNotExist(err) && (err != nil || !fi.Mode().IsRegular()) {
+		return "", fmt.Errorf("%w: invalid runtime metadata", ErrUnsupported)
+	}
+	scope, recorded, err := runtimeBuildInfoValue(release, "uv_scope")
+	if err != nil || (recorded && scope != "release") {
+		return "", fmt.Errorf("%w: invalid uv_scope", ErrUnsupported)
+	}
+	// 仅旧整合安装可使用本实例的共享工具。新版缺工具时禁止降级。
+	tools := filepath.Join(release, "runtime", "uv")
+	if _, err := os.Lstat(filepath.Dir(tools)); !recorded && os.IsNotExist(err) {
+		if app, err := filepath.EvalSymlinks(root); err == nil && prefix == filepath.Join(app, "runtime", kind) {
+			tools = filepath.Join(app, "runtime", "uv")
+		}
+	}
+	bin := filepath.Join(release, "venv", "bin")
+	managed := filepath.Join(tools, "python")
+	for _, dir := range []string{filepath.Dir(bin), bin, filepath.Dir(tools), tools, managed} {
+		if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {
+			return "", fmt.Errorf("%w: missing or redirected Python directory", ErrUnsupported)
+		}
+	}
+	// 与 bb_host_check_tool_paths 一致，查询时无需补装工具或创建缓存。
+	for _, entry := range []string{"uv", "bin", "bin/uv", "cache"} {
+		fi, err := os.Lstat(filepath.Join(tools, entry))
+		if !os.IsNotExist(err) && (err != nil || fi.Mode()&os.ModeSymlink != 0) {
+			return "", fmt.Errorf("%w: invalid runtime tool path", ErrUnsupported)
+		}
+	}
+	python, err := filepath.EvalSymlinks(filepath.Join(bin, "python"))
+	if err != nil || !strings.HasPrefix(python, managed+string(filepath.Separator)) {
+		return "", fmt.Errorf("%w: interpreter outside managed Python directory", ErrUnsupported)
+	}
+	return release, nil
+}
+
 func ValidateInstalled(kind, binary, root string) error {
 	if filepath.Base(binary) != kind+"-run" {
 		return nil
@@ -201,10 +262,8 @@ func ValidateInstalled(kind, binary, root string) error {
 	if err != nil {
 		return err
 	}
-	release := filepath.Join(prefix, "current")
-	if _, err = os.Stat(filepath.Join(release, "venv/bin/python")); os.IsNotExist(err) {
-		release = prefix
-	} else if err != nil {
+	release, err := runtimeInstalledRelease(kind, prefix, root)
+	if err != nil {
 		return err
 	}
 	for _, entry := range []string{"python", kind} {

@@ -192,6 +192,21 @@ bb_host_check_venv() {
   fi
 }
 
+# 返回解释器所属的工具根。仅检查已安装的旧整合版本时传入第二个参数。
+bb_host_release_tool_root() {
+  local rel=$1 root=$1 legacy=${2:-} scope=""
+  if [[ -e "$rel/BUILD_INFO.txt" || -L "$rel/BUILD_INFO.txt" ]]; then
+    [[ -f "$rel/BUILD_INFO.txt" && ! -L "$rel/BUILD_INFO.txt" ]] || return 1
+    scope="$(sed -n '/^uv_scope=/p' "$rel/BUILD_INFO.txt")" || return 1
+    [[ -z "$scope" || "$scope" == uv_scope=release ]] || return 1
+  fi
+  if [[ -z "$scope" && -n "$legacy" && ! -e "$rel/runtime" && ! -L "$rel/runtime" ]]; then
+    root="$legacy"
+  fi
+  bb_host_check_venv "$root" "$rel/venv" || return 1
+  printf '%s\n' "$root"
+}
+
 # 安装包和已安装版本都以各自的 BUILD_INFO.txt 核对清单，不能借用另一版本。
 bb_host_check_lock() {
   local file=$1 info=$2 want got

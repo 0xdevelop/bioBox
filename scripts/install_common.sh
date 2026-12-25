@@ -87,24 +87,17 @@ bb_prepare_runtime_release() {
 
 # 新建、同版复用只接受版本私有工具。仅核验已安装的旧整合版本时识别历史共享目录。
 verify_release() {
-  local rel tool_root scope=""
+  local rel tool_root legacy=""
   rel="$(readlink -f "$1")" || return 1
   [[ ! -L "$PREFIX/releases" && "${rel%/*}" -ef "$PREFIX/releases" ]] ||
     { echo "$TAG 版本目录不属于本套安装。" >&2; return 1; }
   [[ -x "$rel/venv/bin/$CLI" ]] || { echo "$TAG 缺少 $rel/venv/bin/$CLI" >&2; return 1; }
-  if [[ -e "$rel/BUILD_INFO.txt" || -L "$rel/BUILD_INFO.txt" ]]; then
-    [[ -f "$rel/BUILD_INFO.txt" && ! -L "$rel/BUILD_INFO.txt" ]] || return 1
-    scope="$(sed -n '/^uv_scope=/p' "$rel/BUILD_INFO.txt")" || return 1
-    [[ -z "$scope" || "$scope" == uv_scope=release ]] || return 1
-  fi
-  tool_root="$rel"
-  if [[ -z "$scope" && "${2:-}" == installed && -n "${BIOBOX_PREFIX:-}" &&
-        "$PREFIX" == "$BIOBOX_PREFIX/runtime/$APP" && ! -e "$rel/runtime" && ! -L "$rel/runtime" ]]; then
-    tool_root="$BIOBOX_PREFIX"
-    say "历史版本 ${rel##*/} 使用旧整合包的共享工具。"
+  if [[ "${2:-}" == installed && -n "${BIOBOX_PREFIX:-}" && "$PREFIX" == "$BIOBOX_PREFIX/runtime/$APP" ]]; then
+    legacy="$BIOBOX_PREFIX"
   fi
   source "$PKG/scripts/check_host_env.sh" || return 1
-  bb_host_check_venv "$tool_root" "$rel/venv" || return 1
+  tool_root=$(bb_host_release_tool_root "$rel" "$legacy") || return 1
+  [[ "$tool_root" == "$rel" ]] || say "历史版本 ${rel##*/} 使用旧整合包的共享工具。"
   # 旧版没有锁文件，回退时沿用旧版自检。新版按目标自己的清单核验。
   if [[ -e "$rel/dependency.lock" || -L "$rel/dependency.lock" ]] ||
      grep -q '^dependency_lock_sha256=' "$rel/BUILD_INFO.txt" 2>/dev/null; then

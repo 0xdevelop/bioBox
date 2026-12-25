@@ -588,6 +588,18 @@ function bb_install_service_status_hint() {
     fi
 }
 
+# 菜单只读核对当前版本和解释器归属，不运行套件入口或全量依赖检查。
+function bb_install_runtime_ready() (
+    local app=$1 dir="$RUNTIME_DIR/$1" target rel
+    runtime_installed "$app" && bb_install_runtime_dirs_ok "$app" || return 1
+    [[ ! -L "$dir/.installed_by" && "$(<"$dir/.installed_by")" == "$app" && -x "$dir/bin/$app-run" ]] || return 1
+    target=$(readlink "$dir/current") || return 1
+    [[ "$target" =~ ^releases/[^./][^/]*$ && ! -L "$dir/$target" && -x "$dir/$target/venv/bin/$app" ]] || return 1
+    rel=$(readlink -f "$dir/$target") || return 1
+    source "$SCRIPT_DIR/check_host_env.sh" || return 1
+    bb_host_release_tool_root "$rel" "$APP_DIR" >/dev/null
+)
+
 function bb_install_report() {
     local i app set_id attempt runtime_ok summary_rc env_key needs_recheck=0
     echo
@@ -617,7 +629,7 @@ function bb_install_report() {
             continue
         fi
         runtime_ok=0
-        if runtime_installed "$app" && [[ -x "$RUNTIME_DIR/$app/current/venv/bin/$app" && -x "$RUNTIME_DIR/$app/bin/$app-run" ]]; then
+        if bb_install_runtime_ready "$app"; then
             runtime_ok=1
             echo "$app 运行环境已安装，当前版本 $(bb_install_runtime_version "$app")。"
         else

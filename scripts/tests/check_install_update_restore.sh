@@ -141,7 +141,10 @@ case "$cmd" in
     ;;
 esac
 if [[ "$cmd" == install || "$cmd" == update ]]; then
-  mkdir -p "$prefix/current/venv/bin" "$prefix/bin"
+  mkdir -p "$prefix/current/venv/bin" "$prefix/bin" "$prefix/current/runtime/uv/python"
+  echo uv_scope=release > "$prefix/current/BUILD_INFO.txt"
+  cp /usr/bin/true "$prefix/current/runtime/uv/python/managed"
+  ln -sfn ../../runtime/uv/python/managed "$prefix/current/venv/bin/python"
   for entry in "$prefix/current/venv/bin/$app" "$prefix/bin/$app-run"; do
     printf '#!/bin/bash\nexit 99\n' > "$entry"
     chmod +x "$entry"
@@ -852,6 +855,14 @@ bb_test_install_inventory() (
   grep -q 'protenix.v1  资源校验通过' "$log" || fail 'host env leaked into status'
   grep -q 'reporter 运行环境已安装' "$log" || fail 'missing runtime without resources'
   [[ $(grep -c '资源校验通过' "$log") == 2 ]] || fail 'duplicate check for runtime without resources'
+  local python="$RUNTIME_DIR/reader/current/venv/bin/python"
+  ln -sfn "$RUNTIME_DIR/reporter/current/runtime/uv/python/managed" "$python"
+  status > "$log"
+  grep -q '^reader 运行环境未就绪' "$log" || fail 'menu 5 accepted another runtime Python'
+  grep -q '^reporter 运行环境已安装' "$log" || fail 'unrelated runtime blocked'
+  ln -sfn ../../runtime/uv/python/managed "$python"
+  status > "$log"
+  grep -q '^reader 运行环境已安装' "$log" || fail 'repaired Python not recognized'
   [[ $(current_of "$RUNTIME_DIR/pxdesign/current") == old ]] || fail 'unlisted runtime changed'
   BB_INSTALL_PENDING_APPS=(reporter)
   bb_install_report > "$log"
