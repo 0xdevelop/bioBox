@@ -107,7 +107,7 @@ cat > "$out/portable/curl" <<'STUB'
 touch "$HOME/network-attempt"
 exit 91
 STUB
-chmod +x "$out/portable/"*
+chmod +x "$out/portable/"{uname,modinfo,curl}
 bb_test_host_fixture() {
   env -i PATH="$out/portable:$out/bin:/usr/bin:/bin" HOME="$out/home" \
     HOST_ENV_PREFIX="$out/private-prefix" CUDA_HOME="$out/cuda" UV="$out/foreign/uv" \
