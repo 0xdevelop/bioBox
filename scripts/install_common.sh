@@ -171,11 +171,16 @@ bb_runtime_prepare_change() {
   fi
   write_conf_if_missing
   # 同版重建可能已占用原目录名，用包记录和自检结果识别可复用的当前版本。
-  if [[ -n "$cur" ]] && cmp -s "$PKG/BUILD_INFO.txt" "$PREFIX/current/BUILD_INFO.txt" &&
-     bb_runtime_verify_current && verify_release "$PREFIX/current"; then
-    BB_RUNTIME_TARGET=$cur
-    say "复用已自检的运行环境 $cur"
-    return 0
+  if [[ -n "$cur" ]]; then
+    if ! cmp -s "$PKG/BUILD_INFO.txt" "$PREFIX/current/BUILD_INFO.txt"; then
+      say "当前版本 $cur 与目标包的构建记录不同，将独立准备依赖，不复用旧版本的缓存。"
+    elif bb_runtime_verify_current && verify_release "$PREFIX/current"; then
+      BB_RUNTIME_TARGET=$cur
+      say "复用已自检的运行环境 ${cur}，跳过依赖下载和构建。"
+      return 0
+    else
+      say "当前版本 $cur 自检未通过，将在新目录重新准备依赖。"
+    fi
   fi
   if [[ "$BB_RUNTIME_TARGET" == "$cur" || "$BB_RUNTIME_TARGET" == "$(link_target_name "$PREFIX/previous")" ]]; then
     BB_RUNTIME_TARGET="$BB_RUNTIME_TARGET-$(date +%Y%m%d%H%M%S)-$$"

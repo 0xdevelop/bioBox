@@ -272,6 +272,7 @@ bb_runtime_prepare_tools() {
   readonly UV_BIN BB_RUNTIME_PYTHON UV_INSTALL_DIR UV_PYTHON_INSTALL_DIR UV_CACHE_DIR UV_LINK_MODE UV_NO_CONFIG
   log "本套 uv $BB_RUNTIME_UV_VERSION 使用 $UV_BIN"
   log "本套 Python $BB_RUNTIME_PYTHON_VERSION 使用 $BB_RUNTIME_PYTHON"
+  log "本版本 uv 依赖缓存 $UV_CACHE_DIR"
 }
 
 # 仓内和离仓共用同一份锁定结果。这里不解析版本范围，不读宿主的依赖覆盖文件。

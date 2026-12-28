@@ -644,10 +644,13 @@ bb_test_runtime_environment() (
   touch "$PREFIX/conf/$suite.env"
   echo 'commit=upgrade' >> "$PKG/BUILD_INFO.txt"
   touch "$PKG/bin/$suite-run"
-  main update
+  main update > "$PKG/update.log"
+  grep -q '不复用旧版本的缓存' "$PKG/update.log" || fail "$suite omitted fresh dependency reason"
   cmp -s "$repo/scripts/runtime_env.sh" "$PREFIX/bin/runtime_env.sh" || fail "$suite missing runtime config reader"
   [[ "$(current_of "$PREFIX/current")" == fixture-upgrade && "$(current_of "$PREFIX/previous")" == new ]] || fail "$suite wrong target after next upgrade"
-  main update
+  # 同一包且自检正常时不应再进入准备步骤，哪怕该步骤一执行就会失败。
+  FIXTURE_FAIL_PREPARE=1 main update > "$PKG/reuse.log"
+  grep -q '跳过依赖下载和构建' "$PKG/reuse.log" || fail "$suite did not skip dependency preparation"
   [[ "$(current_of "$PREFIX/current")" == fixture-upgrade ]] || fail "$suite refused verified environment"
   echo 2 > "$PREFIX/current/venv/fixture-version"
   if ( export FIXTURE_FAIL_PREPARE=1; main update ); then fail "$suite reused altered environment"; fi
