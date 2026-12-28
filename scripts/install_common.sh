@@ -42,16 +42,98 @@ write_conf_if_missing() {
   fi
 }
 
-# uv 不一定保留原始 wheel。仅在失败和重试时核对本机工具及缓存的快照，不生成归档文件。
+# 只有已启用的环境允许忽略主程序发版字段。新候选仍必须来自本次整包。
+bb_runtime_matches_package() {
+  local rel=$1 info="$1/BUILD_INFO.txt" pkg="$PKG/BUILD_INFO.txt" have want
+  [[ -f "$info" && ! -L "$info" && -f "$rel/dependency.lock" && ! -L "$rel/dependency.lock" ]] &&
+    cmp -s "$PKG/deps/$APP.txt" "$rel/dependency.lock" || return 1
+  cmp -s "$pkg" "$info" && return 0
+  [[ "$rel" -ef "$PREFIX/current" && "$(info_get "$pkg" product)" == "$APP" &&
+     "$(info_get "$pkg" dirty)" == 0 && "$(info_get "$pkg" uv_scope)" == release ]] || return 1
+  # 保留架构、套件源码、策略、工具、依赖摘要及以后新增的字段。锁本身也覆盖补丁输入。
+  local normalize='s/^(version|commit|commit_head|build_time)=.+$/\1=/'
+  have=$(sed -E "$normalize" "$info") && want=$(sed -E "$normalize" "$pkg") && [[ "$have" == "$want" ]]
+}
+
+# 绑定安装位置、套件及其原始构建记录。失败重试还须匹配整个暂存目录。
 bb_runtime_cache_digest() {
-  local rel=$1 dir=$2
+  local rel=$1 dir=${2:-} info="$1/BUILD_INFO.txt" lock="$1/dependency.lock"
+  if [[ -n "$dir" ]]; then info="$PKG/BUILD_INFO.txt"; lock="$PKG/deps/$APP.txt"; fi
   {
     printf '%s\0' "$APP" "$rel"
-    sha256sum < "$PKG/BUILD_INFO.txt" || return 1
-    sha256sum < "$PKG/deps/$APP.txt" || return 1
-    env -u TAR_OPTIONS COPYFILE_DISABLE=1 tar -cf - -C "$dir" uv
+    sha256sum < "$info" || return 1
+    sha256sum < "$lock" || return 1
+    if [[ -n "$dir" ]]; then env -u TAR_OPTIONS COPYFILE_DISABLE=1 tar -cf - -C "$dir" uv; fi
   } | sha256sum
 }
+
+# uv 可能只保留解包内容。分别记录工具和缓存条目的本地快照，原始发行包仍由 uv 按锁验算。
+# 核验只在未启用的私有副本中进行。待丢弃的路径取自实际目录，绝不从清单读入路径。
+bb_runtime_cache_index() (
+  local rel=$1 index=${2:-} part group digest special count=0
+  local -a parts=()
+  [[ ! -L "$rel/runtime" && ! -L "$rel/runtime/uv" ]] || return 1
+  cd "$rel/runtime/uv" || return 1
+  export LC_ALL=C COPYFILE_DISABLE=1
+  unset TAR_OPTIONS
+  [[ -d cache && ! -L cache ]] || return 1
+  special=$(find . ! -type f ! -type d ! -type l -print -quit) && [[ -z "$special" ]] || return 1
+  shopt -s nullglob dotglob
+  for part in *; do
+    if [[ "$part" != cache ]]; then parts+=("$part"); continue; fi
+    # 不解析 uv 的内部索引，按缓存分类下的实际条目校验。
+    for group in cache/*; do
+      if [[ -d "$group" && ! -L "$group" ]]; then parts+=("$group"/*); else parts+=("$group"); fi
+    done
+  done
+  for part in "${parts[@]}"; do
+    [[ "$part" != *$'\n'* ]] || return 1
+    digest=$(find "./$part" -print0 | sort -z | tar -cf - --no-recursion --null -T - | sha256sum) || return 1
+    if [[ -z "$index" ]]; then
+      printf '%s  %s\n' "${digest%% *}" "$part" || return 1
+    elif ! grep -Fxq "${digest%% *}  $part" "$index"; then
+      rm -rf -- "./$part" || return 1
+      count=$((count + 1))
+    fi
+  done
+  # 清掉失去目标的缓存链接，避免一个缺项使其余已校验的条目一起失效。
+  if [[ -n "$index" ]]; then
+    find cache -type l -exec bash -c 'for link; do
+      [[ -e "$link" ]] || unlink "$link" || exit 1
+    done' _ {} + || return 1
+  fi
+  # 候选目录必须可独立使用，不能通过绝对链接或相对链接借用别的版本。
+  find . -type l -exec realpath {} + | awk -v root="$(pwd -P)/" 'index($0,root)!=1 {exit 1}' || return 1
+  if (( count )); then say "已丢弃 $count 项校验不符的本地缓存，由 uv 按需补齐。"; fi
+)
+
+bb_runtime_seed_downloads() (
+  local rel=$1 cur index digest
+  cur=$(readlink -f "$PREFIX/current") || return 1
+  index="$cur/runtime/uv.sha256"
+  [[ -L "$PREFIX/current" && "${cur%/*}" -ef "$PREFIX/releases" && -f "$index" && ! -L "$index" &&
+     -O "$index" && -d "$cur/runtime/uv/cache" && ! -L "$rel/runtime" && ! -L "$rel/runtime/uv" &&
+     ! -e "$rel/runtime/uv" && "$(info_get "$PKG/BUILD_INFO.txt" product)" == "$APP" ]] || return 1
+  source "$PKG/scripts/check_host_env.sh" || return 1
+  bb_host_check_tool_paths "$cur" && bb_host_check_lock "$cur/dependency.lock" "$cur/BUILD_INFO.txt" || return 1
+  local key
+  for key in product goos goarch uv_scope; do
+    [[ "$(info_get "$cur/BUILD_INFO.txt" "$key")" == "$(info_get "$PKG/BUILD_INFO.txt" "$key")" ]] || return 1
+  done
+  digest=$(bb_runtime_cache_digest "$cur") || return 1
+  [[ "$digest" == "$(head -n 1 "$index")" ]] || return 1
+  say "正在复制并校验本套件当前版本的工具和依赖缓存。"
+  mkdir -p "$rel/runtime" || return 1
+  cp -a "$cur/runtime/uv" "$rel/runtime/" || return 2
+  bb_host_check_tool_paths "$rel" && bb_runtime_cache_index "$rel" "$index" || return 1
+  if [[ "$(info_get "$cur/BUILD_INFO.txt" uv_version)" != "$(info_get "$PKG/BUILD_INFO.txt" uv_version)" ]]; then
+    rm -rf -- "$rel/runtime/uv/"{uv,uvx,bin} || return 1
+  fi
+  if [[ "$(info_get "$cur/BUILD_INFO.txt" python_version)" != "$(info_get "$PKG/BUILD_INFO.txt" python_version)" ]]; then
+    rm -rf -- "$rel/runtime/uv/python" || return 1
+  fi
+  say "已核对本套件的私有副本，重新创建虚拟环境，uv 按新清单补齐依赖。"
+)
 
 # 每套件只暂存一次未启用版本的私有工具。保留原有路径布局，排除 venv 和配置。
 bb_runtime_save_downloads() (
@@ -90,7 +172,7 @@ bb_runtime_restore_downloads() {
 
 # 在 releases/<id> 里准备 venv；失败时删掉这个半成品目录，不碰 current
 bb_prepare_runtime_release() {
-  local id="$1" rel="${PREFIX}/releases/$1"
+  local id="$1" rel="${PREFIX}/releases/$1" copied=0
   # 和开发环境入口共用环境自检。安装时不启动传输，执行前仍须通过完整资源校验。
   local -x SKIP_WEIGHTS=1
   [[ ! -L "$PREFIX/releases" && ! -L "$rel" ]] || die "版本目录不能是符号链接"
@@ -102,6 +184,16 @@ bb_prepare_runtime_release() {
   fi
   mkdir -p "${rel}"
   bb_runtime_restore_downloads "$rel" || die "无法恢复本套缓存，当前版本未改动"
+  if [[ -L "$PREFIX/current" && ! -e "$rel/runtime/uv" ]]; then
+    bb_runtime_seed_downloads "$rel" || copied=$?
+    if (( copied == 2 )); then
+      rm -rf -- "$rel"
+      die "复制本套缓存失败，请检查磁盘空间和权限。当前版本未改动。"
+    elif (( copied )); then
+      rm -rf -- "$rel/runtime/uv"
+      say "没有可核验的本套私有副本，不复用旧版本的缓存。"
+    fi
+  fi
   say "准备运行环境 ${id} -> ${rel}"
   local rc=0
   # 从 ZIP 安装时，源码和提交只取包内快照。仓内准备仍可显式选择开发目录。
@@ -116,6 +208,13 @@ bb_prepare_runtime_release() {
     cp "$PKG/deps/$APP.txt" "$rel/dependency.lock" || rc=1
     if [[ -d "${PKG}/examples" ]]; then cp -a "${PKG}/examples" "${rel}/examples" || rc=1; fi
     if [[ $rc == 0 ]]; then verify_release "$rel" || rc=$?; fi
+    if [[ $rc == 0 && -d "$rel/runtime/uv/cache" ]]; then
+      say "正在记录本套件工具和依赖缓存的 SHA-256，供后续升级核验。"
+      if ! { bb_runtime_cache_digest "$rel" && bb_runtime_cache_index "$rel"; } > "$rel/runtime/uv.sha256"; then
+        rm -f -- "$rel/runtime/uv.sha256"
+        say "缓存校验记录未生成，本套件下次重建将重新准备依赖。" >&2
+      fi
+    fi
   fi
   if [[ ${rc} -ne 0 ]]; then
     # 日志与半成品分开，失败后仍可查本套件最近一次失败的同名步骤。
@@ -142,7 +241,7 @@ bb_prepare_runtime_release() {
   fi
 }
 
-# 新建、同版复用只接受版本私有工具。仅核验已安装的旧整合版本时识别历史共享目录。
+# 新建和复用只接受版本私有工具。仅核验已安装的旧整合版本时识别历史共享目录。
 verify_release() {
   local rel tool_root legacy=""
   rel="$(readlink -f "$1")" || return 1
@@ -155,6 +254,13 @@ verify_release() {
   source "$PKG/scripts/check_host_env.sh" || return 1
   tool_root=$(bb_host_release_tool_root "$rel" "$legacy") || return 1
   [[ "$tool_root" == "$rel" ]] || say "历史版本 ${rel##*/} 使用旧整合包的共享工具。"
+  if [[ "${2:-}" == reuse ]]; then
+    # 沿用准备步骤的工具选择和版本检查，隔离其环境变量。回退不套用新包的工具版本。
+    (
+      local HOST_ENV_PREFIX="$rel" PREFIX INSTALL_USER
+      bb_host_load_versions && bb_host_init_tools && pick_uv && bb_host_check_venv "$rel" "$rel/venv" "$BB_RUNTIME_PYTHON"
+    ) || { say "当前 uv 或 Python 与安装包要求不符。" >&2; return 1; }
+  fi
   # 旧版没有锁文件，回退时沿用旧版自检。新版按目标自己的清单核验。
   if [[ -e "$rel/dependency.lock" || -L "$rel/dependency.lock" ]] ||
      grep -q '^dependency_lock_sha256=' "$rel/BUILD_INFO.txt" 2>/dev/null; then
@@ -227,11 +333,12 @@ bb_runtime_prepare_change() {
     echo "$APP" > "$MARKER"
   fi
   write_conf_if_missing
-  # 同版重建可能已占用原目录名，用包记录和自检结果识别可复用的当前版本。
+  # 主程序换版不改变已安装套件的构建来源。
   if [[ -n "$cur" ]]; then
-    if ! cmp -s "$PKG/BUILD_INFO.txt" "$PREFIX/current/BUILD_INFO.txt"; then
-      say "当前版本 $cur 与目标包的构建记录不同，将独立准备依赖，不复用旧版本的缓存。"
-    elif bb_runtime_verify_current && verify_release "$PREFIX/current"; then
+    bb_runtime_verify_current
+    if ! bb_runtime_matches_package "$PREFIX/releases/$cur"; then
+      say "当前版本 $cur 的运行环境与目标包不同，将在独立目录准备依赖。"
+    elif verify_release "$PREFIX/current" reuse; then
       BB_RUNTIME_TARGET=$cur
       say "复用已自检的运行环境 ${cur}，跳过依赖下载和构建。"
       return 0
@@ -250,12 +357,12 @@ bb_runtime_activate() {
   [[ -f "$MARKER" && ! -L "$MARKER" && "$(<"$MARKER")" == "$APP" && "$(link_target_name "$PREFIX/current")" == "$cur" ]] ||
     die "准备期间安装归属或当前版本已变化，取消切换"
   bb_runtime_check_target "releases/$id" "准备好的运行环境"
-  if ! cmp -s "$PKG/BUILD_INFO.txt" "$PREFIX/releases/$id/BUILD_INFO.txt" ||
-     ! cmp -s "$PKG/deps/$APP.txt" "$PREFIX/releases/$id/dependency.lock"; then
+  if ! bb_runtime_matches_package "$PREFIX/releases/$id"; then
     die "准备好的版本与安装包不符，取消切换"
   fi
   # 整合包准备与启用分开执行，切换前复查解释器归属。
   source "$PKG/scripts/check_host_env.sh"
+  bb_host_check_lock "$PREFIX/releases/$id/dependency.lock" "$PREFIX/releases/$id/BUILD_INFO.txt" || die "依赖清单已变化"
   bb_host_check_venv "$PREFIX/releases/$id" "$PREFIX/releases/$id/venv" || die "准备好的运行环境已变化"
   install_entry
   if [[ "$id" == "$cur" ]]; then return 0; fi
@@ -405,8 +512,12 @@ main() {
       else
         bb_runtime_verify_current
         [[ $# == 3 && "$2" != "$3" && "$(readlink "$PREFIX/current")" == "releases/$2" &&
-           "$(readlink "$PREFIX/previous")" == "releases/$3" ]] || die "运行环境已变化，保留旧版本"
-        bb_runtime_check_target "releases/$3" previous
+           "$(link_target_name "$PREFIX/previous")" == "$3" ]] || die "运行环境已变化，保留旧版本"
+        if [[ -n "$3" ]]; then
+          bb_runtime_check_target "$(readlink "$PREFIX/previous")" previous
+        else
+          [[ ! -e "$PREFIX/previous" && ! -L "$PREFIX/previous" ]] || die "回退目标已变化，保留旧版本"
+        fi
         prune_releases
       fi
       ;;

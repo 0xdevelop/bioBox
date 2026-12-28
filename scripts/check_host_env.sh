@@ -351,6 +351,10 @@ bb_host_init_system() {
 
 bb_host_init() {
   bb_host_init_system || return 1
+  bb_host_init_tools
+}
+
+bb_host_init_tools() {
   resolve_prefix || return 1
   bb_host_check_tool_paths "$PREFIX" || return 1
   # 不继承调用者的工具、虚拟环境、缓存或 Python 搜索路径。

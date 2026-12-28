@@ -628,13 +628,20 @@ function bb_install_discard_prepared() {
 }
 
 function bb_install_activate_prepared() {
-    local i app
+    local i app changed=${2:-0}
     for i in "${!BB_INSTALL_PREPARED[@]}"; do
         app=${RUNTIME_APPS[i]}
         if [[ -n "${RUNTIME_SNAPSHOT_CURRENTS[i]}" ]]; then
             BB_INSTALL_BACKUPS[i]="$1/runtime/$app"
         fi
         runtime_cmd "$app" --activate "${BB_INSTALL_PREPARED[i]}" "${RUNTIME_SNAPSHOT_CURRENTS[i]}" || return 1
+        # 部分套件换版时，未换版套件的 previous 属于更早一次更新，不能被菜单 4 一起回退。
+        # 链接已备份，失败时由 restore_updated_runtimes 还原，目录等重启成功后再清理。
+        if [[ "$changed" == 1 && "${BB_INSTALL_PREPARED[i]}" == "${RUNTIME_SNAPSHOT_CURRENTS[i]}" &&
+              -n "${RUNTIME_SNAPSHOT_PREVIOUS[i]}" ]]; then
+            bb_install_runtime_links_match "$app" "${BB_INSTALL_PREPARED[i]}" "${RUNTIME_SNAPSHOT_PREVIOUS[i]}" || return 1
+            as_owner unlink "$RUNTIME_DIR/$app/previous" || return 1
+        fi
     done
 }
 
@@ -1164,7 +1171,7 @@ function updateBinary() {
         echo "update 不需要 root，也不会为升级去 sudo 或改动 lingering。继续以 ${INSTALL_USER} 更新用户前缀中的二进制和运行时。"
     fi
     echo "开始更新 ${APP_NAME}：安装目录 ${APP_DIR}，用户单元 ${SYSTEMD_PATH}/${BB_INSTALL_UNIT}，用户 ${INSTALL_USER}"
-    local i app runtime_rc=0 BB_INSTALL_INFO_BAK="" BB_INSTALL_INFO_NEW=0 previous_uv=0
+    local i app runtime_rc=0 BB_INSTALL_INFO_BAK="" BB_INSTALL_INFO_NEW=0 previous_uv=0 changed=0 previous
     if [[ -L "$APP_DIR/BUILD_INFO.txt" || ( -e "$APP_DIR/BUILD_INFO.txt" && ! -f "$APP_DIR/BUILD_INFO.txt" ) ]]; then
         echo "已安装的 BUILD_INFO.txt 不是普通文件，停止更新。" >&2
         return 1
@@ -1189,6 +1196,7 @@ function updateBinary() {
             return 1
         fi
         if [[ -n "${RUNTIME_SNAPSHOT_CURRENTS[i]}" ]]; then
+            if [[ "${BB_INSTALL_PREPARED[i]}" != "${RUNTIME_SNAPSHOT_CURRENTS[i]}" ]]; then changed=1; fi
             bb_install_runtime_links_match "$app" "${RUNTIME_SNAPSHOT_CURRENTS[i]}" "${RUNTIME_SNAPSHOT_PREVIOUS[i]}" || return 1
             if ! bb_install_backup_runtime "$app" "$1/runtime/$app"; then
                 echo "$app 入口或回退链接备份失败，未停止服务。" >&2
@@ -1204,7 +1212,7 @@ function updateBinary() {
     bb_install_backup_timestamp || return 1
     systemctl_user stop "${BB_INSTALL_UNIT}" || return 1
     BB_INSTALL_KEEP_BACKUP=1
-    if ! bb_install_activate_prepared "$1"; then
+    if ! bb_install_activate_prepared "$1" "$changed"; then
         echo "运行环境切换失败，主程序未替换。" >&2
         restore_previous_update
         return 1
@@ -1236,10 +1244,14 @@ function updateBinary() {
         fi
         for i in "${!BB_INSTALL_PREPARED[@]}"; do
             app=${RUNTIME_APPS[i]}
-            if [[ -n "${RUNTIME_SNAPSHOT_CURRENTS[i]}" && "${BB_INSTALL_PREPARED[i]}" != "${RUNTIME_SNAPSHOT_CURRENTS[i]}" ]]; then
-                runtime_cmd "$app" --prune "${BB_INSTALL_PREPARED[i]}" "${RUNTIME_SNAPSHOT_CURRENTS[i]}" ||
-                    echo "$app 已更新，旧版本清理未完成。" >&2
+            previous=${RUNTIME_SNAPSHOT_CURRENTS[i]}
+            [[ "$changed" == 1 && -n "$previous" ]] || continue
+            if [[ "${BB_INSTALL_PREPARED[i]}" == "$previous" ]]; then
+                [[ -n "${RUNTIME_SNAPSHOT_PREVIOUS[i]}" ]] || continue
+                previous=""
             fi
+            runtime_cmd "$app" --prune "${BB_INSTALL_PREPARED[i]}" "$previous" ||
+                echo "$app 已更新，旧版本清理未完成。" >&2
         done
         BB_INSTALL_PREPARED=()
         if (( previous_uv && runtime_rc == 0 )); then bb_install_prune_legacy_uv; fi

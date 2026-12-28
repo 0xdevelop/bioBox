@@ -563,6 +563,7 @@ bb_test_runtime_package() {
   mkdir -p "$PKG/scripts" "$PKG/deps"
   cp "$repo/scripts/check_host_env.sh" "$repo/scripts/runtime_env.sh" "$repo/scripts/prepare_runtime_tools.sh" "$PKG/scripts/"
   echo "version=fixture" > "$PKG/BUILD_INFO.txt"
+  cat "$repo/bb_build/gen_runtime_versions.env" >> "$PKG/BUILD_INFO.txt"
   echo "uv_scope=release" >> "$PKG/BUILD_INFO.txt"
   echo 'fixture==1 --hash=sha256:example' > "$PKG/deps/$suite.txt"
   digest=$(sha256sum < "$PKG/deps/$suite.txt")
@@ -596,6 +597,18 @@ if [[ -n "${BB_TEST_STATE_DIR:-}" && -f "$BB_TEST_STATE_DIR/test-downloads" ]]; 
     echo "$suite" > "$cache/package"
   fi
   [[ "$(<"$cache/package")" == "$suite" ]] || exit 56
+  if [[ -f "$BB_TEST_STATE_DIR/partial" ]]; then
+    mkdir -p "$cache/items" "$cache/links"
+    [[ ! -L "$cache/links/common" || -e "$cache/links/common" ]] || exit 58
+    for package in common "extra-$(cat "$BB_TEST_STATE_DIR/partial")"; do
+      if [[ ! -f "$cache/items/$package" ]]; then
+        echo "$package" >> "$BB_TEST_STATE_DIR/requests"
+        echo "$package" > "$cache/items/$package"
+      fi
+      [[ "$(<"$cache/items/$package")" == "$package" ]] || exit 57
+    done
+    ln -sfn ../items/common "$cache/links/common"
+  fi
   if [[ "$suite" == pxdesign && -e "$BB_TEST_STATE_DIR/disconnect" ]]; then
     source "$(dirname "$0")/prepare_runtime_tools.sh"
     bb_test_transfer() {
@@ -608,10 +621,15 @@ if [[ -n "${BB_TEST_STATE_DIR:-}" && -f "$BB_TEST_STATE_DIR/test-downloads" ]]; 
   fi
 fi
 mkdir -p "${!var}/venv/bin" "${!var}/runtime/uv/python"
-cp /usr/bin/true "${!var}/runtime/uv/python/python"
+info="$(dirname "$0")/../BUILD_INFO.txt"
+printf '#!/bin/bash\necho "Python %s"\n' "$(sed -n 's/^python_version=//p' "$info")" > "${!var}/runtime/uv/python/python"
+chmod +x "${!var}/runtime/uv/python/python"
 tool="${!var}/runtime/uv/uv"
 echo 1 > "${!var}/venv/fixture-version"
-printf '%s\n' '#!/bin/bash' '[[ -z "${UV_CONFIG_FILE:-}" && "$*" == "--no-config --offline --no-cache pip freeze --python "* ]] || exit 50' \
+printf '%s\n' '#!/bin/bash' "pin=$(sed -n 's/^uv_version=//p' "$info")" \
+  'if [[ "$*" == --version ]]; then echo "uv $pin"; exit; fi' \
+  'if [[ "$*" == "python find "* ]]; then echo "$UV_PYTHON_INSTALL_DIR/python"; exit; fi' \
+  '[[ -z "${UV_CONFIG_FILE:-}" && "$*" == "--no-config --offline --no-cache pip freeze --python "* ]] || exit 50' \
   'echo "fixture==$(<"${7%/bin/python}/fixture-version")"' > "$tool"
 chmod +x "$tool"
 ln -s "${!var}/runtime/uv/python/python" "${!var}/venv/bin/python"
@@ -772,6 +790,75 @@ bb_test_runtime_environment() (
   mkdir -p "$PREFIX/current/runtime/uv/cache"
 )
 for suite in protenix pxdesign reader; do bb_test_runtime_environment "$suite"; done
+
+# 只变化主程序、套件源码或单项依赖，均走正式套件的准备和启用入口。
+bb_test_runtime_upgrade() (
+  local suite=$1 root="$out/upgrade-$1" target old digest
+  local APP=$suite CLI=$suite PKG="$root/pkg"
+  local BIOBOX_PREFIX="$root/instance"
+  export BB_TEST_STATE_DIR="$root/state"
+  export "$(echo "$suite" | tr 'a-z' 'A-Z')_PREFIX=$BIOBOX_PREFIX/runtime/$suite"
+  source "$repo/scripts/install_common.sh"
+  bb_test_runtime_package "$PKG" "$suite"
+  bb_test_runtime_mv "$root/bin"
+  PATH="$root/bin:$PATH"
+  mkdir -p "$PKG/bin" "$PKG/conf" "$BB_TEST_STATE_DIR"
+  touch "$PKG/bin/$suite-run" "$PKG/conf/$suite.env" "$BB_TEST_STATE_DIR/test-downloads"
+  echo 1 > "$BB_TEST_STATE_DIR/partial"
+  printf '%s\n' "product=$suite" goos=linux goarch=arm64 dirty=0 commit=a commit_head=a build_time=1 \
+    "src_sha=$(printf '%040d' 1)" >> "$PKG/BUILD_INFO.txt"
+  bb_runtime_check_host() { :; }
+  main install
+  old="$PREFIX/releases/fixture-a"
+  sed 's/^version=.*/version=new/;s/^commit=.*/commit=b/;s/^commit_head=.*/commit_head=b/;s/^build_time=.*/build_time=2/' \
+    "$old/BUILD_INFO.txt" > "$PKG/BUILD_INFO.txt"
+  # 已发布的独立环境没有成功安装时的缓存快照，也可以整套沿用。
+  mv "$old/runtime/uv.sha256" "$root/saved-index"
+  target="$(FIXTURE_FAIL_PREPARE=1 main --prepare update)"
+  [[ "$target" == fixture-a ]] || fail "$suite rebuilt on main-only change"
+  main --activate "$target" fixture-a
+  [[ ! -L "$PREFIX/previous" && $(info_get "$old/BUILD_INFO.txt" commit) == a ]] || fail "$suite relabelled current"
+  if bb_runtime_seed_downloads "$root/no-index"; then fail "$suite accepted an unrecorded cache"; fi
+  mv "$root/saved-index" "$old/runtime/uv.sha256"
+  cp -a "$PREFIX" "$root/moved"
+  if ( PREFIX="$root/moved"; bb_runtime_seed_downloads "$PREFIX/releases/other" ); then fail "$suite accepted a moved cache"; fi
+  cp "$PKG/BUILD_INFO.txt" "$root/prepared"
+  echo 'env_policy=modified' >> "$PKG/BUILD_INFO.txt"
+  if ( main --activate "$target" fixture-a ); then fail "$suite accepted changed policy"; fi
+  sed 's/^src_sha=.*/src_sha=2222222222222222222222222222222222222222/' "$root/prepared" > "$PKG/BUILD_INFO.txt"
+  main update
+  [[ $(current_of "$PREFIX/current") == new-b && $(current_of "$PREFIX/previous") == fixture-a &&
+     ! "$PREFIX/current/venv" -ef "$old/venv" && ! "$PREFIX/current/runtime/uv/cache/package" -ef "$old/runtime/uv/cache/package" &&
+     $(wc -l < "$BB_TEST_STATE_DIR/downloads") -eq 1 ]] || fail "$suite failed private cache copy"
+  echo bad > "$PREFIX/current/runtime/uv/cache/items/common"
+  grep -qx common "$old/runtime/uv/cache/items/common" || fail "$suite shared writable cache"
+  # 旧锁变化后不能复用整个 venv，未损坏的缓存仍应保留。
+  echo '# changed input' >> "$PKG/deps/$suite.txt"
+  digest=$(sha256sum < "$PKG/deps/$suite.txt")
+  sed "s/^commit=.*/commit=c/;s/^dependency_lock_sha256=.*/dependency_lock_sha256=${digest%% *}/" \
+    "$PREFIX/current/BUILD_INFO.txt" > "$PKG/BUILD_INFO.txt"
+  main update
+  [[ $(current_of "$PREFIX/current") == new-c && $(grep -cx common "$BB_TEST_STATE_DIR/requests") == 2 &&
+     $(grep -cx extra-1 "$BB_TEST_STATE_DIR/requests") == 1 ]] || fail "$suite did not isolate damaged cache entry"
+  echo 2 > "$BB_TEST_STATE_DIR/partial"
+  echo '# next input' >> "$PKG/deps/$suite.txt"
+  digest=$(sha256sum < "$PKG/deps/$suite.txt")
+  sed "s/^commit=.*/commit=d/;s/^dependency_lock_sha256=.*/dependency_lock_sha256=${digest%% *}/" \
+    "$PREFIX/current/BUILD_INFO.txt" > "$PKG/BUILD_INFO.txt"
+  main update
+  [[ $(current_of "$PREFIX/current") == new-d && $(wc -l < "$BB_TEST_STATE_DIR/requests") -eq 4 &&
+     $(grep -cx extra-2 "$BB_TEST_STATE_DIR/requests") == 1 ]] || fail "$suite downloaded unchanged dependencies"
+  sed 's/^python_version=.*/python_version=3.0.0/' "$PREFIX/current/BUILD_INFO.txt" > "$PKG/BUILD_INFO.txt"
+  bb_runtime_seed_downloads "$root/tool-change"
+  [[ ! -e "$root/tool-change/runtime/uv/python" && -f "$root/tool-change/runtime/uv/cache/package" &&
+     -x "$root/tool-change/runtime/uv/uv" ]] || fail "$suite reused the wrong Python or discarded the matching tools"
+  cp "$PREFIX/current/BUILD_INFO.txt" "$PKG/BUILD_INFO.txt"
+  echo 'echo "Python 3.0.0"' >> "$PREFIX/current/runtime/uv/python/python"
+  if ( export FIXTURE_FAIL_PREPARE=1; main update ); then fail "$suite reused a changed interpreter"; fi
+  [[ $(current_of "$PREFIX/current") == new-d && $(current_of "$PREFIX/previous") == new-c ]] ||
+    fail "$suite lost history on failed repair"
+)
+for suite in protenix pxdesign reader; do bb_test_runtime_upgrade "$suite"; done
 
 # 复用上面三个已升级的夹具，验证跨套件和同套件缓存的两种串用。
 bb_test_isolation_fixture() (
@@ -1172,8 +1259,7 @@ bb_test_update_recovery() (
   for suite in protenix pxdesign; do
     dir="$pkg/runtime/$suite"
     bb_test_runtime_package "$dir" "$suite"
-    cat "$repo/bb_build/gen_runtime_versions.env" >> "$dir/BUILD_INFO.txt"
-    echo commit=next >> "$dir/BUILD_INFO.txt"
+    printf '%s\n' "product=$suite" goos=linux goarch=arm64 dirty=0 commit=next >> "$dir/BUILD_INFO.txt"
     mkdir -p "$dir/bin"
     echo next > "$dir/bin/$suite-run"
   done
@@ -1223,7 +1309,7 @@ bb_test_update_recovery() (
       printf '#!/bin/bash\nexit 1\n' > "$first/runtime/protenix/current/venv/bin/protenix"
       reason='runtime restore incomplete'
       ;;
-    success) reason="" ;;
+    success|mixed) reason="" ;;
   esac
   if bb_test_instance_menu "$first" '2\nyes\n'; then
     [[ -z "$reason" ]] || fail "$world accepted a failed update"
@@ -1288,6 +1374,29 @@ bb_test_update_recovery() (
       if [[ "$1" == changed ]]; then count=2; fi
       [[ $(grep -cx "$suite" "$state/downloads") == "$count" ]] || fail "$world $suite wrong download count"
     done
+  elif [[ "$1" == mixed ]]; then
+    # 两个套件都有历史版本。只更新其中一个，另一个不能跟着回退到更早的版本。
+    for suite in protenix pxdesign; do
+      sed 's/^commit=next/commit=mixed/' "$first/runtime/$suite/current/BUILD_INFO.txt" > "$pkg/runtime/$suite/BUILD_INFO.txt"
+    done
+    echo env_policy=changed >> "$pkg/runtime/pxdesign/BUILD_INFO.txt"
+    touch "$state/fail-restart"
+    if bb_test_instance_menu "$first" '2\nyes\n'; then fail "$world ignored restart failure"; fi
+    grep -q '重启失败' "$log" || fail "$world: $(tail -18 "$log")"
+    for suite in protenix pxdesign; do
+      prefix="$first/runtime/$suite"
+      [[ $(current_of "$prefix/current") == fixture-next && $(current_of "$prefix/previous") == old &&
+         -d "$prefix/previous" ]] || fail "$world lost $suite history"
+    done
+    rm "$state/fail-restart"
+    bb_test_instance_menu "$first" '2\nyes\n' || fail "$world: $(tail -18 "$log")"
+    prefix="$first/runtime/protenix"
+    [[ $(current_of "$prefix/current") == fixture-next && ! -L "$prefix/previous" && ! -e "$prefix/releases/old" &&
+       $(current_of "$first/runtime/pxdesign/current") == fixture-mixed &&
+       $(current_of "$first/runtime/pxdesign/previous") == fixture-next ]] || fail "$world incorrect rollback targets"
+    bb_test_instance_menu "$first" '4\nyes\n' || fail "$world rollback: $(tail "$log")"
+    [[ $(current_of "$prefix/current") == fixture-next && $(current_of "$first/runtime/pxdesign/current") == fixture-next &&
+       ! -L "$first/runtime/pxdesign/previous" ]] || fail "$world reverted an unrelated suite"
   elif [[ -z "$reason" ]]; then
     # 同一版本不换链接，但入口仍会被更新。重启失败也须恢复两个文件。
     echo changed > "$pkg/runtime/protenix/bin/protenix-run"
@@ -1312,7 +1421,7 @@ bb_test_update_recovery() (
     done
   fi
 )
-bb_update_history_cases=(fresh retry changed activate list restart inactive restore success)
+bb_update_history_cases=(fresh retry changed activate list restart inactive restore success mixed)
 for world in "${bb_update_history_cases[@]}"; do bb_test_update_recovery "$world"; done
 echo "PASS update recovery with runtime history (${#bb_update_history_cases[@]} cases)"
 
