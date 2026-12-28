@@ -106,6 +106,14 @@ func writeMethodsDoc(methods []bb_api_supported_methods.SupportedMethod, version
 }
 
 func renderMethodBody(doc *strings.Builder, method *bb_api_supported_methods.SupportedMethod) error {
+	access := "需要凭证"
+	switch {
+	case method.Public:
+		access = "免统一鉴权"
+	case method.RequireAdmin:
+		access = "需要管理员身份"
+	}
+	fmt.Fprintf(doc, "\n**默认准入**　%s。\n", access)
 	if method.Description != "" {
 		doc.WriteString("\n")
 		doc.WriteString(method.Description)
@@ -132,10 +140,7 @@ func renderMethodBody(doc *strings.Builder, method *bb_api_supported_methods.Sup
 // renderArgumentsExample 从 InputSchema 生成 arguments 传参举例：只展开必填字段
 // （enum 取首值、date-time 给样例、其余用 <字段名> 占位），可选字段单独列名。
 func renderArgumentsExample(doc *strings.Builder, method *bb_api_supported_methods.SupportedMethod) error {
-	properties, ok := method.InputSchema["properties"].(map[string]interface{})
-	if !ok || len(properties) == 0 {
-		return nil
-	}
+	properties, _ := method.InputSchema["properties"].(map[string]interface{})
 	var required []string
 	if rawRequired, exists := method.InputSchema["required"]; exists {
 		typedRequired, typedOK := rawRequired.([]string)
@@ -214,33 +219,34 @@ func renderErrorCodeTable() (string, error) {
 }
 
 const unifiedCallBody = `
-所有方法经同一入口调用，JSON-RPC over HTTP、MCP、WebSocket、gRPC 只是外壳不同，
-运输同一份请求和同一份结果。业务方法由 ` + "`params.name`" + ` 选择，业务入参放在
-` + "`params.arguments`" + `：
+所有方法共用一个业务调用入口。下面用 JSON-RPC 演示，MCP、WebSocket、gRPC 也使用相同的方法名和业务参数。
+在运行 bioBox 的主机上执行，端口按实例配置调整。
 
-` + "```json" + `
-{
-  "jsonrpc": "2.0",
-  "id": "request-id",
-  "method": "tools/call",
-  "params": {
-    "name": "auth.login.email",
-    "arguments": {
-      "login_method": "password",
-      "email": "user@example.com",
-      "password": "password"
-    }
-  }
-}
+**检查本机服务**。公开方法 ` + "`test`" + ` 的参数为空对象。
+
+` + "```" + `bash
+curl -q -sS --noproxy '*' http://127.0.0.1:17168/ \
+  -H 'Content-Type: application/json' \
+  --data-binary '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"test","arguments":{}}}'
 ` + "```" + `
 
-统一返回 MCP ` + "`CallToolResult`" + `：成功 ` + "`isError=false`" + `，` + "`content[0].text`" + `
-直接承载业务 JSON；业务失败（含未注册方法、参数不合法、鉴权失败）HTTP 状态仍为
-200，` + "`isError=true`" + `，` + "`content[0].text`" + ` 为
-` + "`{\"error_code\":...,\"error_msg\":\"...\"}`" + `。
+**查询自己的任务**。在当前终端设置 ` + "`BIOBOX_TOKEN`" + ` 后执行。调用其他方法时，保留 ` + "`tools/call`" + `，
+替换 ` + "`params.name`" + ` 和 ` + "`params.arguments`" + `。各方法的参数示例只包含必填字段。
 
-**凭证怎么带**：除 Public 方法（` + "`test`" + `、验证码、注册、登录、refresh）外，每个方法都经统一
-准入门禁。HTTP 使用 ` + "`Authorization: Bearer <凭证>`" + ` 头，gRPC 使用 ` + "`authorization`" + ` metadata，
+` + "```" + `bash
+printf 'Authorization: Bearer %s\n' "${BIOBOX_TOKEN:?请先设置 BIOBOX_TOKEN}" |
+  curl -q -sS --noproxy '*' http://127.0.0.1:17168/ \
+    -H @- -H 'Content-Type: application/json' \
+    --data-binary '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"task.list","arguments":{}}}'
+` + "```" + `
+
+**判断结果**。先查 JSON-RPC 顶层 ` + "`error`" + `。成功收到 ` + "`result`" + ` 后，按 MCP ` + "`CallToolResult`" + ` 读取返回值。
+
+- ` + "`result.isError=false`" + ` 时，` + "`result.content[0].text`" + ` 对 ` + "`test`" + ` 是纯文本，对 ` + "`task.list`" + ` 是包含 ` + "`tasks`" + ` 数组的 JSON 字符串。
+- ` + "`result.isError=true`" + ` 时，HTTP 仍可为 200。解析 ` + "`text`" + ` 中的 ` + "`error_code`" + ` 和 ` + "`error_msg`" + `，参见业务错误码。
+
+**默认准入** 取自方法注册表，表示统一鉴权开启时的要求。业务还会检查凭证种类、数据归属等条件。
+HTTP 使用 ` + "`Authorization: Bearer <凭证>`" + ` 头，gRPC 使用 ` + "`authorization`" + ` metadata，
 WebSocket 可在握手请求头中携带。一次调用只带一种凭证。` + "`auth_type`" + ` 一次只开一种。
 ` + "`jwt`" + ` 时，` + "`ptxk_`" + ` 前缀单独校验 API key（sha256 查库、对上用户、未吊销，不是 JWT 校验），其余校验自签 JWT 与未撤销 session；两边通过后才加载同一个 DB 用户。身份是 UserID，` + "`api_key_id`" + ` 只是 key 行句柄。
 ` + "`bridge`" + ` 时校验外部 IdP 令牌（本地公钥验签），身份是 claims，没有本地用户行；不接受本地 API key，也没有拿外部系统的 api key 在本地当凭证的入口。

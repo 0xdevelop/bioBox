@@ -34,7 +34,7 @@ debug / test / release 读哪份配置、默认端口、test_ui，以及 GoLand 
 - `bb_common/` — 路径解析、资源管理与两套 Web 共用的绘图源码 [详情](docs/dev/layout.md#其它包)
 - `bb_config/` — 服务配置
 - `bb_custom_cmd/` — 自定义命令
-- `bb_docs/` — 对外 API 文档的 embed
+- `bb_docs/` — [全部 API 方法、默认准入与参数示例](bb_docs/api_methods.md)
 - `bb_frontend/` — 带登录的业务 Web
 - `bb_policy/` — 策略与周期维护调度
 - `bb_runtime_resource/` — 已安装运行时资源契约
@@ -48,7 +48,7 @@ debug / test / release 读哪份配置、默认端口、test_ui，以及 GoLand 
 - `prepare_runtime.sh` — 开发环境准备入口，[用法](docs/dev/build.md#开发环境准备)
 - `scripts/` — Linux 打包、套件环境准备与检查，[详情](docs/dev/build.md#脚本与生成器)
 - `example_files/` — 安装脚本与配置示例；[安装规则](docs/dev/install.md)
-- `example_test/` — [开发示例与调用脚本](example_test/README.md)，新包中放在 [`example_datas/`](docs/dev/build.md#包内示例)
+- `example_test/` — [curl 示例、登录与只读核验](example_test/README.md#从调用到验收)，随包放在 [`example_datas/`](docs/dev/build.md#包内示例)
 - `docs/`
   - `bb_service/` — 服务与 API 成品文档
   - `bb_build/` — 构建、发版与验收记录

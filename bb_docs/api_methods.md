@@ -2,33 +2,34 @@
 
 # 1. 统一调用方式
 
-所有方法经同一入口调用，JSON-RPC over HTTP、MCP、WebSocket、gRPC 只是外壳不同，
-运输同一份请求和同一份结果。业务方法由 `params.name` 选择，业务入参放在
-`params.arguments`：
+所有方法共用一个业务调用入口。下面用 JSON-RPC 演示，MCP、WebSocket、gRPC 也使用相同的方法名和业务参数。
+在运行 bioBox 的主机上执行，端口按实例配置调整。
 
-```json
-{
-  "jsonrpc": "2.0",
-  "id": "request-id",
-  "method": "tools/call",
-  "params": {
-    "name": "auth.login.email",
-    "arguments": {
-      "login_method": "password",
-      "email": "user@example.com",
-      "password": "password"
-    }
-  }
-}
+**检查本机服务**。公开方法 `test` 的参数为空对象。
+
+```bash
+curl -q -sS --noproxy '*' http://127.0.0.1:17168/ \
+  -H 'Content-Type: application/json' \
+  --data-binary '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"test","arguments":{}}}'
 ```
 
-统一返回 MCP `CallToolResult`：成功 `isError=false`，`content[0].text`
-直接承载业务 JSON；业务失败（含未注册方法、参数不合法、鉴权失败）HTTP 状态仍为
-200，`isError=true`，`content[0].text` 为
-`{"error_code":...,"error_msg":"..."}`。
+**查询自己的任务**。在当前终端设置 `BIOBOX_TOKEN` 后执行。调用其他方法时，保留 `tools/call`，
+替换 `params.name` 和 `params.arguments`。各方法的参数示例只包含必填字段。
 
-**凭证怎么带**：除 Public 方法（`test`、验证码、注册、登录、refresh）外，每个方法都经统一
-准入门禁。HTTP 使用 `Authorization: Bearer <凭证>` 头，gRPC 使用 `authorization` metadata，
+```bash
+printf 'Authorization: Bearer %s\n' "${BIOBOX_TOKEN:?请先设置 BIOBOX_TOKEN}" |
+  curl -q -sS --noproxy '*' http://127.0.0.1:17168/ \
+    -H @- -H 'Content-Type: application/json' \
+    --data-binary '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"task.list","arguments":{}}}'
+```
+
+**判断结果**。先查 JSON-RPC 顶层 `error`。成功收到 `result` 后，按 MCP `CallToolResult` 读取返回值。
+
+- `result.isError=false` 时，`result.content[0].text` 对 `test` 是纯文本，对 `task.list` 是包含 `tasks` 数组的 JSON 字符串。
+- `result.isError=true` 时，HTTP 仍可为 200。解析 `text` 中的 `error_code` 和 `error_msg`，参见业务错误码。
+
+**默认准入** 取自方法注册表，表示统一鉴权开启时的要求。业务还会检查凭证种类、数据归属等条件。
+HTTP 使用 `Authorization: Bearer <凭证>` 头，gRPC 使用 `authorization` metadata，
 WebSocket 可在握手请求头中携带。一次调用只带一种凭证。`auth_type` 一次只开一种。
 `jwt` 时，`ptxk_` 前缀单独校验 API key（sha256 查库、对上用户、未吊销，不是 JWT 校验），其余校验自签 JWT 与未撤销 session；两边通过后才加载同一个 DB 用户。身份是 UserID，`api_key_id` 只是 key 行句柄。
 `bridge` 时校验外部 IdP 令牌（本地公钥验签），身份是 claims，没有本地用户行；不接受本地 API key，也没有拿外部系统的 api key 在本地当凭证的入口。
@@ -54,7 +55,15 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 
 # 3. test
 
+**默认准入**　免统一鉴权。
+
 检查统一 API 调用链是否可用
+
+`arguments` 传参举例（仅含必填字段）：
+
+```json
+{}
+```
 
 `arguments` JSON Schema（约束说明，非请求体；`required` 数组 = 必填字段清单）：
 
@@ -68,6 +77,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 # 4. Auth
 
 ## 4.1. auth.verify_code.send.email
+
+**默认准入**　免统一鉴权。
 
 生成邮箱验证码并记录 INFO 日志；邮件可选
 
@@ -100,6 +111,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 ```
 
 ## 4.2. auth.verify_code.check.email
+
+**默认准入**　免统一鉴权。
 
 检查邮箱验证码
 
@@ -139,6 +152,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 
 ## 4.3. auth.verify_code.send.sms
 
+**默认准入**　免统一鉴权。
+
 发送短信验证码（暂不支持）
 
 `arguments` 传参举例（仅含必填字段）：
@@ -168,6 +183,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 ```
 
 ## 4.4. auth.verify_code.check.sms
+
+**默认准入**　免统一鉴权。
 
 检查短信验证码（暂不支持）
 
@@ -204,6 +221,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 ```
 
 ## 4.5. auth.register
+
+**默认准入**　免统一鉴权。
 
 使用邮箱验证码注册账户；user_name 为注册必填主标识
 
@@ -257,6 +276,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 
 ## 4.6. auth.login.email
 
+**默认准入**　免统一鉴权。
+
 使用邮箱登录
 
 `arguments` 传参举例（仅含必填字段）：
@@ -303,6 +324,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 ```
 
 ## 4.7. auth.login.phone
+
+**默认准入**　免统一鉴权。
 
 使用手机号登录
 
@@ -354,6 +377,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 
 ## 4.8. auth.logout
 
+**默认准入**　需要凭证。
+
 撤销当前登录状态
 
 `arguments` 传参举例（仅含必填字段）：
@@ -383,6 +408,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 
 ## 4.9. auth.jwt_token.check
 
+**默认准入**　需要凭证。
+
 按凭证种类分别检查当前自签 JWT 或 API key，返回用户身份与凭证来源；api_key_id 只是 key 行句柄
 
 `arguments` 传参举例（仅含必填字段）：
@@ -411,6 +438,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 ```
 
 ## 4.10. auth.jwt_token.refresh
+
+**默认准入**　免统一鉴权。
 
 轮换 refresh token 并签发新 JWT token
 
@@ -442,6 +471,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 ```
 
 ## 4.11. auth.api_key.issue
+
+**默认准入**　需要凭证。
 
 签发当前用户的 API key，明文只返回一次；仅登录 session 可签发，key 不能再签发。
 
@@ -482,6 +513,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 
 ## 4.12. auth.api_key.list
 
+**默认准入**　需要凭证。
+
 列出当前用户的 API key，不含明文与哈希；时间字段为 UTC 毫秒字符串。
 
 `arguments` 传参举例（仅含必填字段）：
@@ -510,6 +543,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 ```
 
 ## 4.13. auth.api_key.revoke
+
+**默认准入**　需要凭证。
 
 吊销一把 API key；仅登录 session 可吊销，且只能吊销自己的 key。
 
@@ -550,6 +585,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 ```
 
 ## 4.14. auth.api_key.delete
+
+**默认准入**　需要凭证。
 
 删除一把已吊销的 API key；未吊销拒绝删除。仅登录 session 可删自己的 key。
 
@@ -593,6 +630,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 
 ## 5.1. user.nickname.change
 
+**默认准入**　需要凭证。
+
 修改当前用户昵称
 
 `arguments` 传参举例（仅含必填字段）：
@@ -634,6 +673,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 
 ## 6.1. task.get
 
+**默认准入**　需要凭证。
+
 查询我的异步任务状态、步进（steps/current_step）与结果
 
 `arguments` 传参举例（仅含必填字段）：
@@ -673,6 +714,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 
 ## 6.2. task.list
 
+**默认准入**　需要凭证。
+
 列出我的异步任务（新→旧，最多 50 条）
 
 `arguments` 传参举例（仅含必填字段）：
@@ -701,6 +744,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 ```
 
 ## 6.3. task.cancel
+
+**默认准入**　需要凭证。
 
 取消我的排队或执行中任务（执行中返回 cancelling，进程组退出后落终态）
 
@@ -741,6 +786,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 
 ## 6.4. task.artifacts
 
+**默认准入**　需要凭证。
+
 列出我的已完成任务在隔离作业目录内的产物（相对路径，不含原始输入）
 
 `arguments` 传参举例（仅含必填字段）：
@@ -779,6 +826,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 ```
 
 ## 6.5. task.artifact
+
+**默认准入**　需要凭证。
 
 读取我的已完成任务的单个产物内容（base64，仅限作业目录内允许的文件）
 
@@ -828,6 +877,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 
 ## 7.1. admin.user.list
 
+**默认准入**　需要管理员身份。
+
 列出全部用户（不含密码哈希等秘密）。仅 admin。默认 100 条，最大 200 条，响应含 total。
 
 `arguments` 传参举例（仅含必填字段）：
@@ -866,6 +917,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 ```
 
 ## 7.2. admin.user.set_role
+
+**默认准入**　需要管理员身份。
 
 设置指定用户的 role（user 或 admin）。禁止撤销最后一个 admin。仅 admin。
 
@@ -915,6 +968,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 
 ## 7.3. admin.task.list
 
+**默认准入**　需要管理员身份。
+
 列出全部用户的异步任务（新→旧）。仅 admin。默认 100 条，最大 200 条，响应含 total；可按 user_id 过滤。不要与 task.list 的 50 条上限混淆。
 
 `arguments` 传参举例（仅含必填字段）：
@@ -959,6 +1014,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 
 ## 7.4. admin.task.get
 
+**默认准入**　需要管理员身份。
+
 查看任意用户的异步任务状态、步进与结果。仅 admin。
 
 `arguments` 传参举例（仅含必填字段）：
@@ -997,6 +1054,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 ```
 
 ## 7.5. admin.task.cancel
+
+**默认准入**　需要管理员身份。
 
 取消任意用户的排队或执行中任务。仅 admin。
 
@@ -1037,6 +1096,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 
 ## 7.6. admin.task.artifacts
 
+**默认准入**　需要管理员身份。
+
 列出任意用户已完成任务的产物（相对路径）。仅 admin。
 
 `arguments` 传参举例（仅含必填字段）：
@@ -1075,6 +1136,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 ```
 
 ## 7.7. admin.task.artifact
+
+**默认准入**　需要管理员身份。
 
 读取任意用户已完成任务的单个产物内容（base64）。仅 admin。
 
@@ -1122,6 +1185,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 
 ## 7.8. admin.session.list
 
+**默认准入**　需要管理员身份。
+
 列出登录会话（不含 refresh token 哈希）。仅 admin。默认 100 条，最大 200 条，响应含 total；可按 user_id 过滤。
 
 `arguments` 传参举例（仅含必填字段）：
@@ -1166,6 +1231,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 
 ## 7.9. admin.session.revoke
 
+**默认准入**　需要管理员身份。
+
 吊销指定登录会话。仅 admin。
 
 `arguments` 传参举例（仅含必填字段）：
@@ -1207,6 +1274,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 
 ## 8.1. resource.availability
 
+**默认准入**　需要凭证。
+
 只读查询各套件运行环境、资源状态及能否提交。可确定时返回缺项数 missing_count 和其中缺少有效来源的项数 missing_source_count，均为十进制字符串。沿用统一准入，不返回文件路径、凭据或确认指纹，不下载资源。
 
 `arguments` 传参举例（仅含必填字段）：
@@ -1236,6 +1305,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 
 ## 8.2. resource.sets
 
+**默认准入**　需要管理员身份。
+
 列出当前实例已启用的资源配置集合 ID。仅 admin。
 
 `arguments` 传参举例（仅含必填字段）：
@@ -1264,6 +1335,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 ```
 
 ## 8.3. resource.status
+
+**默认准入**　需要管理员身份。
 
 管理员只读检查配置集合，返回当前状态、缺项、来源缺失项、可否确认及本地分片。下载关闭或缺少来源时提供核对提示 guidance，can_prepare 表示当前集合是否允许确认。最近传输记录不能证明任务仍在运行，任务状态看 task.get。
 
@@ -1303,6 +1376,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 ```
 
 ## 8.4. resource.prepare
+
+**默认准入**　需要管理员身份。
 
 仅管理员可确认当前清单。resource.status 的 can_prepare 为 true 且确认指纹匹配时才受理。缺项未配置有效来源、下载已关闭或集合正在准备时拒绝入队。
 
@@ -1354,6 +1429,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 
 ## 9.1. file.upload
 
+**默认准入**　需要凭证。
+
 上传一个行业结构/分子文件（pdb/cif/sdf/mol/mol2/a3m，解码后 ≤ 3 MiB − 4 KiB = 3141632 字节，保证 base64 后在各协议 4 MiB 单帧内），返回 file_id；业务参数用 "bbfile:<file_id>" 引用。扩展名与内容双重校验，其他文件一律拒绝。
 
 `arguments` 传参举例（仅含必填字段）：
@@ -1402,6 +1479,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 
 ## 9.2. file.get
 
+**默认准入**　需要凭证。
+
 查询我上传的单个文件元数据（不含内容）。
 
 `arguments` 传参举例（仅含必填字段）：
@@ -1441,6 +1520,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 
 ## 9.3. file.list
 
+**默认准入**　需要凭证。
+
 列出我上传的文件（新→旧，最多 100 条）。
 
 `arguments` 传参举例（仅含必填字段）：
@@ -1469,6 +1550,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 ```
 
 ## 9.4. file.delete
+
+**默认准入**　需要凭证。
 
 删除我上传的文件；被排队或运行中的任务引用时拒绝。
 
@@ -1508,6 +1591,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 ```
 
 # 10. protenix
+
+**默认准入**　需要凭证。
 
 提交 Protenix 结构预测任务（对应 CLI：protenix-run pred）。官方受管 runtime 目前仅核准 v1 默认模型、显式 use_msa=false，且须可信完整资源清单已 ready；其余自动下载分支拒绝启动，不静默回退。版本/模型走 arguments。异步队列使用配置的主关系库（支持 SQLite）。version 缺省 v1，用于选择独立 runtime：v1 未单独配置时使用 cli_cfg.protenix.binary，v2 必须配置 cli_cfg.protenix.version_runtimes.v2.binary，不会回退到 v1。入队前复查所选版本的环境与资源，未就绪返回 10002，不创建任务。
 
@@ -1603,6 +1688,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 
 ## 11.1. protenix.input.validate
 
+**默认准入**　需要凭证。
+
 同步校验 protenix 入参（与 protenix 同一 schema、同一校验函数），无副作用。通过返回 {valid:true, normalized, summary}；失败返回 10003，error_msg 以 JSON 指针定位，如 input_data[0].sequences[0].proteinChain.sequence: invalid residue 'B' at 7。
 
 `arguments` 传参举例（仅含必填字段）：
@@ -1692,6 +1779,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 ```
 
 # 12. pxdesign
+
+**默认准入**　需要凭证。
 
 官方受管 runtime 当前仅核准 preview + 显式 use_msa=false，须可信完整资源集合已 ready；extended/custom 自动下载分支拒绝启动。提交 PXDesign 设计流水线任务（对应 CLI：pxdesign-run pipeline）。preset 走 arguments。异步队列使用配置的主关系库（支持 SQLite）。入队前复查环境与资源，未就绪返回 10002，不创建任务。
 
@@ -1783,6 +1872,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 
 ## 13.1. pxdesign.input.validate
 
+**默认准入**　需要凭证。
+
 同步校验 pxdesign 入参（与 pxdesign 同一 schema、同一校验函数），无副作用。input_data 为上游面向用户的 YAML 结构：binder_length、task_name?、target{file: bbfile:<file_id>（pdb/cif）, chains{<链 ID>: "all" 或 {crop?, hotspots?}}}。通过返回 {valid:true, normalized, summary}；失败返回 10003，error_msg 以字段路径开头，如 input_data.target.chains.A.crop[0]: range must look like "1-116"。
 
 `arguments` 传参举例（仅含必填字段）：
@@ -1870,6 +1961,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 # 14. Flow
 
 ## 14.1. flow.protenix.predict
+
+**默认准入**　需要凭证。
 
 【组合接口】内部步骤：protenix.input.validate → protenix。提交 Protenix 预测：先同步校验（与 protenix.input.validate 同一函数），校验通过且环境和资源就绪后按 protenix 原样入队，返回 {task_id, run_status, summary, steps}。入参与 protenix 相同。
 
@@ -1961,6 +2054,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 
 ## 14.2. flow.pxdesign.design
 
+**默认准入**　需要凭证。
+
 【组合接口】内部步骤：file.get → pxdesign.input.validate → pxdesign。提交 PXDesign 设计：先 file.get 核对 input_data.target.file 引用的文件，再同步校验（与 pxdesign.input.validate 同一函数），校验通过且环境和资源就绪后按 pxdesign 原样入队，返回 {task_id, run_status, target, summary, steps}。入参与 pxdesign 相同。
 
 `arguments` 传参举例（仅含必填字段）：
@@ -2046,6 +2141,8 @@ MCP 凭证使用 HTTP 头，`tools/list` 只暴露业务入参，不含 `jwt_tok
 ```
 
 ## 14.3. flow.task.result
+
+**默认准入**　需要凭证。
 
 【组合接口】内部步骤：task.get → task.artifacts → task.artifact。取任务结果（只读）：task.get；任务 done/success 时再 task.artifacts 列产物，并用 task.artifact 读取首选结构（PXDesign 取通过过滤的 rank_1，Protenix 取 sample_0）。未完成只返回 task，不算错误。返回 {task, artifacts?, top_structure?, steps}。
 

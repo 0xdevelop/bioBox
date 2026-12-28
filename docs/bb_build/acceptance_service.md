@@ -1,4 +1,20 @@
-# 最新状态：服务与原生运行时统一按模板 install 体系安装到 /protenix_service（2026-11-17 Asia/Shanghai UTC+8）
+# curl 调用与默认准入核验（2026-12-28）
+
+基于 `v0.0.24`（`75d0e08`）和本次示例、生成器改动，在 macOS ARM64 上分别构建 test、release 模式的本机服务。每次使用独立临时目录、默认 SQLite 和临时账号，邮件发送关闭。沿用 `bb_source_stage_examples` 交付 [随包示例](../../example_test/README.md#从调用到验收)，从生成的 `example_datas/` 执行。以下结果限于本机接口层。
+
+| 检查 | 预期与实测结果 |
+| --- | --- |
+| [生成文档](../../bb_docs/api_methods.md)与实例 | 再次执行 `./gen_api_docs.sh` 内容不变。MCP `tools/list` 返回 45 项。按协议排除门禁字段 `jwt_token` 后，方法名和业务输入 Schema 逐项一致。 |
+| 已发布脚本 | 从 `v0.0.24` 标签取出原版 `bbcall.sh`，显式传 `{}`，复测匿名调用、方法目录、邮箱登录、个人查询和退出登录，均通过。 |
+| 调试台与正式模式 | test 模式浏览器打开 `/docs_api`，显示两段 curl 和 45 项默认准入。release 模式未监听调试台端口，原生 curl 和脚本仍能调用。 |
+| 匿名与登录 | 两份文档中的 curl 命令原样执行通过。匿名 `test` 返回成功文本，普通账号用邮箱登录后，`task.list` 返回空数组。 |
+| 普通账号 | JSON-RPC 和 MCP 均可查询本人的任务和文件。新账号两项计数均为 0。`resource.availability` 返回逐项状态，管理员方法 `resource.sets` 拒绝普通账号并返回 `10004`。 |
+| 凭证边界 | 普通账号的 API key 可读取本人密钥记录，不能签发、吊销或删除密钥。登录会话吊销该 key 后，使用该 key 查询被拒。退出登录后，原会话同样被拒。 |
+| 失败判断 | 未注册方法、暂不支持的短信验证码校验、缺少任务编号、无效凭证依次返回 `10001`、`10002`、`10003`、`10004`，脚本退出码为 2。传入多个 JSON 对象或选错目录协议时脚本退出码为 1。 |
+
+目录核对覆盖全部注册项。实际调用限于上述场景，未在 Spark 上复测本次改动，未执行计算任务、资源准备或正式部署。下方保留历史记录，现行安装约定见[安装手册](../dev/install.md)。
+
+# 历史安装记录（2026-11-17 Asia/Shanghai UTC+8）
 
 - 正式安装只走发布包里的 `install_protenix_service.sh`（root，`APP_DIR=/protenix_service`，单元在 `/etc/systemd/system`，`User=root`，`WantedBy=multi-user.target`，保留 `KillMode=control-group`）。Protenix / PXDesign 运行时装在 `/protenix_service/runtime/{protenix,pxdesign}`，与服务同一个 zip、同一个 install 流程；`conf/config.yaml` 的 `cli_cfg` 指向 `/protenix_service/runtime/<app>/bin/<app>-run`。
 - 独立模式保留：单产品包 `protenix_*.zip` / `pxdesign_*.zip` 的 `install_<app>.sh` 仍默认装到 `~/.local/share/<app>`、可用 `<APP>_PREFIX` 覆盖；只有整合包由 `install_protenix_service.sh` 显式传入 `<APP>_PREFIX=/protenix_service/runtime/<app>`，两种模式互不干扰。
