@@ -561,7 +561,7 @@ bb_test_runtime_mv() {
 bb_test_runtime_package() {
   local PKG=$1 suite=$2 digest
   mkdir -p "$PKG/scripts" "$PKG/deps"
-  cp "$repo/scripts/check_host_env.sh" "$repo/scripts/runtime_env.sh" "$PKG/scripts/"
+  cp "$repo/scripts/check_host_env.sh" "$repo/scripts/runtime_env.sh" "$repo/scripts/prepare_runtime_tools.sh" "$PKG/scripts/"
   echo "version=fixture" > "$PKG/BUILD_INFO.txt"
   echo "uv_scope=release" >> "$PKG/BUILD_INFO.txt"
   echo 'fixture==1 --hash=sha256:example' > "$PKG/deps/$suite.txt"
@@ -586,6 +586,26 @@ if [[ -n "${FIXTURE_FAIL_PREPARE:-}" ]]; then
   mkdir -p "${!var}/logs"
   echo 'failure details' > "${!var}/logs/install_deps.log"
   exit 42
+fi
+if [[ -n "${BB_TEST_STATE_DIR:-}" && -f "$BB_TEST_STATE_DIR/test-downloads" ]]; then
+  cache="${!var}/runtime/uv/cache"
+  [[ ! -e "${!var}/venv" ]] || exit 55
+  mkdir -p "$cache" "${!var}/logs" "${!var}/venv"
+  if [[ ! -f "$cache/package" ]]; then
+    echo "$suite" >> "$BB_TEST_STATE_DIR/downloads"
+    echo "$suite" > "$cache/package"
+  fi
+  [[ "$(<"$cache/package")" == "$suite" ]] || exit 56
+  if [[ "$suite" == pxdesign && -e "$BB_TEST_STATE_DIR/disconnect" ]]; then
+    source "$(dirname "$0")/prepare_runtime_tools.sh"
+    bb_test_transfer() {
+      echo 'cause: Git operation failed'
+      echo 'private-token (exit status: 128)'
+      echo 'error: RPC 失败。curl 92 HTTP/2 stream 5 was not closed cleanly: CANCEL (err 8)'
+      return 1
+    }
+    bb_runtime_run_step '[fixture]' "${!var}/logs" git bb_test_transfer || exit 1
+  fi
 fi
 mkdir -p "${!var}/venv/bin" "${!var}/runtime/uv/python"
 cp /usr/bin/true "${!var}/runtime/uv/python/python"
@@ -612,9 +632,15 @@ bb_test_runtime_environment() (
   bb_test_runtime_package "$PKG" "$suite"
   mkdir -p "$PREFIX/releases/old"
   ln -s releases/old "$PREFIX/current"
+  mkdir -p "$PKG/foreign/uv/cache"
+  echo untouched > "$PKG/foreign/uv/cache/other"
+  echo damaged > "$PKG/foreign/biobox.sha256"
+  ln -s "$PKG/foreign" "$PREFIX/releases/.uv-retry"
   export SRC_SHA=foreign SRC_SHA_FILE=foreign UV_CONFIG_FILE=foreign
   export "${APP_UPPER}_SRC=foreign" "${APP_UPPER}_SRC_MODE=git" "REPO_${APP_UPPER}_SRC=foreign"
   bb_prepare_runtime_release new
+  grep -qx untouched "$PKG/foreign/uv/cache/other" || fail "$suite used a foreign retry directory"
+  unlink "$PREFIX/releases/.uv-retry"
   [[ -f "$PREFIX/releases/new/BUILD_INFO.txt" ]] || fail "$suite lost the environment"
   if ( export FIXTURE_VERIFY_RC=1; bb_prepare_runtime_release broken ); then
     fail "$suite ignored a real environment error"
@@ -1154,6 +1180,40 @@ bb_test_update_recovery() (
   # 前一个套件有独立的配置读取脚本，后一个旧版没有。
   echo old > "$first/runtime/protenix/bin/runtime_env.sh"
   case "$1" in
+    fresh)
+      mv "$first" "$root/old"
+      # macOS 的 realpath 不支持 -m。Linux 覆盖前缀尚未创建的情况。
+      if [[ "$OSTYPE" == darwin* ]]; then mkdir "$first"; fi
+      mv "$units/bioBox.service" "$root/old-unit"
+      rm "$state/bioBox.active"
+      for suite in protenix pxdesign; do
+        mkdir -p "$pkg/runtime/$suite/conf"
+        echo "keep-$suite-env" > "$pkg/runtime/$suite/conf/$suite.env"
+      done
+      touch "$state/test-downloads" "$state/disconnect"
+      if bb_test_instance_menu "$first" '1\n'; then fail "$world accepted interruption"; fi
+      assert_no_side_effects "$world"
+      [[ ! -e "$first/bioBox" && ! -e "$units/bioBox.service" ]] || fail "$world started early"
+      for suite in protenix pxdesign; do
+        prefix="$first/runtime/$suite"
+        [[ ! -L "$prefix/current" && ! -d "$prefix/releases/fixture-next" &&
+           -f "$prefix/releases/.uv-retry/uv/cache/package" ]] || fail "$world $suite: $(tail -12 "$log")"
+      done
+      if [[ "$OSTYPE" == darwin* ]]; then touch "$state/locked"; else exec 8< "$first"; flock -n 8; fi
+      if bb_test_instance_menu "$first" '1\n'; then fail 'concurrent first install'; fi
+      grep -q '无法锁定安装目录' "$log" || fail 'missing first install lock'
+      if [[ "$OSTYPE" == darwin* ]]; then rm "$state/locked"; else exec 8<&-; fi
+      rm "$state/disconnect"
+      bb_test_instance_menu "$first" '1\n' || fail "$world retry: $(tail -15 "$log")"
+      [[ -e "$state/bioBox.active" && -x "$first/bioBox" ]] || fail "$world service not active"
+      for suite in protenix pxdesign; do
+        prefix="$first/runtime/$suite"
+        [[ $(current_of "$prefix/current") == fixture-next && ! -L "$prefix/previous" &&
+           ! -e "$prefix/releases/.uv-retry" && $(grep -cx "$suite" "$state/downloads") == 1 ]] ||
+          fail "$world did not reuse $suite cache"
+      done
+      return ;;
+    retry|changed) touch "$state/test-downloads" "$state/disconnect"; reason='准备失败' ;;
     activate) rm "$pkg/runtime/pxdesign/bin/pxdesign-run"; reason='运行环境切换失败' ;;
     list) echo 'missing-file' >> "$pkg/UPDATE_LIST.txt"; reason='更新清单执行失败' ;;
     restart) touch "$state/fail-restart"; reason='重启失败' ;;
@@ -1180,7 +1240,16 @@ bb_test_update_recovery() (
       compgen -G "$first/.bioBox.*/runtime/protenix/previous" >/dev/null || fail "$world missing recovery snapshot"
       return
     fi
-    grep -qx -- '--user start bioBox.service' "$state/systemctl.log" || fail "$world did not restart original service"
+    if [[ -e "$state/disconnect" ]]; then
+      assert_no_side_effects "$world"
+      local failed="$first/runtime/pxdesign/logs/install_git.log"
+      grep -Fq "$failed" "$log" && [[ $(grep -c 'curl 92' "$failed") == 2 ]] ||
+        fail "$world failed to report both attempts at the retained path"
+      grep -Fq '退出码 128，curl 92' "$log" || fail "$world lost transport failure"
+      if grep -Eq 'private-token|step=git 完成' "$log"; then fail "$world leaked stderr or claimed success"; fi
+    else
+      grep -qx -- '--user start bioBox.service' "$state/systemctl.log" || fail "$world did not restart original service"
+    fi
   fi
   [[ -f "$state/bioBox.active" ]] || fail "$world stopped service"
   grep -qx keep-config-sentinel "$first/conf/config.yaml" || fail "$world changed config"
@@ -1199,7 +1268,27 @@ bb_test_update_recovery() (
       [[ $(readlink "$prefix/bin/$suite-run") == "../current/venv/bin/$suite" ]] || fail "$world lost $suite entry"
     fi
   done
-  if [[ -z "$reason" ]]; then
+  if [[ -e "$state/disconnect" ]]; then
+    for suite in protenix pxdesign; do
+      prefix="$first/runtime/$suite"
+      [[ -f "$prefix/releases/.uv-retry/uv/cache/package" && ! -e "$prefix/releases/.uv-retry/venv" ]] ||
+        fail "$world lost $suite downloads or kept an incomplete environment"
+    done
+    if [[ "$1" == changed ]]; then
+      echo altered > "$first/runtime/pxdesign/releases/.uv-retry/uv/cache/package"
+      echo 'build_time=different' >> "$pkg/runtime/protenix/BUILD_INFO.txt"
+    fi
+    rm "$state/disconnect"
+    bb_test_instance_menu "$first" '2\nyes\n' || fail "$world retry: $(tail -20 "$log")"
+    for suite in protenix pxdesign; do
+      prefix="$first/runtime/$suite"
+      [[ $(current_of "$prefix/current") == fixture-next && $(current_of "$prefix/previous") == old &&
+         ! -e "$prefix/releases/.uv-retry" && -e "$state/bioBox.active" ]] || fail "$world did not finish"
+      local count=1
+      if [[ "$1" == changed ]]; then count=2; fi
+      [[ $(grep -cx "$suite" "$state/downloads") == "$count" ]] || fail "$world $suite wrong download count"
+    done
+  elif [[ -z "$reason" ]]; then
     # 同一版本不换链接，但入口仍会被更新。重启失败也须恢复两个文件。
     echo changed > "$pkg/runtime/protenix/bin/protenix-run"
     echo changed > "$pkg/runtime/protenix/scripts/runtime_env.sh"
@@ -1223,7 +1312,7 @@ bb_test_update_recovery() (
     done
   fi
 )
-bb_update_history_cases=(activate list restart inactive restore success)
+bb_update_history_cases=(fresh retry changed activate list restart inactive restore success)
 for world in "${bb_update_history_cases[@]}"; do bb_test_update_recovery "$world"; done
 echo "PASS update recovery with runtime history (${#bb_update_history_cases[@]} cases)"
 
@@ -1544,6 +1633,28 @@ UV
   [[ "$rc" != 0 ]] && grep -Fq 'rc=42' "$report" || fail 'lost installer failure'
   grep -Fq 'private-token' "$dir/install_deps.log" || fail 'missing stderr in step log'
   if grep -Fq 'private-token' "$report"; then fail 'unfiltered error in terminal'; fi
+
+  # 同一条命令仅对确认的 HTTP/2 中断重试，不为普通 Git 错误或摘要失败重试。
+  bb_test_git_attempt() {
+    echo "$1" >> "$dir/attempts"
+    if [[ $(wc -l < "$dir/attempts") -eq 2 ]]; then return 0; fi
+    echo 'cause: Git operation failed'
+    echo 'private-token (exit status: 128)'
+    echo "$1"
+    return 1
+  }
+  bb_runtime_run_step '[fixture]' "$dir" git bb_test_git_attempt 'curl 92 HTTP/2 stream 5 was not closed cleanly' >"$report" 2>&1
+  [[ $(wc -l < "$dir/attempts") -eq 2 ]] && grep -q 'step=git 完成' "$report" ||
+    fail 'did not recover from one disconnect'
+  if grep -q 'private-token' "$report"; then fail 'retry leaked raw output'; fi
+  local error
+  for error in 'Authentication failed' 'Hash mismatch' 'unknown revision'; do
+    : > "$dir/attempts"
+    if bb_runtime_run_step '[fixture]' "$dir" git bb_test_git_attempt "$error" >"$report" 2>&1; then
+      fail "retried $error"
+    fi
+    [[ $(wc -l < "$dir/attempts") -eq 1 ]] || fail "wrong retry count for $error"
+  done
   ln -s "$dir/events" "$dir/install_invalid.log"
   if bb_runtime_run_step '[fixture]' "$dir" invalid touch "$dir/unexpected" >"$report" 2>&1; then
     fail 'accepted symlink for raw log'

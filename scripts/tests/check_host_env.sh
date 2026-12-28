@@ -67,7 +67,7 @@ if [[ "$1 $2" == 'venv --python' && "$3" == "$UV_PYTHON_INSTALL_DIR/python-manag
 fi
 # 到达首个依赖步骤即停止，不安装任何包。
 if [[ "$1 $2 $3" == 'pip install --python' ]]; then
-  [[ "$UV_LINK_MODE" == copy && "$UV_CACHE_DIR" == "${4%/venv/bin/python}/runtime/uv/cache" ]] || exit 84
+  [[ "$UV_LINK_MODE" == copy && -z "${UV_NO_CACHE:-}" && "$UV_CACHE_DIR" == "${4%/venv/bin/python}/runtime/uv/cache" ]] || exit 84
   [[ "$*" == *' --no-deps '* && "$*" == *' --only-binary :all: --require-hashes -r '* ]] || exit 81
   grep -q '^torch==.* --hash=sha256:' "${!#}" || exit 82
   echo "$0 $4"
@@ -111,7 +111,7 @@ chmod +x "$out/portable/"{uname,modinfo,curl}
 bb_test_host_fixture() {
   env -i PATH="$out/portable:$out/bin:/usr/bin:/bin" HOME="$out/home" \
     HOST_ENV_PREFIX="$out/private-prefix" CUDA_HOME="$out/cuda" UV="$out/foreign/uv" \
-    UV_LINK_MODE=hardlink \
+    UV_LINK_MODE=hardlink UV_NO_CACHE=1 \
     UV_INSTALL_DIR="$out/foreign" UV_PYTHON_INSTALL_DIR="$out/foreign/python" UV_CACHE_DIR="$out/foreign/cache" \
     UV_BIN="$out/foreign/uv" BB_RUNTIME_PYTHON="$out/foreign/python" \
     BB_HOST_UV_PIN=latest BB_HOST_PYTHON_PIN=from-host \

@@ -202,9 +202,28 @@ bb_runtime_progress() {
   fi
 }
 
-# 保留步骤诊断，终端只读进度。任一环节失败都中止准备。
+# 日志可含凭证、地址和控制字符。只向终端返回已识别的类别和退出码。
+bb_runtime_failure_kind() {
+  LC_ALL=C awk '
+    /^--- retry 1\/1 ---$/ {git=fetch=stream=denied=hash=0}
+    /Git operation failed/ {git=1}
+    /exit status: 128([^0-9]|$)/ {fetch=1}
+    /curl 92 HTTP\/2 stream [0-9]+ was not closed cleanly/ {stream=1}
+    /[Aa]uthentication failed|[Pp]ermission denied|[Cc]ertificate|returned error: (401|403)/ {denied=1}
+    /[Hh]ash mismatch|[Hh]ash of .* does not match/ {hash=1}
+    END {
+      if (hash) print "hash 依赖摘要不匹配"
+      else if (denied) print "denied 认证、权限或证书检查失败"
+      else if (git && fetch && stream) print "stream Git 传输中断（退出码 128，curl 92，HTTP/2）"
+      else if (git && fetch) print "git Git 操作失败（退出码 128）"
+      else if (git) print "git Git 操作失败"
+    }
+  ' "$1"
+}
+
+# 保留步骤诊断，终端只读进度。只在确认 Git 传输中断时原样重试本步一次。
 bb_runtime_run_step() {
-  local label="$1 step=$3" log="$2/install_$3.log" started=$SECONDS
+  local label="$1 step=$3" log="$2/install_$3.log" started=$SECONDS dir=$2 step=$3 attempt kind reason
   local -a status
   shift 3
   echo "$label 开始，日志 $log" >&2
@@ -218,16 +237,30 @@ bb_runtime_run_step() {
     run=(bb_runtime_uv_terminal "$@")
     capture=(bb_runtime_uv_capture "$log")
   fi
-  if "${run[@]}" 2>&1 | "${capture[@]}" | bb_runtime_progress "$label" 15 >&2; then
-    if [[ -t 2 && "${TERM:-}" != dumb ]]; then printf '[##########] 100%% ' >&2; fi
-    echo "$label 完成，耗时 $((SECONDS-started)) 秒" >&2
-  else
-    status=("${PIPESTATUS[@]}")
-    echo "$label 失败，耗时 $((SECONDS-started)) 秒，命令 rc=${status[0]}" >&2
+  for attempt in 1 2; do
+    if "${run[@]}" 2>&1 | "${capture[@]}" | bb_runtime_progress "$label" 15 >&2; then
+      if [[ -t 2 && "${TERM:-}" != dumb ]]; then printf '[##########] 100%% ' >&2; fi
+      echo "$label 完成，耗时 $((SECONDS-started)) 秒" >&2
+      return 0
+    else
+      status=("${PIPESTATUS[@]}")
+    fi
+    read -r kind reason <<< "$(bb_runtime_failure_kind "$log")"
+    if [[ "$step" == git && "$kind" == stream ]] &&
+       (( status[0] == 1 && status[1] == 0 && status[2] == 0 && attempt == 1 )); then
+      echo "$label ${reason}，重试本步骤一次，已完成的步骤不重跑。" >&2
+      echo '--- retry 1/1 ---' >> "$log" || return 1
+      capture=(tee -a "$log")
+      continue
+    fi
+    echo "$label 失败，耗时 $((SECONDS-started)) 秒，命令 rc=${status[0]}${reason:+，$reason}" >&2
     if (( status[1] != 0 )); then echo "$label 写入日志失败" >&2; fi
     if (( status[2] != 0 )); then echo "$label 输出进度失败" >&2; fi
+    if [[ ! -L "$dir/.failed-step" && ( ! -e "$dir/.failed-step" || -f "$dir/.failed-step" ) ]]; then
+      printf '%s %s\n' "$step" "$kind" > "$dir/.failed-step" || :
+    fi
     return 1
-  fi
+  done
 }
 
 bb_runtime_install_uv_python() {

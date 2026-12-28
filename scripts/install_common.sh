@@ -42,6 +42,52 @@ write_conf_if_missing() {
   fi
 }
 
+# uv 不一定保留原始 wheel。仅在失败和重试时核对本机工具及缓存的快照，不生成归档文件。
+bb_runtime_cache_digest() {
+  local rel=$1 dir=$2
+  {
+    printf '%s\0' "$APP" "$rel"
+    sha256sum < "$PKG/BUILD_INFO.txt" || return 1
+    sha256sum < "$PKG/deps/$APP.txt" || return 1
+    env -u TAR_OPTIONS COPYFILE_DISABLE=1 tar -cf - -C "$dir" uv
+  } | sha256sum
+}
+
+# 每套件只暂存一次未启用版本的私有工具。保留原有路径布局，排除 venv 和配置。
+bb_runtime_save_downloads() (
+  local rel=$1 saved="$PREFIX/releases/.uv-retry" digest
+  [[ -d "$rel/runtime/uv/cache" ]] || return 0
+  [[ ! -L "$PREFIX" && ! -L "$PREFIX/releases" && ! -L "$rel" && ! "$rel" -ef "$PREFIX/current" &&
+     ! "$rel" -ef "$PREFIX/previous" && ! -e "$saved" && ! -L "$saved" ]] || return 1
+  source "$PKG/scripts/check_host_env.sh" || return 1
+  bb_host_check_tool_paths "$rel" || return 1
+  say "正在校验本次下载缓存，仅供同一构建重试。"
+  digest=$(bb_runtime_cache_digest "$rel" "$rel/runtime") || return 1
+  mkdir -m 700 "$saved" || return 1
+  printf '%s\n' "${digest%% *}" > "$saved/biobox.sha256" || return 1
+  mv "$rel/runtime/uv" "$saved/uv" || return 1
+  say "已保留本次工具和下载缓存，重试时将核对内容。"
+)
+
+bb_runtime_restore_downloads() {
+  local rel=$1 saved="$PREFIX/releases/.uv-retry" digest
+  [[ -d "$saved" && -O "$saved" && ! -L "$saved" && -f "$saved/biobox.sha256" && ! -L "$saved/biobox.sha256" &&
+     ! "$saved" -ef "$PREFIX/current" && ! "$saved" -ef "$PREFIX/previous" ]] || return 0
+  say "正在核对上次的构建记录、依赖清单和缓存内容。"
+  if [[ -d "$saved/uv" && ! -L "$saved/uv" ]] &&
+     digest=$(bb_runtime_cache_digest "$rel" "$saved") &&
+     [[ "${digest%% *}" == "$(<"$saved/biobox.sha256")" ]]; then
+    mkdir -m 700 "$rel/runtime" || return 1
+    mv "$saved/uv" "$rel/runtime/uv" || return 1
+    say "复用本版本已核对的工具和缓存，重新创建虚拟环境，缺失依赖仍需下载。"
+  else
+    say "上次的构建或缓存校验不符，清理本套暂存缓存并重新准备。"
+    rm -rf -- "$saved/uv" || return 1
+  fi
+  rm -f -- "$saved/biobox.sha256" || return 1
+  rmdir "$saved" 2>/dev/null || say "暂存目录无法移除，已保留其他文件。"
+}
+
 # 在 releases/<id> 里准备 venv；失败时删掉这个半成品目录，不碰 current
 bb_prepare_runtime_release() {
   local id="$1" rel="${PREFIX}/releases/$1"
@@ -55,6 +101,7 @@ bb_prepare_runtime_release() {
     rm -rf "${rel}"
   fi
   mkdir -p "${rel}"
+  bb_runtime_restore_downloads "$rel" || die "无法恢复本套缓存，当前版本未改动"
   say "准备运行环境 ${id} -> ${rel}"
   local rc=0
   # 从 ZIP 安装时，源码和提交只取包内快照。仓内准备仍可显式选择开发目录。
@@ -72,13 +119,23 @@ bb_prepare_runtime_release() {
   fi
   if [[ ${rc} -ne 0 ]]; then
     # 日志与半成品分开，失败后仍可查本套件最近一次失败的同名步骤。
+    local step="" kind="" detail=""
     local -a logs=("$rel/logs"/install_*.log)
     if [[ ! -L "$rel/logs" && -f "${logs[0]}" ]]; then
+      if [[ -f "$rel/logs/.failed-step" && ! -L "$rel/logs/.failed-step" ]]; then
+        read -r step kind < "$rel/logs/.failed-step" || step=""
+        if [[ "$step" =~ ^[a-zA-Z0-9_]+$ && -f "$rel/logs/install_$step.log" ]]; then
+          detail="install_$step.log"
+        fi
+      fi
       if [[ ! -L "$PREFIX/logs" ]] && mkdir -p -m 700 "$PREFIX/logs" && mv -f "${logs[@]}" "$PREFIX/logs/"; then
-        say "失败步骤的日志已保留到 $PREFIX/logs/"
+        say "失败步骤的日志已保留到 $PREFIX/logs/$detail"
       else
         say "未能保留失败日志，请检查 $PREFIX/logs/ 的权限及剩余空间。"
       fi
+    fi
+    if [[ -n "$detail" && "$kind" != hash ]]; then
+      bb_runtime_save_downloads "$rel" || say "本次下载缓存未能保留，重试时需重新准备。" >&2
     fi
     rm -rf "${rel}"
     die "版本 ${id} 运行环境准备失败（rc=${rc}），已删除半成品；当前版本未改动"
@@ -333,7 +390,7 @@ main() {
       bb_runtime_activate "$BB_RUNTIME_TARGET" "$cur"
       if [[ -n "$cur" && "$cur" != "$BB_RUNTIME_TARGET" ]]; then prune_releases; fi
       ;;
-    --prepare|--activate|--prune)
+    --prepare|--activate|--prune|--keep-downloads)
       # 整合包重启成功前仍可能恢复到旧版本，不能在单个套件切换时清理。
       [[ -n "${BIOBOX_PREFIX:-}" && "$PREFIX" == "$BIOBOX_PREFIX/runtime/$APP" ]] || die "安装目录与整合包不符"
       if [[ "$1" == --prepare ]]; then
@@ -341,6 +398,10 @@ main() {
         printf '%s\n' "$BB_RUNTIME_TARGET"
       elif [[ "$1" == --activate ]]; then
         bb_runtime_activate "$2" "$3"
+      elif [[ "$1" == --keep-downloads ]]; then
+        bb_runtime_check_target "releases/$2" "待清理的候选版本"
+        cmp -s "$PKG/BUILD_INFO.txt" "$PREFIX/releases/$2/BUILD_INFO.txt" || return 1
+        bb_runtime_save_downloads "$PREFIX/releases/$2"
       else
         bb_runtime_verify_current
         [[ $# == 3 && "$2" != "$3" && "$(readlink "$PREFIX/current")" == "releases/$2" &&
