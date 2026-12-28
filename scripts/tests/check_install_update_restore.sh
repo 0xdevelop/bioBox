@@ -1419,6 +1419,36 @@ EVENTS
   [[ $(wc -l < "$report") -eq 3 ]] || fail 'redirected output should only contain step summaries'
   if grep -Eq 'private-token|https:|leak @|%|正在下载' "$report" || grep -q $'\r' "$report"; then fail 'raw progress in redirected output'; fi
 
+  # uv 只向终端报告单个文件的传输量。模拟同一个包的多次刷新，最后校验失败。
+  cat >"$dir/uv fixture" <<'UV'
+#!/bin/bash
+[[ "$1 $2" == 'pip install' && "$3" == 'argument with spaces' ]] || exit 81
+echo 'Resolved 1 package in 1ms' >&2
+if [[ -t 2 ]]; then
+  printf '\r\033[2K⠙ Preparing packages... (0/1)     torch    ------------------------------ 512.00 KiB/4.00 MiB    \033[1A\r' >&2
+  # 在发出下一帧之前，外层终端必须已经收到本帧。等命令结束再刷新会在这里失败。
+  for i in {1..30}; do
+    grep -Eq '12% .*torch 512\.00 KiB/4\.00 MiB' "$BB_TEST_PROGRESS_DIR/tty" && break
+    sleep 0.1
+  done
+  grep -Eq '12% .*torch 512\.00 KiB/4\.00 MiB' "$BB_TEST_PROGRESS_DIR/tty" || exit 82
+  sleep 2
+  printf '\033[2K⠙ Preparing packages... (0/2)     small    ------------------------------ 1.00 MiB/1.50 MiB    torch    ------------------------------ 2.00 MiB/4.00 MiB    \033[2A\r' >&2
+  printf '\033[2Ktorch    ------------------------------ 4.00 MiB/4.00 MiB    \033[1A\r' >&2
+else
+  echo 'Downloading torch (4.0MiB)' >&2
+fi
+echo 'error: private-token hash mismatch' >&2
+exit 43
+UV
+  chmod +x "$dir/uv fixture"
+  local UV_BIN="$dir/uv fixture"
+  if bb_runtime_run_step '[fixture]' "$dir" torch "$UV_BIN" pip install 'argument with spaces' >"$report" 2>&1; then
+    fail 'redirected uv failure lost'
+  fi
+  grep -q 'Downloading torch' "$dir/install_torch.log" && grep -q 'rc=43' "$report" || fail 'redirected uv changed'
+  if grep -Eq '%|private-token' "$report"; then fail 'redirected uv transfer leaked'; fi
+
   # 真实伪终端中连续完成 100 个包，只允许原地刷新。末包事件本身不能代表命令成功。
   local tty_cmd
   export BB_TEST_PROGRESS_DIR="$dir"
@@ -1426,6 +1456,11 @@ EVENTS
     source scripts/prepare_runtime_tools.sh
     stty rows 24 cols 88
     bb_runtime_run_step "[fixture]" "$BB_TEST_PROGRESS_DIR" wheels cat "$BB_TEST_PROGRESS_DIR/events"
+    UV_BIN="$BB_TEST_PROGRESS_DIR/uv fixture"
+    bb_runtime_run_step "[fixture]" "$BB_TEST_PROGRESS_DIR" torch "$UV_BIN" pip install "argument with spaces" && exit 1
+    stty cols 40
+    printf "\033[2Klong-package-name -------- 512.00 MiB/1.00 GiB\n" |
+      bb_runtime_uv_capture "$BB_TEST_PROGRESS_DIR/narrow.log" | bb_runtime_progress "[narrow]" 1
     stty cols 52
     { echo "Downloading slow (1.1GiB)"; sleep 2; echo " Downloaded slow"; } | bb_runtime_progress "[wait]" 1
     bb_test_progress_failure() {
@@ -1437,12 +1472,19 @@ EVENTS
     exit 0
   '
   if [[ "$OSTYPE" == darwin* ]]; then
-    TERM=xterm script -q /dev/null /bin/bash -c "$tty_cmd" </dev/null >"$dir/tty"
+    TERM=xterm script -qF /dev/null /bin/bash -c "$tty_cmd" </dev/null >"$dir/tty"
   else
-    TERM=xterm SHELL=/bin/bash script -qec "$tty_cmd" /dev/null </dev/null >"$dir/tty"
+    TERM=xterm SHELL=/bin/bash script -qefc "$tty_cmd" /dev/null </dev/null >"$dir/tty"
   fi
   [[ $(grep -c '% 已确认 .*\/100 ' "$dir/tty") == 1 ]] || fail 'percentages printed on separate lines'
+  [[ $(grep -c '% .*torch .*MiB' "$dir/tty") == 1 ]] || fail 'missing single-line transfer'
   tr '\r' '\n' < "$dir/tty" >"$report"
+  if grep -q 'rc=82' "$report"; then fail 'first transfer frame buffered until exit'; fi
+  grep -Eq '12% .*torch 512\.00 KiB/4\.00 MiB' "$report" || fail 'incorrect mixed byte units'
+  grep -Eq '50% .*torch 2\.00/4\.00 MiB [0-9.]+ [KM]iB/s ETA 00:' "$report" || fail 'missing size, speed or ETA'
+  grep -Eq '50% long[^ ]*~ 512.00MiB/1.00GiB --MiB/s$' "$report" || fail 'narrow terminal lost GiB total or speed'
+  grep -q 'rc=43' "$report" && grep -q 'private-token hash mismatch' "$dir/install_torch.log" || fail 'uv failure lost'
+  if grep -q $'\033' "$dir/install_torch.log" || grep -q '0% 已确认 0/1 包' "$report"; then fail 'raw frames or false zero'; fi
   [[ $(grep -c '100%' "$report") == 1 ]] && grep -q '100% .*step=wheels 完成' "$report" || fail 'premature completion'
   grep -q '99% 已确认 99/100 ' "$report" && grep -q 'rc=42' "$report" || fail 'missing last progress or failure'
   grep -Fq 'first-pkg (12.4MiB)' "$report" || fail 'missing package and size'

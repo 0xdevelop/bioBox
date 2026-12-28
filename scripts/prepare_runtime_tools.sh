@@ -3,19 +3,122 @@
 set -euo pipefail
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/check_host_env.sh"
 
-# 一行内刷新，宽度不足时先缩短 ASCII 包名。进度只计 uv 已确认的包，不推算字节数。
-bb_runtime_progress_line() {
-  local width=$1 done=$2 total=$3 elapsed=$4 action=$5 detail=$6
-  local bar='##########' space='----------' prefix='' percent cells
-  if (( total > 0 && done < total )); then
-    percent=$((100 * done / total))
-    cells=$((percent / 10))
-    prefix="[${bar:0:cells}${space:cells}] $percent% "
-    if (( width >= 52 )); then prefix+="已确认 $done/$total 包 "; fi
+# uv 在管道里只报告整包事件。给它单独的终端，避免窄窗口截去字节数。
+bb_runtime_uv_terminal() {
+  # 令刷新帧以 LF 结束，普通文本以 CRLF 结束，便于逐行读取。
+  local args setup='stty rows 80 cols 160 opost onlcr ocrnl'
+  if [[ "$OSTYPE" == darwin* ]]; then
+    NO_COLOR=1 script -qF /dev/null /bin/bash -c "$setup; exec \"\$@\"" _ "$@" </dev/null
+  else
+    printf -v args '%q ' "$@"
+    NO_COLOR=1 SHELL=/bin/bash script -qefc "$setup; exec $args" /dev/null </dev/null
   fi
-  if (( ${#prefix} + ${#elapsed} + 3 >= width )); then prefix=''; fi
-  prefix+="${elapsed}s "
-  if (( ${#prefix} + ${#action} + 1 < width )); then prefix+="$action "; fi
+}
+
+# 终端换行保留在私有日志，原地刷新的控制序列只提取包名和传输量。
+bb_runtime_uv_capture() {
+  local -a reader=(awk)
+  # mawk 的默认管道输入会等缓冲区填满，单独刷新输出无效。
+  if [[ "$(awk -W version </dev/null 2>&1)" == mawk* ]]; then reader+=(-W interactive); fi
+  LC_ALL=C "${reader[@]}" '
+    BEGIN {
+      file=ARGV[1]; delete ARGV[1]
+      unit["B"]=1; unit["KiB"]=1024; unit["MiB"]=1024^2; unit["GiB"]=1024^3
+    }
+    {
+      control=gsub(/\033\[[0-9;?]*[A-Za-z]/, "")
+      if (NR == 1) sub(/^\^D\010\010/, "")
+      if (sub(/\r$/, "") || (!control && $0 ~ /^(error|warning):/)) {
+        print >> file
+        print
+        fflush()
+        next
+      }
+      # 同一帧可能有多个包。显示总量最大的一个，不把不同文件的字节相加。
+      max=0
+      while (match($0, /(^|[[:space:]])[a-zA-Z0-9][a-zA-Z0-9._-]* +---+ +[0-9.]+ ([KMG]i)?B\/ *[0-9.]+ ([KMG]i)?B/)) {
+        item=substr($0, RSTART, RLENGTH)
+        $0=substr($0, RSTART+RLENGTH)
+        sub(/\//, " ", item)
+        split(item, f, " ")
+        if (!seen[f[1]]++) print "Downloading", f[1], "(" f[5] f[6] ")" >> file
+        total=f[5]*unit[f[6]]
+        if (total <= max) continue
+        max=total
+        bytes=f[3]*unit[f[4]]
+        name=f[1]
+        size=f[3] (f[4] == f[6] ? "" : " " f[4]) "/" f[5] " " f[6]
+      }
+      if (max > 0) {
+        printf "Bytes %s %.0f %.0f %s\n", name, bytes, max, size
+        fflush()
+      }
+    }
+  ' "$1" -
+}
+
+# 仅按该文件实际报告的增量计算近期速度。总量经 uv 取整，100% 留给步骤成功。
+bb_runtime_transfer() {
+  local name=$1 bytes=$2 size=$3 now=$((SECONDS*1000)) stamp left
+  # Bash 5 提供微秒时间戳，旧版 Bash 以秒为单位采样。
+  if (( BASH_VERSINFO[0] >= 5 )); then
+    stamp=${EPOCHREALTIME:-}
+    if [[ "$stamp" =~ ^[0-9]{1,11}\.[0-9]{6}$ ]]; then now=$((10#${stamp/./} / 1000)); fi
+  fi
+  if [[ "$name" != "$transfer" ]] || (( bytes < sampled || now < sample_time )); then
+    transfer=$name sampled=$bytes sample_time=$now rate=0 speed='-- MiB/s'
+  elif (( now - sample_time >= 1000 )); then
+    rate=$(((bytes-sampled)*1000/(now-sample_time)))
+    sampled=$bytes sample_time=$now
+    if (( rate >= 1048576 )); then
+      printf -v speed '%d.%d MiB/s' "$((rate/1048576))" "$((rate*10/1048576%10))"
+    elif (( rate >= 1024 )); then
+      speed="$((rate/1024)) KiB/s"
+    else
+      speed="$rate B/s"
+    fi
+  fi
+  percent=$((bytes >= size ? 99 : 100*bytes/size))
+  amount=$4
+  detail="$name $amount $speed"
+  if (( rate > 0 && bytes < size )); then
+    left=$(((size-bytes+rate-1)/rate))
+    printf -v eta ' ETA %02d:%02d' "$((left/60))" "$((left%60))"
+  fi
+}
+
+# 窄窗口优先显示文件名、传输量和速度，留出末列防止自动换行。
+bb_runtime_progress_line() {
+  local width=$1 done=$2 total=$3 elapsed=$4 action=$5 detail=$6 file_percent=$7 eta=$8
+  local bar='##########' space='----------' prefix='' percent=$file_percent cells available name info
+  if [[ -z "$percent" ]] && (( done > 0 && done < total )); then
+    percent=$((100 * done / total))
+    if (( width >= 52 )); then prefix="已确认 $done/$total 包 "; fi
+  fi
+  if [[ -n "$percent" ]]; then
+    cells=$((percent / 10))
+    prefix="[${bar:0:cells}${space:cells}] $percent% $prefix"
+  fi
+  if [[ -n "$file_percent" ]]; then
+    if (( width < 52 || ${#prefix} + ${#detail} >= width )); then prefix="$percent% "; fi
+    if (( ${#prefix} + ${#detail} >= width )); then
+      name=${detail%% *}
+      info=${detail#* }
+      info=${info// MiB/MiB}
+      info=${info// KiB/KiB}
+      info=${info// GiB/GiB}
+      available=$((width-${#prefix}-${#info}-3))
+      if (( available > 0 && available < ${#name} )); then name="${name:0:available}~"; fi
+      detail="$name $info"
+    fi
+    if (( ${#prefix} + ${#detail} + ${#eta} < width )); then detail+="$eta"; fi
+    if (( width >= 52 && ${#prefix} + ${#detail} + ${#elapsed} + 2 < width )); then prefix+="${elapsed}s "; fi
+    if (( width >= 52 && ${#prefix} + ${#detail} + ${#action} + 1 < width )); then prefix+="$action "; fi
+  else
+    if (( ${#prefix} + ${#elapsed} + 3 >= width )); then prefix=''; fi
+    prefix+="${elapsed}s "
+    if (( ${#prefix} + ${#action} + 1 < width )); then prefix+="$action "; fi
+  fi
   if (( ${#prefix} >= width )); then return 0; fi
   printf '\r\033[2K%s%.*s' "$prefix" "$((width-${#prefix}-1))" "$detail"
 }
@@ -24,6 +127,8 @@ bb_runtime_progress_line() {
 bb_runtime_progress() {
   local LC_ALL=C label=$1 interval=$2 started=$SECONDS last=$SECONDS
   local line before rc name action detail pending=' ' finished=' ' total=0 done=0 width=0 stats=''
+  local transfer='' amount='' percent='' speed='' eta='' rate=0 sampled=0 sample_time=0
+  local bytes_line='^Bytes ([a-zA-Z0-9][a-zA-Z0-9._-]*) ([0-9]{1,15}) ([1-9][0-9]{0,14}) ([0-9.]+( [KMGiB]+)?/[0-9.]+ [KMGiB]+)$'
   local download='^[[:space:]]*(Downloading|Downloaded) ([a-zA-Z0-9][a-zA-Z0-9._-]*)( \([0-9.]+[[:space:]]*([kKMGT]i?)?B\))?[[:space:]]*$'
   local summary='^(Resolved|Prepared|Installed|Checked|Audited) ([0-9]+) packages?([[:space:]]|$)'
   local build='^[[:space:]]*(Building|Built) ([a-zA-Z0-9][a-zA-Z0-9._-]*(==[a-zA-Z0-9.+_-]+)?)( @ .+)?$'
@@ -36,12 +141,15 @@ bb_runtime_progress() {
   while :; do
     before=$SECONDS
     rc=0
-    action='' detail=''
+    action='' detail='' percent='' eta=''
     IFS= read -r -t "$interval" line || rc=$?
     if (( rc != 0 )); then
       # Bash 3 的 read 超时和 EOF 都返回 1，Linux Bash 超时返回大于 128 的值。
       if (( rc == 1 && SECONDS - before < interval )); then break; fi
       if (( rc > 1 && rc <= 128 )); then return "$rc"; fi
+    elif [[ "$line" =~ $bytes_line ]]; then
+      action=下载
+      bb_runtime_transfer "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" "${BASH_REMATCH[4]}"
     elif [[ "$line" =~ $download ]]; then
       name=${BASH_REMATCH[2]}
       if [[ "$finished" != *" $name "* ]]; then
@@ -62,6 +170,7 @@ bb_runtime_progress() {
       if [[ "${BASH_REMATCH[1]}" == Updating ]]; then action=正在获取; else action=已获取; fi
       detail="Git ${BASH_REMATCH[2]:0:12}"
     elif [[ "$line" =~ $summary ]]; then
+      transfer=''
       detail=${BASH_REMATCH[2]}
       case "${BASH_REMATCH[1]}" in
         Resolved)
@@ -78,9 +187,10 @@ bb_runtime_progress() {
     if [[ -z "$action" ]] && (( SECONDS - last >= interval )); then
       action=等待进度
       detail=${pending# }
+      if [[ -n "$transfer" ]]; then detail="$transfer $amount"; fi
     fi
     if [[ -n "$action" ]]; then
-      bb_runtime_progress_line "$width" "$done" "$total" "$((SECONDS-started))" "$action" "$detail"
+      bb_runtime_progress_line "$width" "$done" "$total" "$((SECONDS-started))" "$action" "$detail" "$percent" "$eta"
       last=$SECONDS
     fi
   done
@@ -92,7 +202,7 @@ bb_runtime_progress() {
   fi
 }
 
-# 保留步骤的完整输出，终端只读进度。任一环节失败都中止准备。
+# 保留步骤诊断，终端只读进度。任一环节失败都中止准备。
 bb_runtime_run_step() {
   local label="$1 step=$3" log="$2/install_$3.log" started=$SECONDS
   local -a status
@@ -102,7 +212,13 @@ bb_runtime_run_step() {
     echo "$label 无法创建步骤日志，取消执行" >&2
     return 1
   fi
-  if "$@" 2>&1 | tee "$log" | bb_runtime_progress "$label" 15 >&2; then
+  local -a run=("$@") capture=(tee "$log")
+  if [[ -t 2 && "${TERM:-}" != dumb && "$1" == "${UV_BIN:-}" && "${2:-}" == pip && "${3:-}" == install &&
+        -w /dev/ptmx ]] && command -v script >/dev/null && command -v stty >/dev/null; then
+    run=(bb_runtime_uv_terminal "$@")
+    capture=(bb_runtime_uv_capture "$log")
+  fi
+  if "${run[@]}" 2>&1 | "${capture[@]}" | bb_runtime_progress "$label" 15 >&2; then
     if [[ -t 2 && "${TERM:-}" != dumb ]]; then printf '[##########] 100%% ' >&2; fi
     echo "$label 完成，耗时 $((SECONDS-started)) 秒" >&2
   else
