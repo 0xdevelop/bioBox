@@ -133,13 +133,13 @@ PBINFO
 }
 
 bb_pack_build_service() {
-  local out="$1" cc go_version
+  local out="$1" info="$2" cc digest
   cc="$(bb_build_linux_cc "$GOARCH_TARGET")"
-  go_version="$(go version | awk '{print $3}')"
-  local ld="-X main.mGitCommitHash=${BB_BUILD_HEAD} -X main.mGitCommitTime=${BB_BUILD_COMMIT_TIME} -X main.mGoVersion=${go_version} -X main.mPackageOS=Linux -X main.mPackageTime=${BB_BUILD_TIME} -X main.mRunMode=${RUN_MODE} -s -w"
+  digest=$(printf '%s\n' "$info" | sha256sum)
+  bb_build_ldflags Linux "$info" "${digest%% *}"
   echo "${TAG} build ${BB_BUILD_NAME} ${GOOS_TARGET}/${GOARCH_TARGET} CC=${cc}"
   ( cd "${ROOT}" && CGO_ENABLED=1 GOOS="${GOOS_TARGET}" GOARCH="${GOARCH_TARGET}" CC="${cc}" \
-      go build -o "${out}" -trimpath -ldflags "${ld}" . )
+      go build -o "${out}" -trimpath -ldflags "$BB_BUILD_LDFLAGS" . )
   chmod a+x "${out}"
 }
 
@@ -149,38 +149,27 @@ bb_pack_service() {
   [[ "${bundle}" == /* ]] || bundle="${ROOT}/${bundle}"
   rm -rf "${bundle}"
   mkdir -p "${bundle}/conf" "${bundle}/runtime"
-  local f product up sub_var subdir set_var
+  local f product up sub_var subdir set_var digest info
   for f in "${ROOT}/example_files/${BB_BUILD_NAME}.service" \
            "${ROOT}/example_files/install_${BB_BUILD_NAME}.sh" \
            "${ROOT}/scripts/check_host_env.sh"; do
     [[ -f "${f}" ]] || { echo "${TAG} missing ${f}" >&2; exit 1; }
   done
   [[ -d "${ROOT}/example_test" ]] || { echo "${TAG} missing example_test" >&2; exit 1; }
-  bb_pack_build_service "${bundle}/${BB_BUILD_NAME}"
   cp -f "${ROOT}/example_files/${BB_BUILD_NAME}.service" "${bundle}/"
   cp -f "${ROOT}/example_files/install_${BB_BUILD_NAME}.sh" "${bundle}/install_${BB_BUILD_NAME}.sh"
   cp -f "${ROOT}/scripts/check_host_env.sh" "${bundle}/"
   chmod a+x "${bundle}/install_${BB_BUILD_NAME}.sh" "${bundle}/check_host_env.sh"
   mkdir -p "${bundle}/data" "${bundle}/conf"
   # 不把 config_example.yaml 打进包或装进 conf/config.yaml；首次启动由程序生成。
-  cat > "${bundle}/BUILD_INFO.txt" <<SBINFO
-product=${BB_BUILD_NAME}
-project=${PROJECT_NAME}
-version=${PROJECT_VERSION}
-run_mode=${RUN_MODE}
-goos=${GOOS_TARGET}
-goarch=${GOARCH_TARGET}
+  bb_build_binary_info "$BB_BUILD_NAME" "$GOOS_TARGET" "$GOARCH_TARGET" > "$bundle/BUILD_INFO.txt"
+  cat >> "${bundle}/BUILD_INFO.txt" <<SBINFO
 uv_version=${BB_HOST_UV_PIN}
 python_version=${BB_HOST_PYTHON_PIN}
 runtimes=${PRODUCT_NAMES}
 install_dir=~/.${BB_BUILD_NAME}
-commit=${BB_BUILD_COMMIT}
-commit_head=${BB_BUILD_HEAD}
-dirty=${BB_BUILD_DIRTY}
-build_time=${BB_BUILD_TIME}
 SBINFO
-  go run scripts/gen_release_assets.go unit-binary --dir "$bundle" >> "$bundle/BUILD_INFO.txt"
-  # 复制已打包的套件并记录检查项。空值表示只检查运行环境。
+  # 套件清单包含源码提交和依赖锁摘要，随整合包在链接前固定。
   for product in ${PRODUCT_NAMES}; do
     up="$(echo "$product" | tr 'a-z' 'A-Z')"
     sub_var="PRODUCT_${up}_BUILD_SUBDIR"
@@ -188,7 +177,13 @@ SBINFO
     cp -a "${BUILD_MODE_ROOT}/${subdir}" "${bundle}/runtime/${subdir}"
     set_var="PRODUCT_${up}_CHECK_SET"
     printf 'check_set.%s=%s\n' "$product" "${!set_var}" >> "$bundle/BUILD_INFO.txt"
+    digest=$(sha256sum < "$bundle/runtime/$subdir/BUILD_INFO.txt")
+    printf 'runtime_info_sha256.%s=%s\n' "$product" "${digest%% *}" >> "$bundle/BUILD_INFO.txt"
   done
+  info=$(<"$bundle/BUILD_INFO.txt")
+  bb_pack_build_service "$bundle/$BB_BUILD_NAME" "$info"
+  # 主程序自身的摘要只能在链接完成后计算。
+  go run scripts/gen_release_assets.go unit-binary --dir "$bundle" >> "$bundle/BUILD_INFO.txt"
   bb_source_stage_examples "$bundle" "$BB_BUILD_HEAD" pack
   bash "${ROOT}/scripts/write_update_materials.sh" "${bundle}"
   local zip_name="${BB_BUILD_NAME}_${GOOS_TARGET}_${GOARCH_TARGET}_${RUN_MODE}_${PROJECT_VERSION}.zip"

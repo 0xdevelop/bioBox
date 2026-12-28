@@ -24,6 +24,7 @@ var (
 	mPackageOS     string
 	mPackageTime   string
 	mRunMode       string
+	mBuildInfo     string
 )
 
 var (
@@ -143,6 +144,14 @@ func BB_S_SetAuth(token *C.char) C.int {
 //export BB_S_Version
 func BB_S_Version(out **C.char) C.int {
 	return bb_s_c_out(out, bb_s_version())
+}
+
+//export BB_S_BuildInfo
+func BB_S_BuildInfo(out **C.char) C.int {
+	if mBuildInfo == "" {
+		return 1
+	}
+	return bb_s_c_out(out, mBuildInfo+"\n")
 }
 
 //export BB_S_Call

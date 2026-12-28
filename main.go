@@ -24,12 +24,14 @@ import (
 )
 
 var (
-	mRunMode       = ""
-	mGitCommitHash = ""
-	mGitCommitTime = ""
-	mPackageOS     = ""
-	mPackageTime   = ""
-	mGoVersion     = ""
+	mRunMode         = ""
+	mGitCommitHash   = ""
+	mGitCommitTime   = ""
+	mPackageOS       = ""
+	mPackageTime     = ""
+	mGoVersion       = ""
+	mBuildInfo       = ""
+	mBuildInfoDigest = ""
 )
 
 func setupApp() {
@@ -54,7 +56,7 @@ func setupApp() {
 		runMode,
 	)
 
-	if bb_config.CurrentApp.CurrentRunMode == xjbBox.RunModeDebug {
+	if bb_config.CurrentApp.CurrentRunMode == xjbBox.RunModeDebug && mBuildInfo == "" {
 		cmdMap := map[string]string{
 			"git_commit_hash": "git show -s --format=%H",
 			"git_commit_time": "git show -s --format=\"%ci\" | cut -d ' ' -f 1,2 | sed 's/ /_/'",
@@ -85,6 +87,8 @@ func setupApp() {
 	bb_config.CurrentApp.GoVersion = mGoVersion
 	bb_config.CurrentApp.PackageOS = mPackageOS
 	bb_config.CurrentApp.PackageTime = mPackageTime
+	bb_config.CurrentApp.BuildInfo = mBuildInfo
+	bb_config.CurrentApp.BuildInfoDigest = mBuildInfoDigest
 
 	bb_custom_cmd.HandleCustomCmds(os.Args, bb_config.CurrentApp)
 

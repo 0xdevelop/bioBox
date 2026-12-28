@@ -6,6 +6,7 @@ APP_NAME=bioBox
 BB_INSTALL_UNIT="$APP_NAME.service"
 BB_INSTALL_UNIT_BINARY_SHA256=""
 BB_INSTALL_LIST_HASHES=""
+BB_INSTALL_RUNTIME_INFO=""
 BB_INSTALL_HAS_PEER=0
 configFIleName=config.yaml
 
@@ -289,11 +290,42 @@ function print_uninstall_linger_note() {
     fi
 }
 
+# 只静态读取链接时写入的摘要，不执行候选程序。主程序自身的摘要是唯一的链接后字段。
+function bb_install_verify_build_info() {
+    local binary=$1 info=$2 scope=$3 marker="" digest
+    if [[ -f "$binary" && ! -L "$binary" ]]; then
+        marker=$(LC_ALL=C grep -aEom1 'bioBox\.build-info\.sha256=[0-9a-f]{64}' "$binary") || [[ $? == 1 ]] || return 1
+    fi
+    if [[ -z "$marker" ]]; then
+        # 老包没有内置记录；新包不能靠删掉外部字段降级成老包。
+        if [[ -f "$info" ]] && grep -q '^runtime_info_sha256\.' "$info"; then return 1; fi
+        return 0
+    fi
+    [[ -f "$info" && ! -L "$info" ]] || return 1
+    digest=$(set -o pipefail; sed '/^user_unit_by_prefix_binary_sha256=/d' "$info" | sha256sum) || return 1
+    [[ "$marker" == "bioBox.build-info.sha256=${digest%% *}" ]] || return 1
+    if [[ "$scope" == package ]]; then
+        BB_INSTALL_RUNTIME_INFO=$(grep '^runtime_info_sha256\.' "$info") || return 1
+    fi
+}
+
+function bb_install_verify_runtime_info() {
+    local app=$1 info="$SCRIPT_DIR/runtime/$1/BUILD_INFO.txt" digest
+    [[ -n "$BB_INSTALL_RUNTIME_INFO" ]] || return 0
+    if [[ -f "$info" && ! -L "$info" ]] && digest=$(sha256sum < "$info") &&
+       grep -Fxq "runtime_info_sha256.$app=${digest%% *}" <<< "$BB_INSTALL_RUNTIME_INFO"; then
+        return 0
+    fi
+    echo "${app} 的 BUILD_INFO.txt 与主程序内置构建记录不符，停止安装或更新。" >&2
+    return 1
+}
+
 # 安装与更新看解压包。状态与运行时回退看已安装主程序，不能套用另一个包的资源映射。
 function bb_install_load_runtimes() {
     local scope=$1 info rows="" app set_id marker
     RUNTIME_APPS=()
     BB_INSTALL_CHECK_SETS=()
+    BB_INSTALL_RUNTIME_INFO=""
     case "$scope" in
         package) info="$SCRIPT_DIR/BUILD_INFO.txt" ;;
         installed) info="$APP_DIR/BUILD_INFO.txt" ;;
@@ -302,6 +334,15 @@ function bb_install_load_runtimes() {
     if [[ -L "$info" || ( -e "$info" && ! -f "$info" ) ]]; then
         echo "套件清单不是普通文件：$info" >&2
         return 1
+    fi
+    if ! bb_install_verify_build_info "${info%/*}/$APP_NAME" "$info" "$scope"; then
+        if [[ "$scope" == package ]]; then
+            echo "BUILD_INFO.txt 与主程序内置构建记录不符，请重新解压同一份整合包。" >&2
+            return 1
+        fi
+        # 在线更新只替换主程序。不能拿另一版的检查项套用到留存的运行时上。
+        echo "安装清单与当前主程序不匹配，按本实例的套件安装标记检查，跳过资源映射。" >&2
+        info=""
     fi
     if [[ -f "$info" ]]; then
         # BUILD_INFO 是数据，不能 source。先核实归属，再按 runtimes 顺序输出。
@@ -354,7 +395,7 @@ function bb_install_load_runtimes() {
             BB_INSTALL_CHECK_SETS+=("")
         done
     fi
-    if [[ "$scope" == installed && "$rows" != *=* ]]; then
+    if [[ "$scope" == installed && -n "$info" && "$rows" != *=* ]]; then
         echo "旧安装未记录资源检查项，本次仅报告服务和运行环境。"
     fi
 }
@@ -377,6 +418,7 @@ function runtime_pkg_ok() {
             echo "套件安装脚本缺失或不可用：runtime/${app}/install_${app}.sh" >&2
             return 1
         fi
+        bb_install_verify_runtime_info "$app" || return 1
     done
 }
 
@@ -392,6 +434,9 @@ function runtime_cmd() {
     local app=$1
     shift
     local prefix_var
+    case "$1" in
+        install|update|--prepare|--activate) bb_install_verify_runtime_info "$app" || return 1 ;;
+    esac
     prefix_var="$(echo "${app}" | tr 'a-z' 'A-Z')_PREFIX"
     as_owner env "${prefix_var}=${RUNTIME_DIR}/${app}" BIOBOX_PREFIX="${APP_DIR}" bash "${SCRIPT_DIR}/runtime/${app}/install_${app}.sh" "$@"
 }
@@ -889,8 +934,8 @@ function bb_install_verify_unit_binary() {
         return 1
     fi
     if [[ -z "$BB_INSTALL_UNIT_BINARY_SHA256" ]]; then
-        [[ "$BB_INSTALL_UNIT" == "$APP_NAME.service" ]] && return 0
-        echo "BUILD_INFO.txt 缺少主程序摘要，无法确认包内主程序支持 $BB_INSTALL_UNIT。请完整解压支持按目录命名单元的新版整合包后重试。" >&2
+        [[ -z "$BB_INSTALL_RUNTIME_INFO" && "$BB_INSTALL_UNIT" == "$APP_NAME.service" ]] && return 0
+        echo "BUILD_INFO.txt 缺少主程序摘要，无法确认包内主程序支持 ${BB_INSTALL_UNIT}。请完整解压支持按目录命名单元的新版整合包后重试。" >&2
         return 1
     fi
     actual=$(sha256sum < "$binary") || return 1
@@ -1128,6 +1173,7 @@ function updateBinary() {
     bb_install_runtime_dirs_ok "${RUNTIME_APPS[@]}" || return 1
     for i in "${!BB_INSTALL_PREPARED[@]}"; do
         app=${RUNTIME_APPS[i]}
+        bb_install_verify_runtime_info "$app" || return 1
         if [[ "$(bb_install_runtime_version "$app")" != "${RUNTIME_SNAPSHOT_CURRENTS[i]}" ||
               ! -d "$RUNTIME_DIR/$app/releases/${BB_INSTALL_PREPARED[i]}" ||
               -L "$RUNTIME_DIR/$app/releases/${BB_INSTALL_PREPARED[i]}" ]]; then

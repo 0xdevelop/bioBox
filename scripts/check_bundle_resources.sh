@@ -22,6 +22,11 @@ cmp scripts/check_host_env.sh "$root/check_host_env.sh"
 source "$root/install_bioBox.sh"
 bb_install_check_package
 [[ -n "$BB_INSTALL_UNIT_BINARY_SHA256" ]] || { echo 'bundle missing user_unit_by_prefix_binary_sha256' >&2; exit 1; }
+# 编译后才计算可执行文件自身的摘要，其他记录必须和 version 返回的逐字一致。
+"$root/bioBox" version --build-info > "$stage/build-info.txt"
+sed '/^user_unit_by_prefix_binary_sha256=/d' "$root/BUILD_INFO.txt" | cmp - "$stage/build-info.txt" || {
+    echo 'embedded build information differs from the service bundle' >&2; exit 1
+}
 # version 显示提交前十位。完整提交已由上传检查读取 ELF 内的 Go 构建信息核对。
 "$root/bioBox" version > "$stage/version.txt"
 awk '

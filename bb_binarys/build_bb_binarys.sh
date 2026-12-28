@@ -89,22 +89,6 @@ ${BB_BUILD_NAME} API service package; the service program does not load them at 
 README
 }
 
-bb_sdk_write_info() {
-    local kind="$1" out_dir="$2"
-    cat > "${out_dir}/BUILD_INFO.txt" <<INFO
-product=bb_sdk_${kind}
-project=${BB_BUILD_NAME}
-version=${BB_BUILD_VERSION}
-run_mode=${RUN_MODE}
-goos=${GOOS_TARGET}
-goarch=${GOARCH_TARGET}
-commit=${BB_BUILD_COMMIT}
-commit_head=${BB_BUILD_HEAD}
-dirty=${BB_BUILD_DIRTY}
-build_time=${BB_BUILD_TIME}
-INFO
-}
-
 bb_sdk_build_one() {
     local kind="$1"
     local prefix="$2"
@@ -115,17 +99,17 @@ bb_sdk_build_one() {
     mkdir -p "${out_dir}"
     rm -f "${out_dir}/libbb_sdk_${kind}.a" "${out_dir}/libbb_sdk_${kind}.h" "${out_dir}/BUILD_INFO.txt" "${out_dir}/README.md"
 
-    local go_version
-    go_version=$(go version | awk '{print $3}')
-    local ld_flags="-X main.mGitCommitHash=${BB_BUILD_HEAD} -X main.mGitCommitTime=${BB_BUILD_COMMIT_TIME} -X main.mGoVersion=${go_version} -X main.mPackageOS=${GOOS_TARGET} -X main.mPackageTime=${BB_BUILD_TIME} -X main.mRunMode=${RUN_MODE} -s -w"
+    local info
+    info=$(bb_build_binary_info "bb_sdk_$kind" "$GOOS_TARGET" "$GOARCH_TARGET")
+    bb_build_ldflags "$GOOS_TARGET" "$info"
 
     echo "build bb_sdk_${kind} ${GOOS_TARGET}/${GOARCH_TARGET} c-archive ${RUN_MODE}"
     if [[ -n "${CC:-}" ]]; then
         CGO_ENABLED=1 GOOS="${GOOS_TARGET}" GOARCH="${GOARCH_TARGET}" CC="${CC}" \
-            go build -C .. -buildmode=c-archive -o "${out_dir}/${libname}" -trimpath -ldflags "${ld_flags}" "${pkg}"
+            go build -C .. -buildmode=c-archive -o "${out_dir}/${libname}" -trimpath -ldflags "$BB_BUILD_LDFLAGS" "${pkg}"
     else
         CGO_ENABLED=1 GOOS="${GOOS_TARGET}" GOARCH="${GOARCH_TARGET}" \
-            go build -C .. -buildmode=c-archive -o "${out_dir}/${libname}" -trimpath -ldflags "${ld_flags}" "${pkg}"
+            go build -C .. -buildmode=c-archive -o "${out_dir}/${libname}" -trimpath -ldflags "$BB_BUILD_LDFLAGS" "${pkg}"
     fi
 
     if [[ ! -s "${out_dir}/${libname}" || ! -s "${out_dir}/libbb_sdk_${kind}.h" ]]; then
@@ -133,11 +117,11 @@ bb_sdk_build_one() {
         exit 1
     fi
     bb_sdk_embed_xjb "${out_dir}/${libname}" "$pkg"
-    if ! grep -q "${prefix}_" "${out_dir}/libbb_sdk_${kind}.h"; then
+    if ! grep -q "${prefix}_BuildInfo(" "${out_dir}/libbb_sdk_${kind}.h"; then
         echo "generated header missing public ${prefix}_ symbols" >&2
         exit 1
     fi
-    bb_sdk_write_info "${kind}" "${out_dir}"
+    printf '%s\n' "$info" > "$out_dir/BUILD_INFO.txt"
     bb_sdk_write_readme "${kind}" "${out_dir}" "${prefix}"
 }
 

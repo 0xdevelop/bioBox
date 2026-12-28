@@ -123,7 +123,7 @@ bb_build_local_zip() {
 # 只归档本次构建产生的文件，避免把本机运行后留下的配置和数据带入 ZIP。
 bb_build_local() {
     bb_build_read_metadata "$ROOT"
-    local go_version ld_flags local_stage
+    local info local_stage
     local bin_name="$BB_BUILD_NAME" OS_TYPE
     local output="build/local/${RUN_MODE}"
     export GOOS="$(go env GOHOSTOS)" GOARCH="$(go env GOHOSTARCH)" CGO_ENABLED=1
@@ -142,12 +142,12 @@ bb_build_local() {
     mkdir -p tmp
     local_stage="$(mktemp -d "$PWD/tmp/biobox-local.XXXXXX")"
     trap 'rm -rf "$local_stage"' EXIT
-    go_version=$(go version | awk '{print $3}')
-    ld_flags="-X main.mGitCommitHash=$BB_BUILD_HEAD -X main.mGitCommitTime=$BB_BUILD_COMMIT_TIME -X main.mGoVersion=$go_version -X main.mPackageOS=$OS_TYPE -X main.mPackageTime=$BB_BUILD_TIME -X main.mRunMode=$RUN_MODE -s -w"
+    info=$(bb_build_binary_info "$BB_BUILD_NAME" "$GOOS" "$GOARCH")
+    bb_build_ldflags "$OS_TYPE" "$info"
 
     echo "build $BB_BUILD_NAME $OS_TYPE $GOARCH $RUN_MODE"
     mkdir -p "$local_stage/$BB_BUILD_NAME"/{conf,data}
-    go build -o "$local_stage/$BB_BUILD_NAME/$bin_name" -trimpath -ldflags "$ld_flags" .
+    go build -o "$local_stage/$BB_BUILD_NAME/$bin_name" -trimpath -ldflags "$BB_BUILD_LDFLAGS" .
     chmod a+x "$local_stage/$BB_BUILD_NAME/$bin_name"
     bb_source_stage_examples "$local_stage/$BB_BUILD_NAME" "$BB_BUILD_HEAD" local
     RUN_MODE="$RUN_MODE" GOOS_TARGET="$GOOS" GOARCH_TARGET="$GOARCH" \

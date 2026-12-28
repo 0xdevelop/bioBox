@@ -669,7 +669,7 @@ func writeSDKFixtureZip(file, kind string, info []byte, validArchive, validHeade
 	}
 	header := []byte("/* missing symbols */")
 	if validHeader {
-		header = []byte("extern int " + prefix + "Version(char **out);\nextern void " + prefix + "Free(char *out);\n")
+		header = []byte("extern int " + prefix + "Version(char **out);\nextern int " + prefix + "BuildInfo(char **out);\nextern void " + prefix + "Free(char *out);\n")
 	}
 	f, err := os.Create(file)
 	if err != nil {
@@ -881,17 +881,19 @@ func (t bbReleaseTarget) inspectSDKZip(file string, sdk bb_build.BuildSDK, link 
 	if err != nil {
 		return err
 	}
-	if !bytes.Contains(header, []byte(sdk.Prefix+"_Version")) || !bytes.Contains(header, []byte(sdk.Prefix+"_Free")) {
-		return fmt.Errorf("SDK header missing %s version or free function", sdk.Prefix)
+	for _, suffix := range []string{"_Version", "_BuildInfo", "_Free"} {
+		if !bytes.Contains(header, []byte(sdk.Prefix+suffix+"(")) {
+			return fmt.Errorf("SDK header missing %s%s", sdk.Prefix, suffix)
+		}
 	}
 	if link {
-		return bbReleaseLinkSDK(sdk, t.version, archive, header)
+		return bbReleaseLinkSDK(sdk, t.version, archive, header, bi)
 	}
 	return nil
 }
 
-// 编译器仅从临时目录读取本次 ZIP 的头文件和归档。探针只调用版本和释放函数。
-func bbReleaseLinkSDK(sdk bb_build.BuildSDK, version string, archive, header []byte) error {
+// 只用 ZIP 中的头文件和归档链接，核对版本号及归档内的构建记录。
+func bbReleaseLinkSDK(sdk bb_build.BuildSDK, version string, archive, header, info []byte) error {
 	dir, err := os.MkdirTemp("tmp", "sdk-link-")
 	if err != nil {
 		return err
@@ -911,6 +913,10 @@ int main(void) {
     if (%[2]s_Version(&version) != 0 || !version) return 1;
     puts(version);
     %[2]s_Free(version);
+    char *info = NULL;
+    if (%[2]s_BuildInfo(&info) != 0 || !info) return 2;
+    fputs(info, stdout);
+    %[2]s_Free(info);
     return 0;
 }
 `, base, sdk.Prefix)
@@ -927,8 +933,9 @@ int main(void) {
 	if err != nil {
 		return fmt.Errorf("SDK version call: %w", err)
 	}
-	if string(out) != version+"\n" {
-		return fmt.Errorf("SDK version mismatch: expected %s, got %q", version, out)
+	got, record, ok := bytes.Cut(out, []byte("\n"))
+	if !ok || string(got) != version || !bytes.Equal(record, info) {
+		return fmt.Errorf("%s SDK version or embedded build information mismatch", sdk.Name)
 	}
 	return nil
 }
@@ -1500,7 +1507,9 @@ func selfTest() error {
 	}
 	checks += 5
 	buildScript, readErr := os.ReadFile("scripts/linux_release_pack.sh")
-	if err = assert("build/full-main-package", readErr == nil && strings.Contains(string(buildScript), `go build -o "${out}" -trimpath -ldflags "${ld}" . )`)); err != nil {
+	if err = assert("build/full-main-package", readErr == nil &&
+		bytes.Contains(buildScript, []byte(`bb_build_ldflags Linux "$info" "${digest%% *}"`)) &&
+		bytes.Contains(buildScript, []byte(`go build -o "${out}" -trimpath -ldflags "$BB_BUILD_LDFLAGS" . )`))); err != nil {
 		return err
 	}
 	fmt.Printf("[release-assets] %d fixture/static contract checks PASS; NOT an Actions run or GPU/install acceptance\n", checks)

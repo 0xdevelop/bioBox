@@ -41,7 +41,11 @@ git submodule update --init --recursive
 
 `pack` 在 `build/<mode>/` 组装各包，将 ZIP 写入 `build/upload_tmp_dir/`。每次 `pack` 都调用构建工具并重新生成 ZIP。Actions 仍传 `FORCE_PACK=1`，本地无需额外设置。整合包保留安装脚本、用户级 systemd 单元、`runtime/`、宿主检测脚本和 [`example_datas/`](#包内示例)。打包只收集安装材料，目标机上的安装与验收另行进行。
 
-整合包主程序编译完成后，`bb_pack_service` 调用 `scripts/gen_release_assets.go unit-binary`。生成器将打开的主程序交给 `bb_user_unit.BBUserUnitCheckPrefixTarget` 检查[用户单元声明](online_update.md#跨版本接管)，检查失败即停止打包。通过后从同一文件计算 SHA-256，写入 `BUILD_INFO.txt` 的 `user_unit_by_prefix_binary_sha256`。交叉编译时无需执行目标程序，安装机无需 Go。
+构建身份以产物自身的记录为准。用 `./bioBox version` 查看摘要，用 `./bioBox version --build-info` 导出完整的 `key=value` 记录。两者都不读取旁边的 `BUILD_INFO.txt`。本机包、Linux 整合包和 C 归档通过 `bb_build/build_common.sh` 使用 [Go 链接器的 `-X` 参数](https://pkg.go.dev/cmd/link)写入 `main.mBuildInfo`，包含产品、版本、模式、目标系统和架构、完整提交、工作树状态、时间及 Go 版本。打包的 debug 程序也保留构建时信息。直接 `go run .` 没有内置记录，导出时会提示并返回非零。
+
+Linux 整合包还记录 uv 和 Python 版本、套件顺序、检查项，以及每个套件清单的 SHA-256。套件清单记录各自的源码提交和依赖锁摘要。独立套件交付的是源码与脚本，保留各自的 `BUILD_INFO.txt`，无需附带主程序。
+
+整合包有两个计算时点。链接前，`main.mBuildInfoDigest` 固定上述构建记录的 SHA-256。链接后，`bb_pack_service` 调用 `scripts/gen_release_assets.go unit-binary` 检查[用户单元声明](online_update.md#跨版本接管)，再从同一打开文件计算主程序的 SHA-256。该值只追加到外部清单的 `user_unit_by_prefix_binary_sha256`，避免把文件自身的摘要编进文件。交叉编译无需执行目标程序，安装机无需 Go。这些检查可发现清单单独被修改或混包，不能证明发行者身份。
 
 交叉编译 Linux 包时，默认编译器为 `x86_64-linux-gnu-gcc` / `aarch64-linux-gnu-gcc`，可用 `CC_linux_amd64` / `CC_linux_arm64` 指定。SDK 构建脚本通过编译器的 `-print-prog-name` 选择配套的 `ar` 和 `nm`，用于合并静态归档和检查符号。`tmp/`、`build/`、`bb_prefix/`、前端 `dist/` 和 `node_modules/` 都是可再生成产物，不进 git。
 
@@ -129,7 +133,7 @@ PXDesign 自身环境对 Protenix 库的版本约束归 PXDesign。它与整合�
 
 根目录 `build.sh` 调用 `bb_binarys/build_bb_binarys.sh` 构建 server 和 client 两份 C 归档（`.a` + `.h`），与 API 服务分包。本机 SDK 位于 `build/local/<mode>/bb_sdk_{server,client}/`。Linux `pack` 先按目标架构生成 `build/<mode>/bb_sdk_{server,client}/`，再由 `scripts/linux_release_pack.sh` 打包已有产物。
 
-构建脚本通过 `go list` 读取目标 SDK 的 cgo 链接参数，将所需的 xjbBox 静态库对象合入归档。合并后若仍有未解析的 xjbBox 函数，构建失败。独立链接验收时，将每份 SDK 的 `.a` 和 `.h` 分别复制到空目录，只链接该归档和平台系统库。客户端用 `BB_C_Version` 读取版本、`BB_C_Free` 释放返回值，服务端用 `BB_S_Version` 和 `BB_S_Free`。
+构建脚本通过 `go list` 读取目标 SDK 的 cgo 链接参数，将所需的 xjbBox 静态库对象合入归档。合并后若仍有未解析的 xjbBox 函数，构建失败。独立链接验收时，将每份 SDK 的 `.a` 和 `.h` 分别复制到空目录，只链接该归档和平台系统库。客户端和服务端分别用 `BB_C_Version`、`BB_S_Version` 读取版本号，用 `BB_C_BuildInfo(char **out)`、`BB_S_BuildInfo(char **out)` 读取各自的完整构建记录。成功返回 0，结果应与对应 SDK 的 `BUILD_INFO.txt` 逐字一致。每个返回值分别用所属库的 `BB_C_Free` 或 `BB_S_Free` 释放。
 
 ## 脚本与生成器
 

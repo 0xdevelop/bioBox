@@ -11,9 +11,11 @@ var (
 
 type ExtendApp struct {
 	*xjb_app.App
-	APIPort  int
-	MCPPort  int
-	GRPCPort int
+	APIPort         int
+	MCPPort         int
+	GRPCPort        int
+	BuildInfo       string
+	BuildInfoDigest string
 }
 
 func NewApp(appName, bundleID, description string, runMode xjbBox.RunMode) *ExtendApp {

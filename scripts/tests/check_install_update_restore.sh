@@ -829,6 +829,43 @@ bb_test_install_inventory() (
   if bb_install_check_package 2>"$log"; then fail 'package repeats installed metadata'; fi
   cp "$root/list" "$SCRIPT_DIR/UPDATE_LIST.txt"
   bb_install_check_package
+  # 静态核对整合包，不运行候选程序。分别修改根清单、套件清单和链接后摘要。
+  (
+    local app digest info binary
+    cp -R "$SCRIPT_DIR" "$root/bound"
+    SCRIPT_DIR="$root/bound"
+    info="$SCRIPT_DIR/BUILD_INFO.txt"
+    binary="$SCRIPT_DIR/bioBox"
+    for app in "${RUNTIME_APPS[@]}"; do
+      printf 'product=%s\n' "$app" > "$SCRIPT_DIR/runtime/$app/BUILD_INFO.txt"
+      digest=$(sha256sum < "$SCRIPT_DIR/runtime/$app/BUILD_INFO.txt")
+      printf 'runtime_info_sha256.%s=%s\n' "$app" "${digest%% *}" >> "$info"
+    done
+    digest=$(sha256sum < "$info")
+    printf '#!/bin/bash\ntouch "%s/probed"\nexit 1\n\0bioBox.build-info.sha256=%s\0' "$root" "${digest%% *}" > "$binary"
+    if bb_install_check_package 2>"$log"; then fail 'accepted bound package without binary digest'; fi
+    digest=$(sha256sum < "$binary")
+    printf 'user_unit_by_prefix_binary_sha256=%s\n' "${digest%% *}" >> "$info"
+    bb_install_check_package
+    [[ ! -e "$root/probed" ]] || fail 'executed candidate while checking build info'
+    cp "$info" "$root/verified"
+    sed 's/reader.files/reader.other/' "$root/verified" > "$info"
+    if bb_install_check_package 2>"$log"; then fail 'accepted modified runtime mapping'; fi
+    grep -q '内置构建记录' "$log" || fail 'missing build record diagnostic'
+    grep -v '^runtime_info_sha256\.' "$root/verified" > "$info"
+    if bb_install_check_package 2>"$log"; then fail 'downgraded by removing digest fields'; fi
+    cp "$root/verified" "$info"
+    bb_install_check_package
+    echo 'uv_version=1.2.3' >> "$SCRIPT_DIR/runtime/reader/BUILD_INFO.txt"
+    if runtime_cmd reader --prepare update 2>"$log"; then fail 'accepted suite changed after preflight'; fi
+    grep -q '内置构建记录' "$log" || fail 'missing late runtime check'
+    if bb_install_check_package 2>"$log"; then fail 'accepted modified runtime metadata'; fi
+    APP_DIR="$root/bound"
+    echo 'version=other' >> "$info"
+    bb_install_load_runtimes installed >"$log" 2>&1
+    grep -q '跳过资源映射' "$log" || fail 'trusted stale inventory after binary-only update'
+    [[ " ${RUNTIME_APPS[*]} " != *' reader '* ]] || fail 'accepted stale runtime from mismatched record'
+  )
   # 第二个套件准备失败，首个候选版本要清理，旧服务不能被停掉。
   touch "$RUNTIME_DIR/protenix/fail-prepare"
   if bb_install_apply_package >"$log" 2>&1; then fail 'failed preparation accepted'; fi
