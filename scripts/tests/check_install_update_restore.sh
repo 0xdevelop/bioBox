@@ -1415,22 +1415,49 @@ EVENTS
   bb_runtime_run_step '[fixture]' "$dir" torch cat "$dir/events" >"$report" 2>&1
   cmp "$dir/events" "$dir/install_torch.log" || fail 'step log changed'
   [[ $(LC_ALL=C ls -ld "$dir/install_torch.log" | cut -c1-10) == -rw------- ]] || fail 'raw log not private'
+  grep -Fq '已安装 4 已报告下载完成 2' "$report" || fail 'missing install summary or duplicate completion'
+  [[ $(wc -l < "$report") -eq 3 ]] || fail 'redirected output should only contain step summaries'
+  if grep -Eq 'private-token|https:|leak @|%|正在下载' "$report" || grep -q $'\r' "$report"; then fail 'raw progress in redirected output'; fi
+
+  # 真实伪终端中连续完成 100 个包，只允许原地刷新。末包事件本身不能代表命令成功。
+  local tty_cmd
+  export BB_TEST_PROGRESS_DIR="$dir"
+  tty_cmd='
+    source scripts/prepare_runtime_tools.sh
+    stty rows 24 cols 88
+    bb_runtime_run_step "[fixture]" "$BB_TEST_PROGRESS_DIR" wheels cat "$BB_TEST_PROGRESS_DIR/events"
+    stty cols 52
+    { echo "Downloading slow (1.1GiB)"; sleep 2; echo " Downloaded slow"; } | bb_runtime_progress "[wait]" 1
+    bb_test_progress_failure() {
+      echo "Resolved 100 packages"
+      for i in {1..100}; do echo " Downloaded item-$i"; done
+      return 42
+    }
+    bb_runtime_run_step "[fixture]" "$BB_TEST_PROGRESS_DIR" deps bb_test_progress_failure && exit 1
+    exit 0
+  '
+  if [[ "$OSTYPE" == darwin* ]]; then
+    TERM=xterm script -q /dev/null /bin/bash -c "$tty_cmd" </dev/null >"$dir/tty"
+  else
+    TERM=xterm SHELL=/bin/bash script -qec "$tty_cmd" /dev/null </dev/null >"$dir/tty"
+  fi
+  [[ $(grep -c '% 已确认 .*\/100 ' "$dir/tty") == 1 ]] || fail 'percentages printed on separate lines'
+  tr '\r' '\n' < "$dir/tty" >"$report"
+  [[ $(grep -c '100%' "$report") == 1 ]] && grep -q '100% .*step=wheels 完成' "$report" || fail 'premature completion'
+  grep -q '99% 已确认 99/100 ' "$report" && grep -q 'rc=42' "$report" || fail 'missing last progress or failure'
   grep -Fq 'first-pkg (12.4MiB)' "$report" || fail 'missing package and size'
   [[ $(grep -c '正在下载 second_pkg' "$report") == 1 ]] || fail 'duplicate download'
-  grep -Fq 'Git 依赖，提交 0123456789ab' "$report" || fail 'missing git dependency'
+  grep -Fq 'Git 0123456789ab' "$report" || fail 'missing git dependency'
   grep -Fq '正在构建 local-pkg' "$report" || fail 'missing build'
   grep -Fq '构建完成 demo==1.2.3' "$report" || fail 'missing version'
-  grep -Fq '依赖包下载完成 second_pkg（2/2，按已报告的包计）' "$report" || fail 'dependency count not distinguished from runtime resources'
-  grep -Fq '已安装 4' "$report" || fail 'missing install count'
-  [[ $(grep -c '下载完成 ' "$report") == 2 ]] || fail 'duplicate completion'
+  grep -Fq '6% 已确认 2/32 包' "$report" || fail 'used a moving download count instead of resolved packages'
+  if grep -Eq '% .*已安装 ' "$report"; then fail 'stale download percentage during installation'; fi
+  grep -Eq '等待.*slow' "$report" && grep -q '下载完成 slow' "$report" || fail 'silent download missing'
+  if grep 'slow' "$report" | grep -q '%'; then fail 'invented a percentage without a total'; fi
   if grep -Eq 'private-token|https:|leak @' "$report"; then fail 'untrusted output in progress'; fi
   printf 'Checked 1 package in 5ms\n' | bb_runtime_progress '[cached]' 1 >"$report"
   grep -Fq '已检查 1' "$report" || fail 'cache hit missing'
   if grep -q '下载' "$report"; then fail 'cache hit reported a download'; fi
-  { echo 'Downloading slow (1.1GiB)'; sleep 2; echo ' Downloaded slow'; } |
-    bb_runtime_progress '[wait]' 1 >"$report"
-  grep -Eq '等待.*slow' "$report" || fail 'silent download missing'
-  grep -q '1/1' "$report" || fail 'timer interrupted the stream'
   bb_runtime_run_step '[fixture]' "$dir" deps bash -c 'echo "error: private-token" >&2; exit 42' >"$report" 2>&1 || rc=$?
   [[ "$rc" != 0 ]] && grep -Fq 'rc=42' "$report" || fail 'lost installer failure'
   grep -Fq 'private-token' "$dir/install_deps.log" || fail 'missing stderr in step log'

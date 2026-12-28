@@ -3,68 +3,93 @@
 set -euo pipefail
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/check_host_env.sh"
 
-# 只从 uv 的普通文本中提取进度。并发下载会陆续报出新包，分母只统计已报告的包。
+# 一行内刷新，宽度不足时先缩短 ASCII 包名。进度只计 uv 已确认的包，不推算字节数。
+bb_runtime_progress_line() {
+  local width=$1 done=$2 total=$3 elapsed=$4 action=$5 detail=$6
+  local bar='##########' space='----------' prefix='' percent cells
+  if (( total > 0 && done < total )); then
+    percent=$((100 * done / total))
+    cells=$((percent / 10))
+    prefix="[${bar:0:cells}${space:cells}] $percent% "
+    if (( width >= 52 )); then prefix+="已确认 $done/$total 包 "; fi
+  fi
+  if (( ${#prefix} + ${#elapsed} + 3 >= width )); then prefix=''; fi
+  prefix+="${elapsed}s "
+  if (( ${#prefix} + ${#action} + 1 < width )); then prefix+="$action "; fi
+  if (( ${#prefix} >= width )); then return 0; fi
+  printf '\r\033[2K%s%.*s' "$prefix" "$((width-${#prefix}-1))" "$detail"
+}
+
+# 下载通知只覆盖部分包。分母来自本步骤的 Resolved，不能用陆续出现的包名估算。
 bb_runtime_progress() {
   local LC_ALL=C label=$1 interval=$2 started=$SECONDS last=$SECONDS
-  local line before rc name size action pending=' ' finished=' ' total=0 done=0
+  local line before rc name action detail pending=' ' finished=' ' total=0 done=0 width=0 stats=''
   local download='^[[:space:]]*(Downloading|Downloaded) ([a-zA-Z0-9][a-zA-Z0-9._-]*)( \([0-9.]+[[:space:]]*([kKMGT]i?)?B\))?[[:space:]]*$'
   local summary='^(Resolved|Prepared|Installed|Checked|Audited) ([0-9]+) packages?([[:space:]]|$)'
   local build='^[[:space:]]*(Building|Built) ([a-zA-Z0-9][a-zA-Z0-9._-]*(==[a-zA-Z0-9.+_-]+)?)( @ .+)?$'
   local source='^[[:space:]]*(Updating|Updated) [^[:space:]]+ \(([0-9a-f]{40})\)$'
+  if [[ -t 1 && "${TERM:-}" != dumb ]]; then
+    width=$(stty size <&2 2>/dev/null) || width=''
+    width=${width##* }
+    [[ "$width" =~ ^[1-9][0-9]*$ ]] || width=80
+  fi
   while :; do
     before=$SECONDS
     rc=0
+    action='' detail=''
     IFS= read -r -t "$interval" line || rc=$?
     if (( rc != 0 )); then
       # Bash 3 的 read 超时和 EOF 都返回 1，Linux Bash 超时返回大于 128 的值。
       if (( rc == 1 && SECONDS - before < interval )); then break; fi
       if (( rc > 1 && rc <= 128 )); then return "$rc"; fi
     elif [[ "$line" =~ $download ]]; then
-      action=${BASH_REMATCH[1]} name=${BASH_REMATCH[2]} size=${BASH_REMATCH[3]:-}
+      name=${BASH_REMATCH[2]}
       if [[ "$finished" != *" $name "* ]]; then
-        if [[ "$pending" != *" $name "* ]]; then
-          pending+="$name "
-          total=$((total+1))
-          if [[ "$action" == Downloading ]]; then
-            echo "$label 依赖包正在下载 $name$size"
-            last=$SECONDS
-          fi
-        fi
-        if [[ "$action" == Downloaded ]]; then
+        if [[ "${BASH_REMATCH[1]}" == Downloaded ]]; then
           pending=${pending/ $name / }
           finished+="$name "
           done=$((done+1))
-          echo "$label 依赖包下载完成 ${name}（$done/$total，按已报告的包计）"
-          last=$SECONDS
+          action=下载完成 detail=$name
+        elif [[ "$pending" != *" $name "* ]]; then
+          pending+="$name "
+          action=正在下载 detail="$name${BASH_REMATCH[3]:-}"
         fi
       fi
     elif [[ "$line" =~ $build ]]; then
       if [[ "${BASH_REMATCH[1]}" == Building ]]; then action=正在构建; else action=构建完成; fi
-      echo "$label $action ${BASH_REMATCH[2]}"
-      last=$SECONDS
+      detail=${BASH_REMATCH[2]}
     elif [[ "$line" =~ $source ]]; then
       if [[ "${BASH_REMATCH[1]}" == Updating ]]; then action=正在获取; else action=已获取; fi
-      echo "$label $action Git 依赖，提交 ${BASH_REMATCH[2]:0:12}"
-      last=$SECONDS
+      detail="Git ${BASH_REMATCH[2]:0:12}"
     elif [[ "$line" =~ $summary ]]; then
+      detail=${BASH_REMATCH[2]}
       case "${BASH_REMATCH[1]}" in
-        Resolved) action=已解析 ;;
-        Prepared) action=已准备 ;;
-        Installed) action=已安装 ;;
-        Checked|Audited) action=已检查 ;;
+        Resolved)
+          action=已解析
+          if [[ "$detail" =~ ^[1-9][0-9]{0,8}$ ]]; then total=$detail; fi
+          ;;
+        Prepared) action=已准备 total=0 ;;
+        Installed) action=已安装 total=0 ;;
+        Checked|Audited) action=已检查 total=0 ;;
       esac
-      echo "$label $action ${BASH_REMATCH[2]} 个依赖包"
-      last=$SECONDS
+      stats+=" $action $detail"
     fi
-    if (( SECONDS - last >= interval )); then
-      if (( done < total )); then
-        echo "$label 已用 $((SECONDS-started)) 秒，依赖包下载完成 $done/$total，等待完成${pending% }"
-      else
-        echo "$label 已用 $((SECONDS-started)) 秒，等待新的进度消息"
-      fi
+    if (( width == 0 )); then continue; fi
+    if [[ -z "$action" ]] && (( SECONDS - last >= interval )); then
+      action=等待进度
+      detail=${pending# }
+    fi
+    if [[ -n "$action" ]]; then
+      bb_runtime_progress_line "$width" "$done" "$total" "$((SECONDS-started))" "$action" "$detail"
       last=$SECONDS
     fi
   done
+  if (( width > 0 )); then
+    printf '\r\033[2K'
+  else
+    if (( done )); then stats+=" 已报告下载完成 $done"; fi
+    if [[ -n "$stats" ]]; then printf '%s%s\n' "$label" "$stats"; fi
+  fi
 }
 
 # 保留步骤的完整输出，终端只读进度。任一环节失败都中止准备。
@@ -78,6 +103,7 @@ bb_runtime_run_step() {
     return 1
   fi
   if "$@" 2>&1 | tee "$log" | bb_runtime_progress "$label" 15 >&2; then
+    if [[ -t 2 && "${TERM:-}" != dumb ]]; then printf '[##########] 100%% ' >&2; fi
     echo "$label 完成，耗时 $((SECONDS-started)) 秒" >&2
   else
     status=("${PIPESTATUS[@]}")
