@@ -200,8 +200,7 @@ bb_runtime_activate() {
   if [[ -n "$cur" ]]; then switch_link previous "releases/$cur"; fi
   switch_link current "releases/$id"
   if [[ -n "$cur" ]]; then
-    prune_releases
-    say "升级完成：$cur -> ${id}（回退：$0 rollback）"
+    say "运行环境已切换：$cur -> ${id}"
   else
     say "运行环境安装完成：$APP ${id}，资源状态单独检查。"
     say "命令入口：$PREFIX/bin/$APP-run"
@@ -327,15 +326,22 @@ main() {
       cur="$(link_target_name "$PREFIX/current")"
       bb_runtime_prepare_change "$1" "$cur"
       bb_runtime_activate "$BB_RUNTIME_TARGET" "$cur"
+      if [[ -n "$cur" && "$cur" != "$BB_RUNTIME_TARGET" ]]; then prune_releases; fi
       ;;
-    --prepare|--activate)
-      # 仅整合包更新拆开调用。准备阶段 stdout 只回传版本目录名。
+    --prepare|--activate|--prune)
+      # 整合包重启成功前仍可能恢复到旧版本，不能在单个套件切换时清理。
       [[ -n "${BIOBOX_PREFIX:-}" && "$PREFIX" == "$BIOBOX_PREFIX/runtime/$APP" ]] || die "安装目录与整合包不符"
       if [[ "$1" == --prepare ]]; then
         bb_runtime_prepare_change "$2" "$(link_target_name "$PREFIX/current")" >&2
         printf '%s\n' "$BB_RUNTIME_TARGET"
-      else
+      elif [[ "$1" == --activate ]]; then
         bb_runtime_activate "$2" "$3"
+      else
+        bb_runtime_verify_current
+        [[ $# == 3 && "$2" != "$3" && "$(readlink "$PREFIX/current")" == "releases/$2" &&
+           "$(readlink "$PREFIX/previous")" == "releases/$3" ]] || die "运行环境已变化，保留旧版本"
+        bb_runtime_check_target "releases/$3" previous
+        prune_releases
       fi
       ;;
     rollback)  shift; cmd_rollback "$@" ;;

@@ -86,6 +86,9 @@ if [[ "$cmd" == --prepare ]]; then
 elif [[ "$cmd" == --activate ]]; then
   [[ "$(current_of)" == "$3" && -d "$prefix/releases/$2" ]] || exit 43
   if [[ -n "$3" ]]; then cmd=update; else cmd=install; fi
+elif [[ "$cmd" == --prune ]]; then
+  [[ "$(current_of)" == "$2" && "$(readlink "$prefix/previous")" == "releases/$3" ]]
+  exit
 fi
 case "$cmd" in
   install)
@@ -200,7 +203,7 @@ if [[ "$1" == start && -f fail-start-once ]]; then
   rm fail-start-once
   exit 1
 fi
-if [[ "$1" == start && -f inactive-once ]]; then
+if [[ ( "$1" == start || "$1" == restart ) && -f inactive-once ]]; then
   rm inactive-once
   exit 0
 fi
@@ -554,27 +557,16 @@ bb_test_runtime_mv() {
   fi
 }
 
-# 只验证安装与环境自检边界，不执行系统服务、GPU 或下载命令。
-bb_test_runtime_environment() (
-  local suite=$1 prefix_var
-  unset BIOBOX_PREFIX
-  APP=$suite CLI=$suite PKG="$out/environment-$suite/pkg"
-  export HOME="$out/environment-$suite/home"
-  prefix_var="$(echo "$suite" | tr 'a-z' 'A-Z')_PREFIX"
-  export "$prefix_var=$out/environment-$suite/user/runtime/$suite"
-  source "$repo/scripts/install_common.sh"
-  [[ "$PREFIX" == "$out/environment-$suite/user/runtime/$suite" ]] || fail "$suite escaped the test prefix"
-  mkdir -p "$PKG/scripts" "$PKG/deps" "$PREFIX/releases/old"
+# 独立包和菜单更新共用同一份模拟依赖，不执行下载或 GPU 命令。
+bb_test_runtime_package() {
+  local PKG=$1 suite=$2 digest
+  mkdir -p "$PKG/scripts" "$PKG/deps"
   cp "$repo/scripts/check_host_env.sh" "$repo/scripts/runtime_env.sh" "$PKG/scripts/"
-  ln -s releases/old "$PREFIX/current"
   echo "version=fixture" > "$PKG/BUILD_INFO.txt"
   echo "uv_scope=release" >> "$PKG/BUILD_INFO.txt"
   echo 'fixture==1 --hash=sha256:example' > "$PKG/deps/$suite.txt"
-  local digest
   digest=$(sha256sum < "$PKG/deps/$suite.txt")
   echo "dependency_lock_sha256=${digest%% *}" >> "$PKG/BUILD_INFO.txt"
-  export SRC_SHA=foreign SRC_SHA_FILE=foreign UV_CONFIG_FILE=foreign
-  export "${APP_UPPER}_SRC=foreign" "${APP_UPPER}_SRC_MODE=git" "REPO_${APP_UPPER}_SRC=foreign"
   cat > "$PKG/scripts/prepare_runtime_$suite.sh" <<'ENVSTUB'
 #!/bin/bash
 [[ "${SKIP_WEIGHTS:-}" == 1 ]] || exit 10
@@ -606,6 +598,22 @@ ln -s "${!var}/runtime/uv/python/python" "${!var}/venv/bin/python"
 printf '#!/bin/bash\nexit %s\n' "${FIXTURE_VERIFY_RC:-0}" > "${!var}/venv/bin/$suite"
 chmod +x "${!var}/venv/bin/$suite"
 ENVSTUB
+}
+
+bb_test_runtime_environment() (
+  local suite=$1 prefix_var
+  unset BIOBOX_PREFIX
+  APP=$suite CLI=$suite PKG="$out/environment-$suite/pkg"
+  export HOME="$out/environment-$suite/home"
+  prefix_var="$(echo "$suite" | tr 'a-z' 'A-Z')_PREFIX"
+  export "$prefix_var=$out/environment-$suite/user/runtime/$suite"
+  source "$repo/scripts/install_common.sh"
+  [[ "$PREFIX" == "$out/environment-$suite/user/runtime/$suite" ]] || fail "$suite escaped the test prefix"
+  bb_test_runtime_package "$PKG" "$suite"
+  mkdir -p "$PREFIX/releases/old"
+  ln -s releases/old "$PREFIX/current"
+  export SRC_SHA=foreign SRC_SHA_FILE=foreign UV_CONFIG_FILE=foreign
+  export "${APP_UPPER}_SRC=foreign" "${APP_UPPER}_SRC_MODE=git" "REPO_${APP_UPPER}_SRC=foreign"
   bb_prepare_runtime_release new
   [[ -f "$PREFIX/releases/new/BUILD_INFO.txt" ]] || fail "$suite lost the environment"
   if ( export FIXTURE_VERIFY_RC=1; bb_prepare_runtime_release broken ); then
@@ -681,6 +689,8 @@ ENVSTUB
   ln -sfn "$PREFIX/releases/$target/runtime/uv/python/python" "$PREFIX/releases/$target/venv/bin/python"
   main --activate "$target" new
   [[ $(current_of "$PREFIX/current") == "$target" && $(current_of "$PREFIX/previous") == new ]] || fail 'switch failed'
+  if ( main --prune "$target" changed ); then fail "$suite cleaned a changed history"; fi
+  [[ -d "$PREFIX/releases/fixture-upgrade" ]] || fail "$suite pruned before update confirmation"
   [[ "$(main --prepare update)" == "$target" ]] || fail "$suite rebuilt the verified suffixed release"
   main status --previous || fail "$suite lost shared rollback tools"
   ln -s "$BIOBOX_PREFIX/runtime/uv" "$PREFIX/current/runtime/uv/cache"
@@ -904,18 +914,29 @@ bb_test_install_identity() {
   fi
 }
 
-# 同一个用户管理两个独立前缀。所有命令只对本用例的文件和模拟服务生效。
-bb_test_install_instances() (
-  local root="$out/instances" pkg="$out/instances/pkg/bioBox" state="$out/instances/state"
-  local home="$root/home" units="$root/home/.config/systemd/user" log="$root/installer.log"
-  local first="$home/.bioBox" second="$home/second" unit action digest
-  setup_world instances existing
+bb_test_instance_setup() {
+  setup_world "$1" existing
   bb_test_install_identity "$root"
+  bb_test_runtime_mv "$root/bin"
   printf '%s\n' '#!/bin/bash' 'case "$1" in -s) echo Linux ;; -m) echo aarch64 ;; esac' > "$root/bin/uname"
   chmod +x "$root/bin/uname"
   printf 'ExecStart=%s/bioBox\nWorkingDirectory=%s\n' "$first" "$first" > "$units/bioBox.service"
   cp "$units/bioBox.service" "$state/old-unit"
   touch "$state/bioBox.active"
+}
+
+bb_test_instance_menu() {
+  cp "$repo/example_files/install_bioBox.sh" "$pkg/"
+  printf '%b' "$2" | env -i HOME="$home" BIOBOX_PREFIX="$1" BB_TEST_STATE_DIR="$state" SUDO_USER="${3:-}" \
+    CUDA_HOME="$root/cuda" PATH="$root/bin:/usr/bin:/bin:/sbin" bash "$pkg/install_bioBox.sh" >"$log" 2>&1
+}
+
+# 同一个用户管理两个独立前缀。所有命令只对本用例的文件和模拟服务生效。
+bb_test_install_instances() (
+  local root="$out/instances" pkg="$out/instances/pkg/bioBox" state="$out/instances/state"
+  local home="$root/home" units="$root/home/.config/systemd/user" log="$root/installer.log"
+  local first="$home/.bioBox" second="$home/second" unit action digest
+  bb_test_instance_setup instances
   cat > "$root/bin/date" <<'DATE'
 #!/bin/bash
 case "$1" in
@@ -925,11 +946,6 @@ case "$1" in
 esac
 DATE
   chmod +x "$root/bin/date"
-  bb_test_instance_menu() {
-    cp "$repo/example_files/install_bioBox.sh" "$pkg/"
-    printf '%b' "$2" | env -i HOME="$home" BIOBOX_PREFIX="$1" BB_TEST_STATE_DIR="$state" SUDO_USER="${3:-}" \
-      CUDA_HOME="$root/cuda" PATH="$root/bin:/usr/bin:/bin:/sbin" bash "$pkg/install_bioBox.sh" >"$log" 2>&1
-  }
   bb_test_instance_reject_package() {
     local before lines=0
     before=$(mktemp -d "$root/before.XXXXXXXX")
@@ -1058,19 +1074,8 @@ DATE
 )
 bb_test_install_instances
 
-# 从菜单 4 调用包内的真实安装脚本。只有服务管理、用户身份和套件 CLI 用夹具代替。
-bb_test_rollback_menu() (
-  local world="rollback_$1" mode=$2 suite release prefix cli
-  local root="$out/$world" input='4\nyes\n' rc=0 expected=1 actions="" active=yes
-  local first=old second=old link
-  setup_world "$world" existing
-  local app="$root/home/.bioBox" pkg="$root/pkg/bioBox" state="$root/state" log="$root/installer.log"
-  [[ "$app" == "$(cat "$root/binds/app_root")" && -f "$app/BUILD_INFO.txt" ]] || fail "invalid fixture prefix"
-  cd "$root"
-  if [[ "$1" != legacy_unowned ]]; then
-    printf 'runtimes=protenix pxdesign\n' >> "$app/BUILD_INFO.txt"
-  fi
-  touch "$state/bioBox.active" "$state/systemctl.log"
+bb_test_runtime_history() {
+  local app=$1 pkg=$2 suite prefix release cli
   for suite in protenix pxdesign; do
     prefix="$app/runtime/$suite"
     mkdir -p "$pkg/runtime/$suite/scripts" "$prefix/bin"
@@ -1086,6 +1091,116 @@ bb_test_rollback_menu() (
     ln -s releases/prior "$prefix/previous"
     ln -s "../current/venv/bin/$suite" "$prefix/bin/$suite-run"
   done
+}
+
+# 菜单 2 经真实套件脚本切换，整包失败时必须仍能用菜单 4 回到更新前的上一版。
+bb_test_update_recovery() (
+  local world="update_history_$1" suite dir prefix reason
+  local root="$out/$world" pkg="$out/$world/pkg/bioBox" state="$out/$world/state"
+  local home="$root/home" units="$root/home/.config/systemd/user" log="$root/installer.log"
+  local first="$home/.bioBox"
+  bb_test_instance_setup "$world"
+  bb_test_runtime_history "$first" "$pkg"
+  printf 'runtimes=protenix pxdesign\n' >> "$first/BUILD_INFO.txt"
+  cp "$first/BUILD_INFO.txt" "$state/old-info"
+  for suite in protenix pxdesign; do
+    dir="$pkg/runtime/$suite"
+    bb_test_runtime_package "$dir" "$suite"
+    cat "$repo/bb_build/gen_runtime_versions.env" >> "$dir/BUILD_INFO.txt"
+    echo commit=next >> "$dir/BUILD_INFO.txt"
+    mkdir -p "$dir/bin"
+    echo next > "$dir/bin/$suite-run"
+  done
+  # 前一个套件有独立的配置读取脚本，后一个旧版没有。
+  echo old > "$first/runtime/protenix/bin/runtime_env.sh"
+  case "$1" in
+    activate) rm "$pkg/runtime/pxdesign/bin/pxdesign-run"; reason='运行环境切换失败' ;;
+    list) echo 'missing-file' >> "$pkg/UPDATE_LIST.txt"; reason='更新清单执行失败' ;;
+    restart) touch "$state/fail-restart"; reason='重启失败' ;;
+    inactive) touch "$state/inactive-once"; reason='重启失败' ;;
+    restore)
+      touch "$state/fail-restart"
+      printf '#!/bin/bash\nexit 1\n' > "$first/runtime/protenix/current/venv/bin/protenix"
+      reason='runtime restore incomplete'
+      ;;
+    success) reason="" ;;
+  esac
+  if bb_test_instance_menu "$first" '2\nyes\n'; then
+    [[ -z "$reason" ]] || fail "$world accepted a failed update"
+  else
+    [[ -n "$reason" ]] && grep -q "$reason" "$log" || fail "$world unexpected failure: $(tail -16 "$log")"
+    cmp "$state/old-binary" "$first/bioBox"
+    cmp "$state/old-info" "$first/BUILD_INFO.txt"
+    cmp "$state/old-unit" "$units/bioBox.service"
+    if [[ "$1" == restore ]]; then
+      [[ ! -e "$state/bioBox.active" && -d "$first/runtime/protenix/releases/prior" &&
+         $(current_of "$first/runtime/pxdesign/current") == old &&
+         $(current_of "$first/runtime/pxdesign/previous") == prior ]] || fail "$world mixed service or lost history"
+      if grep -qx -- '--user start bioBox.service' "$state/systemctl.log"; then fail "$world started a mixed service"; fi
+      compgen -G "$first/.bioBox.*/runtime/protenix/previous" >/dev/null || fail "$world missing recovery snapshot"
+      return
+    fi
+    grep -qx -- '--user start bioBox.service' "$state/systemctl.log" || fail "$world did not restart original service"
+  fi
+  [[ -f "$state/bioBox.active" ]] || fail "$world stopped service"
+  grep -qx keep-config-sentinel "$first/conf/config.yaml" || fail "$world changed config"
+  grep -qx sqlite-biobox-sentinel "$first/data/bioBox.db" || fail "$world changed user data"
+  if compgen -G "$first/.bioBox.*" >/dev/null; then fail "$world left temporary backups"; fi
+  for suite in protenix pxdesign; do
+    prefix="$first/runtime/$suite"
+    grep -qx "keep-$suite-env" "$prefix/conf/$suite.env" || fail "$world changed settings"
+    if [[ -z "$reason" ]]; then
+      [[ $(current_of "$prefix/current") == fixture-next && $(current_of "$prefix/previous") == old &&
+         ! -e "$prefix/releases/prior" ]] || fail "$world retained the wrong history"
+      cmp "$pkg/runtime/$suite/bin/$suite-run" "$prefix/bin/$suite-run"
+    else
+      [[ $(current_of "$prefix/current") == old && $(readlink "$prefix/previous") == releases/prior &&
+         -d "$prefix/previous" && ! -d "$prefix/releases/fixture-next" ]] || fail "$world lost $suite history or kept candidate"
+      [[ $(readlink "$prefix/bin/$suite-run") == "../current/venv/bin/$suite" ]] || fail "$world lost $suite entry"
+    fi
+  done
+  if [[ -z "$reason" ]]; then
+    # 同一版本不换链接，但入口仍会被更新。重启失败也须恢复两个文件。
+    echo changed > "$pkg/runtime/protenix/bin/protenix-run"
+    echo changed > "$pkg/runtime/protenix/scripts/runtime_env.sh"
+    touch "$state/fail-restart"
+    if bb_test_instance_menu "$first" '2\nyes\n'; then fail "$world accepted same-version restart failure"; fi
+    grep -q '复用已自检' "$log" && grep -q '重启失败' "$log" || fail "$world missed same-version failure"
+    prefix="$first/runtime/protenix"
+    [[ $(current_of "$prefix/current") == fixture-next && $(current_of "$prefix/previous") == old &&
+       $(<"$prefix/bin/protenix-run") == next && -f "$state/bioBox.active" ]] || fail "$world broke same-version recovery"
+    cmp "$repo/scripts/runtime_env.sh" "$prefix/bin/runtime_env.sh"
+  else
+    [[ $(<"$first/runtime/protenix/bin/runtime_env.sh") == old &&
+       ! -e "$first/runtime/pxdesign/bin/runtime_env.sh" ]] || fail "$world changed runtime_env.sh"
+    bb_test_instance_menu "$first" '4\nyes\n' || fail "$world rollback: $(tail "$log")"
+    : > "$state/systemctl.log"
+    bb_test_instance_menu "$first" '4\nyes\n' || fail "$world repeated rollback"
+    assert_no_side_effects "$world"
+    for suite in protenix pxdesign; do
+      prefix="$first/runtime/$suite"
+      [[ $(current_of "$prefix/current") == prior && ! -L "$prefix/previous" ]] || fail "$world flipped $suite"
+    done
+  fi
+)
+bb_update_history_cases=(activate list restart inactive restore success)
+for world in "${bb_update_history_cases[@]}"; do bb_test_update_recovery "$world"; done
+echo "PASS update recovery with runtime history (${#bb_update_history_cases[@]} cases)"
+
+# 从菜单 4 调用包内的真实安装脚本。只有服务管理、用户身份和套件 CLI 用夹具代替。
+bb_test_rollback_menu() (
+  local world="rollback_$1" mode=$2 suite prefix cli
+  local root="$out/$world" input='4\nyes\n' rc=0 expected=1 actions="" active=yes
+  local first=old second=old link
+  setup_world "$world" existing
+  local app="$root/home/.bioBox" pkg="$root/pkg/bioBox" state="$root/state" log="$root/installer.log"
+  [[ "$app" == "$(cat "$root/binds/app_root")" && -f "$app/BUILD_INFO.txt" ]] || fail "invalid fixture prefix"
+  cd "$root"
+  if [[ "$1" != legacy_unowned ]]; then
+    printf 'runtimes=protenix pxdesign\n' >> "$app/BUILD_INFO.txt"
+  fi
+  touch "$state/bioBox.active" "$state/systemctl.log"
+  bb_test_runtime_history "$app" "$pkg"
   prefix="$app/runtime/pxdesign"
   cli="$prefix/releases/prior/venv/bin/pxdesign"
   local stop='--user stop bioBox.service' start='--user start bioBox.service'
@@ -1820,7 +1935,7 @@ for world in resource_missing resource_check_error; do
   bb_test_install_cleanup "$world" success
 done
 
-total_cases=$((42 + ${#bb_rollback_cases[@]}))
+total_cases=$((42 + ${#bb_rollback_cases[@]} + ${#bb_update_history_cases[@]}))
 {
   echo "fixture_only=true"
   echo "host_root_install=false"
