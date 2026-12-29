@@ -79,7 +79,9 @@ JSON-RPC、MCP、WebSocket 和 gRPC 共用 `tools/call` 与下列方法。外部
 | 正在准备 | 有进程持有当前集合的锁。最近一次传输记录可能滞后。任务的排队、执行和结束状态以 `task.get` 为准。 |
 | `awaiting_confirmation`、`interrupted`、`failed` 或 `cancelled` | 核对缺项和分片后再确认。若历史记录仍为传输中，但已无持锁进程且缺项仍待准备，显示 `interrupted`。 |
 
-`downloaded_bytes` 和 `total_bytes` 表示最近一次记录的进度。`partials` 按缺失路径报告本地分片，`bytes` 和 `total` 为十进制字符串。`pending_verification` 表示本地分片与清单相符，确认后还要复核远端身份和范围请求支持情况。`restart` 表示现有分片无法复用。查询不删除分片。
+`file` 是从零开始的清单位置。`file_count` 为清单项数，`file_name` 为当前成员的文件名。`downloaded_bytes` 和 `total_bytes` 沿用原始字节数，下载归档时对应整包，提取时对应当前成员。`bytes_per_second` 来自同一文件及下载阶段的连续采样，暂停更新后省略。新增的计数和速率用十进制字符串。`progress_text` 提供与终端相同的可读进度。`file_ready` 表示单个文件校验完成，整组校验完成后才返回 `ready`。
+
+管理页自动跟踪当前所选集合。管理员在终端执行 `prepare` 时，已打开的管理页也能发现传输，重新打开页面会读取当前记录。`partials` 按缺失路径报告本地分片，`bytes` 和 `total` 为十进制字符串。`pending_verification` 表示本地分片与清单相符，确认后还要复核远端身份和范围请求支持情况。`restart` 表示现有分片无法复用。查询不删除分片。
 
 ## 3.4. resource.prepare
 

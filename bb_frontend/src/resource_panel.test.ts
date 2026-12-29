@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { formatBytesPair, formatShanghaiTime, resourceAdminView, resourceAvailabilityFor, setsFromPayload, snapshotFromPayload } from "./resource_panel.ts";
+import { formatBytesPair, formatShanghaiTime, resourceAdminView, resourceAvailabilityFor, resourcePollDelay, setsFromPayload, snapshotFromPayload } from "./resource_panel.ts";
 
 describe("resource panel mapping", () => {
   test("only a single consistent ready entry enables its own submission", () => {
@@ -93,6 +93,16 @@ describe("resource panel mapping", () => {
   test("format helpers stay readable", () => {
     expect(formatBytesPair(null, null)).toBe("—");
     expect(formatShanghaiTime("not-a-date")).toBe("not-a-date");
+  });
+
+  test("follows the CLI snapshot until the complete set is ready", () => {
+    const payload = { set: "fixture", state: "archive_downloading", message: "准备中", progress_text: "[1/2] 下载归档  1 MiB / 8 MiB  12.5%  1 MiB/s  one.bin" };
+    expect(resourceAdminView(payload, "fixture").text).toContain(payload.progress_text);
+    expect(snapshotFromPayload(payload).bytes).toBe(payload.progress_text);
+    expect(resourcePollDelay(payload)).toBe(1000);
+    expect(resourcePollDelay({ ...payload, state: "file_ready" })).toBe(1000);
+    expect(resourcePollDelay({ ...payload, state: "awaiting_confirmation", confirmation_token: "a".repeat(64), can_prepare: true, missing: ["one.bin"] })).toBe(5000);
+    expect(resourcePollDelay({ ...payload, state: "ready" })).toBe(0);
   });
 
   test("the administrator sees the failed file without raw internal errors", () => {

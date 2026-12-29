@@ -54,6 +54,16 @@ export function resourceCanPrepare(payload: unknown): boolean {
     typeof body.confirmation_token === "string" && /^[a-f0-9]{64}$/.test(body.confirmation_token);
 }
 
+export function resourceTransferActive(payload: unknown): boolean {
+  return ["preparing", "downloading", "verifying", "archive_downloading", "archive_verifying", "archive_ready", "extracting", "file_ready"].includes(String(asRecord(payload)?.state));
+}
+
+export function resourcePollDelay(payload: unknown): number {
+  if (resourceTransferActive(payload)) return 1000;
+  // 页面可能先于本机 CLI 打开。可确认的集合低频检查，外部准备启动后跟随同一快照。
+  return resourceCanPrepare(payload) ? 5000 : 0;
+}
+
 export function resourceAdminView(payload: unknown, set: string): { text: string; action: string } {
   const body = asRecord(payload);
   if (body?.set !== set || typeof body.message !== "string" || !body.message.trim()) {
@@ -63,7 +73,9 @@ export function resourceAdminView(payload: unknown, set: string): { text: string
   const partials = Array.isArray(body.partials) ? body.partials.map(asRecord) : [];
   const missing = Array.isArray(body.missing) ? body.missing : [];
   const noSource = new Set(Array.isArray(body.missing_sources) ? body.missing_sources : []);
-  if (numberish(body.total_bytes)) {
+  if (typeof body.progress_text === "string" && body.progress_text) {
+    lines.push(`${body.progress_text}  ·  ${formatShanghaiTime(body.updated_at)}（北京时间）`);
+  } else if (numberish(body.total_bytes)) {
     const view = snapshotFromPayload(body);
     lines.push(`最近一次记录  ${view.bytes}  ·  ${view.updatedAt}（北京时间）`);
   }
@@ -101,7 +113,7 @@ export function snapshotFromPayload(payload: unknown, fallbackSet = ""): Resourc
     set: stringish(body.set) || fallbackSet,
     state: stringish(body.state) || "—",
     file: body.file === undefined || body.file === null ? "—" : String(body.file),
-    bytes: formatBytesPair(downloaded, total),
+    bytes: typeof body.progress_text === "string" && body.progress_text ? body.progress_text : formatBytesPair(downloaded, total),
     updatedAt: updated,
     needsPrepare: resourceCanPrepare(body),
   };

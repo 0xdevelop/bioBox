@@ -50,16 +50,19 @@ func (p Preparer) prepareTar(ctx context.Context, dest string, f File, o Options
 	if err := os.MkdirAll(cache, 0700); err != nil {
 		return err
 	}
-	var transferred, total int64
-	report := func(phase string) {
+	report := func(phase string, done, total int64) {
 		if o.Progress != nil {
-			o.Progress(Progress{transferred, total, phase})
+			o.Progress(Progress{Bytes: done, Total: total, Phase: phase})
 		}
 	}
 	blobOptions := o
 	blobOptions.Progress = func(progress Progress) {
-		transferred, total = progress.Bytes, progress.Total
-		report("archive_" + progress.Phase)
+		report("archive_"+progress.Phase, progress.Bytes, progress.Total)
+	}
+	_, statErr := os.Lstat(blob)
+	cached := statErr == nil
+	if cached {
+		report("archive_verifying", 0, a.Size)
 	}
 	if err := p.Prepare(ctx, File{Path: blob, URL: a.URL, SHA256: a.SHA256, Size: a.Size}, blobOptions); err != nil {
 		return err
@@ -73,10 +76,10 @@ func (p Preparer) prepareTar(ctx context.Context, dest string, f File, o Options
 	if err != nil {
 		return err
 	}
-	if total == 0 {
-		total = st.Size()
+	if cached {
+		report("archive_ready", 0, st.Size())
 	}
-	report("extracting")
+	report("extracting", 0, f.Size)
 	tr := tar.NewReader(contextReader{ctx, archive})
 	var header *tar.Header
 	for {
@@ -115,7 +118,11 @@ func (p Preparer) prepareTar(ctx context.Context, dest string, f File, o Options
 		return err
 	}
 	defer os.Remove(complete)
-	copied, copyErr := io.CopyN(out, contextReader{ctx, tr}, header.Size)
+	var target io.Writer = out
+	if o.Progress != nil {
+		target = io.MultiWriter(out, &resourceMemberProgress{total: header.Size, notify: o.Progress})
+	}
+	copied, copyErr := io.CopyN(target, contextReader{ctx, tr}, header.Size)
 	syncErr := out.Sync()
 	closeErr := out.Close()
 	if copyErr != nil {
@@ -130,7 +137,7 @@ func (p Preparer) prepareTar(ctx context.Context, dest string, f File, o Options
 	if closeErr != nil {
 		return closeErr
 	}
-	report("verifying")
+	report("verifying", copied, header.Size)
 	f.Size = header.Size
 	if err = verifyContext(ctx, complete, f); err != nil {
 		return err
@@ -151,6 +158,18 @@ func (p Preparer) prepareTar(ctx context.Context, dest string, f File, o Options
 	if err != nil {
 		return err
 	}
-	report("ready")
+	report("ready", copied, header.Size)
 	return nil
+}
+
+// resourceMemberProgress 在目标文件写成功后计量当前 tar 成员。
+type resourceMemberProgress struct {
+	bytes, total int64
+	notify       func(Progress)
+}
+
+func (p *resourceMemberProgress) Write(data []byte) (int, error) {
+	p.bytes += int64(len(data))
+	p.notify(Progress{Bytes: p.bytes, Total: p.total, Phase: "extracting"})
+	return len(data), nil
 }

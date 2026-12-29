@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -31,6 +32,78 @@ func loadGeneratedConfig(t *testing.T, dir string) {
 	}
 	if err := LoadConfig(path); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestBBConfigPXDesignRetainedArchiveSources(t *testing.T) {
+	root := t.TempDir()
+	loadGeneratedConfig(t, root)
+	px := GlobalConfig.CliCfg.PXDesign
+	want := map[string]bb_resource.TarSource{}
+	for i, file := range px.Resources.Files {
+		switch file.ID {
+		case "af2_model_1", "af2_model_1_ptm":
+			if file.Archive == nil || file.Archive.Size != 5587968000 || file.Archive.Entry == "" || file.Archive.SHA256 == file.SHA256 {
+				t.Fatalf("%s 缺少独立的整包校验", file.ID)
+			}
+			want[file.ID] = *file.Archive
+			px.Resources.Files[i].Archive = nil
+		}
+	}
+	a, b := want["af2_model_1"], want["af2_model_1_ptm"]
+	if len(want) != 2 || a.URL == "" || a.URL != b.URL || a.SHA256 != b.SHA256 || a.Entry != "params_model_1.npz" || b.Entry != "params_model_1_ptm.npz" {
+		t.Fatal("两个成员须使用同一份已固定版本的归档")
+	}
+	px.Resources.Download.DownloadEnabled = true
+	px.Resources.Download.RetryCount = 3
+	px.Resources.Download.RetryEnabled = true
+	file := filepath.Join(root, "retained.yaml")
+	if err := SaveConfig(file, GlobalConfig); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := LoadConfig(file); err != nil {
+		t.Fatal(err)
+	}
+	loaded := GlobalConfig.CliCfg.PXDesign.Resources
+	if !loaded.Download.DownloadEnabled || !loaded.Download.RetryEnabled || loaded.Download.RetryCount != 3 {
+		t.Fatal("升级改变了管理员策略")
+	}
+	for _, f := range loaded.Files {
+		if source, ok := want[f.ID]; ok && (f.Archive == nil || *f.Archive != source) {
+			t.Fatalf("%s 从旧配置加载后来源不完整", f.ID)
+		}
+	}
+	after, err := os.ReadFile(file)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatal("读取旧配置不应改写文件")
+	}
+
+	var legacy bb_resource.File
+	for _, f := range px.Resources.Files {
+		if f.ID == "af2_model_1" {
+			legacy = f
+		}
+	}
+	custom := []bb_resource.File{legacy, legacy, legacy, legacy}
+	custom[0].URL = "https://example.test/model.npz"
+	custom[1].Archive = &bb_resource.TarSource{URL: "https://example.test/own.tar"}
+	custom[2].Path = "local-only/model.npz"
+	custom[3].SHA256 = strings.Repeat("a", 64)
+	copyFiles := slices.Clone(custom)
+	cli := &CLIConfig{PXDesign: &CLIBinaryConfig{Binary: px.Binary, Resources: &bb_resource.Config{Files: copyFiles}}}
+	bbConfigApplyPXDesignArchiveSources(cli)
+	if !reflect.DeepEqual(copyFiles, custom) {
+		t.Fatal("显式来源、路径或其他内容基准应保持原意")
+	}
+	cli.PXDesign.Binary = "/custom/fixture-run"
+	cli.PXDesign.Resources.Files = []bb_resource.File{legacy}
+	bbConfigApplyPXDesignArchiveSources(cli)
+	if cli.PXDesign.Resources.Files[0].Archive != nil {
+		t.Fatal("外部套件不应继承原装下载来源")
 	}
 }
 

@@ -1,5 +1,7 @@
 # 资源准备最终审查：完整性、来源与迁移边界
 
+PXDesign 的两项 AF2 资源已于 2026-12-29 核实官方来源，现行清单见本文的[归档与成员校验记录](#2026-12-29-pxdesign-af2)。
+
 > **时效说明（2026-11-24 AT-1）**：下文保留 2026-11-23 重构前资源审查/矩阵证据；自 AT-1 阶段二收口起现行服务二进制、安装根与示例配置已统一为 `bioBox`、`/bioBox` 与 `example_files/config_example.yaml`。下文出现的 `/protenix_service`、`./protenix_service`、`prefix/` 等路径仅代表 11-23 历史证据与快照，不替代现行安装路径。
 
 
@@ -111,3 +113,17 @@ AF2 bucket枚举返回401、猜测的.tar.sha256侧车HEAD返回403；没有尝�
 ## 2026-11-23 t169 后续交付状态
 
 上述14:03/14:08记录保留为历史边界。本轮明确选择已授权既有文件的离线内容基准，将同一16项ID/size/SHA256显式放入成品配置（无URL、download_enabled=false），不改称官方摘要；支持模式仍须显式no-MSA。资源复用实测、三个公开附件契约和未过安装/GPU门禁以[当前交付说明](../bb_build/release_delivery.md)为准。没有把环境缺失时的拒绝包装成真实业务通过；没有发版。
+
+## 2026-12-29 PXDesign AF2
+
+AlphaFold v2.3.2 的下载脚本指向 Google Cloud Storage 的 `alphafold_params_2022-12-06.tar`。bioBox 将下载地址固定到对象版本 `1670353726160664`。本次从该版本读取了全部 5,587,968,000 字节，内容 MD5 与存储服务返回的 `5cc59a561e80601862948ff36c6b040b` 一致。下表的 SHA-256 由 bioBox 对实际字节独立计算，两个成员均与原清单的长度和摘要相符。[AlphaFold 官方下载脚本](https://github.com/google-deepmind/alphafold/blob/v2.3.2/scripts/download_alphafold_params.sh)
+
+| 文件 | 字节数 | SHA-256 |
+| --- | ---: | --- |
+| `alphafold_params_2022-12-06.tar` | 5,587,968,000 | `36d4b0220f3c735f3296d301152b738c9776d16981d054845a68a1370b26cfe3` |
+| `params_model_1.npz` | 373,069,562 | `f95e453e6a290ddf317ba1c9698d53fa110cf007ea979b0eae43e6ad38b4e364` |
+| `params_model_1_ptm.npz` | 373,103,340 | `5e564f79af5bcd54ccef6e2a6bb0ff01015d01650ebc41d4575e35f0de9ecc84` |
+
+本机用同一份已开启下载的 v0.0.24 配置分别运行旧版和新版。两次均有 11 项待准备，缺来源数由 2 降为 0，配置文件的 SHA-256 保持一致。在只含这两个 AF2 成员的隔离清单中，新版 `resource prepare` 从同一份缓存归档提取并校验了两个文件，结果均与系统 `tar` 独立提取的文件逐字节相同。
+
+现成成员通过校验即可复用。[计算套件的资源准备入口](../dev/suites.md#资源准备入口)

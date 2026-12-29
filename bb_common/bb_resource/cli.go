@@ -101,17 +101,11 @@ func RunCLI(ctx context.Context, c Controller, args []string, in io.Reader, out,
 		}
 		return 3
 	}
-	// Observable bytes are streamed on stderr, never inference task progress.
-	original := c.Sets[id]
-	cloned := *original
-	cloned.Download.Progress = func(p Progress) { fmt.Fprintf(stderr, "download %d/%d bytes %s\n", p.Bytes, p.Total, p.Phase) }
-	sets := make(map[string]*Config, len(c.Sets))
-	for k, v := range c.Sets {
-		sets[k] = v
+	progress := resourceCLIProgress{out: stderr, terminal: resourceOutputTerminal(stderr)}
+	status, err = c.resourcePrepare(ctx, id, token, progress.write)
+	if progress.terminal && progress.phase != "" {
+		fmt.Fprintln(stderr)
 	}
-	sets[id] = &cloned
-	c.Sets = sets
-	status, err = c.Prepare(ctx, id, token)
 	if e := WriteResourceCLIStatus(out, status, false); e != nil {
 		return 1
 	}

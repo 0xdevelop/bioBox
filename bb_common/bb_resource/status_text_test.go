@@ -1,6 +1,7 @@
 package bb_resource
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -286,5 +287,82 @@ func TestResourcePrepareConsent(t *testing.T) {
 				t.Fatal("expected a human-readable explanation without the confirmation fingerprint")
 			}
 		})
+	}
+}
+
+func TestResourceTransferTerminalAndRedirect(t *testing.T) {
+	s := Snapshot{FileCount: 5, FileName: "components.cif", State: "downloading", Bytes: 49152, Total: 490777362}
+	var tty, log bytes.Buffer
+	terminal := resourceCLIProgress{out: &tty, terminal: true}
+	redirect := resourceCLIProgress{out: &log}
+	for _, writer := range []*resourceCLIProgress{&terminal, &redirect} {
+		writer.write(s)
+		next := s
+		next.Bytes, next.BytesPerSecond = 1<<20, 1<<20
+		writer.write(next)
+		next.State, next.Bytes, next.BytesPerSecond = "verifying", s.Total, 0
+		writer.write(next)
+	}
+	if strings.Count(tty.String(), "\r") != 3 || strings.Contains(tty.String(), "\n") ||
+		!strings.Contains(tty.String(), "[1/5] 下载中  48 KiB / 468 MiB  0.01%") ||
+		!strings.Contains(tty.String(), "1 MiB/s") || !strings.Contains(tty.String(), "components.cif") {
+		t.Fatal("终端应在同一行显示当前文件、单位、比例和采样速率")
+	}
+	if strings.ContainsAny(log.String(), "\x1b\r") || strings.Count(log.String(), "\n") != 2 || !strings.Contains(log.String(), "校验文件") {
+		t.Fatal("重定向仅应输出文件和阶段变化")
+	}
+}
+
+func TestResourceArchiveSharesTransferAndReportsEachMember(t *testing.T) {
+	var archive bytes.Buffer
+	tw := tar.NewWriter(&archive)
+	files := []File{}
+	for _, name := range []string{"one.bin", "two.bin"} {
+		body := bytes.Repeat([]byte(name), 8192)
+		if err := tw.WriteHeader(&tar.Header{Name: name, Size: int64(len(body)), Mode: 0600}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(body); err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, spec(name, "", body))
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	o := &origin{body: archive.Bytes(), etag: `"archive-v1"`}
+	srv := httptest.NewServer(http.HandlerFunc(o.serve))
+	defer srv.Close()
+	blob := spec("fixture.tar", srv.URL, o.body)
+	for i, f := range files {
+		files[i].Archive = &TarSource{Entry: f.Path, URL: blob.URL, SHA256: blob.SHA256, Size: blob.Size}
+	}
+	cfg := &Config{Enabled: true, Files: files, Download: Options{DownloadEnabled: true}}
+	c := Controller{Root: t.TempDir(), Sets: map[string]*Config{"fixture": cfg}}
+	start, err := c.Status(t.Context(), "fixture")
+	if err != nil || !start.CanPrepare {
+		t.Fatalf("准备前状态 %s: %v", start.State, err)
+	}
+	seen := make(map[string]bool)
+	done, err := c.resourcePrepare(t.Context(), "fixture", start.Token, func(s Snapshot) {
+		observed, e := c.Status(t.Context(), "fixture")
+		if e != nil || observed.State != s.State || observed.FileName != s.FileName || observed.FileCount != 2 ||
+			observed.Bytes != s.Bytes || observed.Total != s.Total || observed.ProgressText != resourceProgressText(s) {
+			t.Fatalf("资源查询与终端观测不一致: %s/%s %s/%s: %v", observed.State, s.State, observed.FileName, s.FileName, e)
+		}
+		if s.State == "archive_downloading" && (s.File != 0 || s.Total != blob.Size) {
+			t.Fatal("归档应由第一个成员获取，按归档长度报告")
+		}
+		if s.State == "extracting" && s.Total != files[s.File].Size {
+			t.Fatal("提取进度必须按当前成员长度报告")
+		}
+		if s.State == "file_ready" && (s.Total != files[s.File].Size || s.Bytes != s.Total || observed.CanPrepare) {
+			t.Fatal("单个文件通过校验时集合仍持锁")
+		}
+		seen[s.State+":"+s.FileName] = true
+	})
+	if err != nil || done.State != "ready" || o.gets.Load() != 1 || !seen["archive_downloading:one.bin"] || !seen["archive_verifying:two.bin"] ||
+		!seen["extracting:two.bin"] || !seen["file_ready:one.bin"] || !seen["file_ready:two.bin"] {
+		t.Fatalf("归档复用或阶段不符: %s GET=%d phases=%v err=%v", done.State, o.gets.Load(), seen, err)
 	}
 }

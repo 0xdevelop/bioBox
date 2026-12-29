@@ -49,6 +49,8 @@ bash scripts/tests/check_install_update_restore.sh --installed-prefix "$HOME/.bi
 
 业务页使用 [resource.availability](../bb_service/ability_resource.md) 查询脱敏摘要。下面的本机管理命令以 Protenix 为例，PXDesign 对应的集合 ID 为 `pxdesign.preview`。第二条命令需要本次状态允许准备（`can_prepare=true`），并且操作人已确认当前清单。确认指纹只出现在机器读取的状态 JSON 或管理员查询结果中。
 
+PXDesign 的两个 AF2 文件共用一份 5.20 GiB 的官方归档。新版本读取 v0.0.24 的配置时，仅为原装 `pxdesign-run` 中与旧版默认条目完全匹配的成员补上归档来源。下载开关、重试策略、显式路径、自定义来源及内容摘要均沿用安装方的配置，配置文件保留原样。下载已开启的实例重新查询并确认新清单即可。[归档与成员校验记录](../bb_upstream/resource_final_review.md#2026-12-29-pxdesign-af2)
+
 ```bash
 bioBox resource --root <产品前缀> --env-file <已替换 @PREFIX@ 的 runtime env> status protenix.v1
 bioBox resource --root <产品前缀> --env-file <env> prepare protenix.v1 --confirm <status 返回的 token>
@@ -58,6 +60,7 @@ bioBox resource --root <产品前缀> --env-file <env> prepare protenix.v1 --con
 - `--env-file`（或 `PROTENIX_ENV_FILE` / `PXDESIGN_ENV_FILE`）：已经替换过 `@PREFIX@` 的 runtime env。不传时，只要 `<root>/runtime/<app>/conf/<app>.env` 存在就读它（由 `--root` 决定，不跟协调器二进制目录走）。若读到仍含 `@PREFIX@` 的模板，状态是 `misconfigured`，不会再收成 `unsupported`。
 - `status` 对照当前配置检查本机文件。直接在终端查看时，一次列出检查结果、缺失路径、来源缺失标记和本地分片。重定向或通过管道读取时输出单份 JSON，`missing` 记录实际缺项，`missing_sources` 逐项列出没有有效下载来源的缺项，`file` 是从零开始的文件位置。`download_disabled` 与 `missing_sources` 可以同时出现，前者表示当前策略关闭下载，后者表示清单本身还不能执行下载。允许操作及分片状态的含义见 [resource.status](../bb_service/ability_resource.md#33-resourcestatus)。不要对外分享原始 JSON，其中可能包含本机路径和确认指纹。
 - `prepare` 先查状态，文件已就绪就返回成功。下载关闭、任一缺项没有有效来源、文件校验失败或已有进程正在准备时，不询问确认，也不启动传输。终端仅在 `can_prepare=true` 时请求确认。非交互调用须显式确认当前清单。
+- 交互终端在同一行显示文件序号、文件名、阶段、已传输量和总量，连续采样后显示速率。归档下载与成员提取分别计量。标准错误重定向时只按文件或阶段换行，标准输出仍可单独读取 JSON。管理页的「资源管理」自动跟踪同一记录，终端和管理页均可发起准备。
 - 中断后先刷新状态，区分上次记录的进度和本地实际保留的分片。重新确认后才复核远端，来源变化可能需要从头开始。核对完整性后才会发布文件。
 - `status <集合 ID> --summary` 输出单行脱敏摘要，重定向后仍为文本。普通 `status` 成功查到未就绪状态时返回 `0`，同一状态下摘要命令返回 `3`。完整的提示和退出码对照见[如何看安装结果](install.md#如何看安装结果)。
 

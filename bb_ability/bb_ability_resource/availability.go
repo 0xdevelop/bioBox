@@ -122,8 +122,10 @@ func resourceCheckAvailability(ctx context.Context, id string) ResourceAvailabil
 		switch s.State {
 		case "ready", "download_disabled", "awaiting_confirmation", "source_missing", "interrupted", "invalid", "failed", "cancelled":
 			item.ResourceState = s.State
-		case "preparing", "downloading", "verifying", "archive_downloading", "archive_verifying", "archive_ready", "extracting":
-			item.ResourceState = "preparing"
+		default:
+			if bb_resource.ResourceTransferActive(s.State) {
+				item.ResourceState = "preparing"
+			}
 		}
 		if statusErr != nil && item.ResourceState != "invalid" {
 			item.ResourceState = "misconfigured"

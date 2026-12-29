@@ -98,7 +98,7 @@ cli_cfg: # 两个套件分别配置本机命令，host 均须留空。本机指�
     # SHA256来自本机既有文件校验，不是ByteDance官方发布摘要/签名，不证明科学质量。
     # 来源与角色映射见 docs/bb_upstream/resource_final_review.md / docs/bb_build/release_delivery.md。
     # 默认下载关闭；所列HTTPS为上游公开地址，pin仍是本地内容基准，不是官方摘要。
-    # 显式开启下载并确认后仅Go下载；AF2两项仍须既有文件（缺可信整tar pin），不回退Python。
+    # 管理员开启下载并确认本集合后，由 bioBox 准备缺失文件。
     resources:
       enabled: true
       download: {download_enabled: false, retry_enabled: false, retry_count: 0}
@@ -116,11 +116,9 @@ cli_cfg: # 两个套件分别配置本机命令，host 均须留空。本机指�
         binary: "" # v2 必须单独配置的已安装路径。空字符串表示未配置；version=v2 不会回退到上级 binary。跑通 v2 还需要授权权重
         extra_env: {} # 显式空映射表示不附加额外变量；若省略该键则沿用上级 extra_env
   pxdesign:
-    # 已授权既有资源的离线内容基准：USER_EXISTING_LOCAL_SNAPSHOT_ONLY (2026-11-23)。
-    # SHA256来自本机既有文件校验，不是ByteDance官方发布摘要/签名，不证明科学质量。
-    # 来源与角色映射见 docs/bb_upstream/resource_final_review.md / docs/bb_build/release_delivery.md。
-    # 默认下载关闭；所列HTTPS为上游公开地址，pin仍是本地内容基准，不是官方摘要。
-    # 显式开启下载并确认后仅Go下载；AF2两项仍须既有文件（缺可信整tar pin），不回退Python。
+    # 九项直接文件沿用 2026-11-23 本地内容基准。下载由管理员开启并确认。
+    # 两项 AF2 共用指定版本的官方归档，bioBox 分别核对整包和成员的 SHA-256。
+    # 对象版本、校验结果与摘要出处见 docs/bb_upstream/resource_final_review.md。
     resources:
       enabled: true
       download: {download_enabled: false, retry_enabled: false, retry_count: 0}
@@ -132,8 +130,22 @@ cli_cfg: # 两个套件分别配置本机命令，host 均须留空。本机指�
         - {id: "protenix_base_default_v0.5.0.pt", size: 1474265486, sha256: "9ea20b0aba42f2256711da1d0cd081510a4b291e64375bff6b70ced70b87a5f1", url: "https://pxdesign.tos-cn-beijing.volces.com/release_model/protenix_base_default_v0.5.0.pt"}
         - {id: "protenix_mini_default_v0.5.0.pt", size: 537049294, sha256: "3803340c5d9958c038e799ddd2b53b532db21855f261592ad455a5f003791f81", url: "https://pxdesign.tos-cn-beijing.volces.com/release_model/protenix_mini_default_v0.5.0.pt"}
         - {id: "protenix_mini_tmpl_v0.5.0.pt", size: 537487513, sha256: "221ca4da769e36ea0e2fa1fa82c46f6ca3a00bc7a1eff8ec0e3ddc02ed830474", url: "https://pxdesign.tos-cn-beijing.volces.com/release_model/protenix_mini_tmpl_v0.5.0.pt"}
-        - {id: "af2_model_1", size: 373069562, sha256: "f95e453e6a290ddf317ba1c9698d53fa110cf007ea979b0eae43e6ad38b4e364"}
-        - {id: "af2_model_1_ptm", size: 373103340, sha256: "5e564f79af5bcd54ccef6e2a6bb0ff01015d01650ebc41d4575e35f0de9ecc84"}
+        - id: "af2_model_1"
+          size: 373069562
+          sha256: "f95e453e6a290ddf317ba1c9698d53fa110cf007ea979b0eae43e6ad38b4e364"
+          archive:
+            url: "https://storage.googleapis.com/alphafold/alphafold_params_2022-12-06.tar?generation=1670353726160664"
+            sha256: "36d4b0220f3c735f3296d301152b738c9776d16981d054845a68a1370b26cfe3"
+            size: 5587968000
+            entry: "params_model_1.npz"
+        - id: "af2_model_1_ptm"
+          size: 373103340
+          sha256: "5e564f79af5bcd54ccef6e2a6bb0ff01015d01650ebc41d4575e35f0de9ecc84"
+          archive:
+            url: "https://storage.googleapis.com/alphafold/alphafold_params_2022-12-06.tar?generation=1670353726160664"
+            sha256: "36d4b0220f3c735f3296d301152b738c9776d16981d054845a68a1370b26cfe3"
+            size: 5587968000
+            entry: "params_model_1_ptm.npz"
         - {id: "mpnn_ca", size: 6624011, sha256: "f28f40170e21858c5ff31ef50b6e63414ff76dc331b19f85aa8586a12031744a", url: "https://raw.githubusercontent.com/dauparas/ProteinMPNN/8907e6671bfbfc92303b5f79c4b5e6ce47cdef57/ca_model_weights/v_48_020.pt"}
         - {id: "mpnn_bb", size: 6681301, sha256: "c9cb4a671d79604111231f8dbfc7c590e06f1197453b7a6854ac6661a642f5bd", url: "https://raw.githubusercontent.com/dauparas/ProteinMPNN/8907e6671bfbfc92303b5f79c4b5e6ce47cdef57/vanilla_model_weights/v_48_020.pt"}
     binary: "/bioBox/runtime/pxdesign/bin/pxdesign-run" # 本机命令路径，与 protenix.binary 独立。

@@ -31,9 +31,10 @@ func resourceSourceValid(f File) bool {
 	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Hostname() != ""
 }
 
-func resourceTransferActive(state string) bool {
+// ResourceTransferActive 判断集合持锁时可对外报告的准备阶段。
+func ResourceTransferActive(state string) bool {
 	switch state {
-	case "preparing", "downloading", "verifying", "archive_downloading", "archive_verifying", "archive_ready", "extracting":
+	case "preparing", "downloading", "verifying", "archive_downloading", "archive_verifying", "archive_ready", "extracting", "file_ready":
 		return true
 	}
 	return false

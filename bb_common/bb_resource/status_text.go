@@ -34,8 +34,6 @@ func ResourceStatusSummary(s Snapshot) string {
 		state = "上次资源准备已中断"
 	case "awaiting_confirmation":
 		state = "等待管理员在资源管理中确认"
-	case "preparing", "downloading", "verifying", "archive_downloading", "archive_verifying", "archive_ready", "extracting":
-		state = "资源准备中，请稍后复查"
 	case "misconfigured", "unsupported":
 		state = "资源配置不可用，请管理员核对配置"
 	case "invalid":
@@ -46,6 +44,9 @@ func ResourceStatusSummary(s Snapshot) string {
 		state = "上次资源准备已取消"
 	default:
 		state = "资源未就绪"
+		if ResourceTransferActive(s.State) {
+			state = "资源准备中，请稍后复查"
+		}
 	}
 	if len(s.Missing) != 0 {
 		state = fmt.Sprintf("缺少 %d 项资源，%s", len(s.Missing), state)
@@ -90,13 +91,13 @@ func resourceStatusText(s Snapshot) string {
 	}
 	for _, part := range s.Partials {
 		if part.State == "pending_verification" {
-			fmt.Fprintf(&b, "\n  本地分片 %s  %d / %d 字节，等待来源复核", part.Path, part.Bytes, part.Total)
+			fmt.Fprintf(&b, "\n  本地分片 %s  %s / %s，等待来源复核", part.Path, resourceFormatBytes(part.Bytes), resourceFormatBytes(part.Total))
 		} else {
 			fmt.Fprintf(&b, "\n  分片不匹配或来源不支持续传，需重新开始  %s", part.Path)
 		}
 	}
-	if s.Total > 0 && (resourceTransferActive(s.State) || s.State == "interrupted" || s.State == "failed" || s.State == "cancelled") {
-		fmt.Fprintf(&b, "\n  最近一次记录  文件 %d  %d / %d 字节", s.File+1, s.Bytes, s.Total)
+	if line := resourceProgressText(s); line != "" {
+		fmt.Fprintf(&b, "\n  %s", line)
 	}
 	if (s.State == "invalid" || s.State == "misconfigured") && s.Detail != "" {
 		b.WriteString("\n  " + s.Detail)

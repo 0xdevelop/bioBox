@@ -250,6 +250,7 @@ func LoadConfig(file string) error {
 	if err := loadedConfig.CliCfg.Validate(); err != nil {
 		return err
 	}
+	bbConfigApplyPXDesignArchiveSources(loadedConfig.CliCfg)
 	if err := bb_api_auth_config.ValidateVerificationAliases(loadedConfig.AuthCfg); err != nil {
 		return err
 	}

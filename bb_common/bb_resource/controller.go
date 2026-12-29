@@ -22,8 +22,12 @@ type Snapshot struct {
 	Token          string            `json:"confirmation_token,omitempty"`
 	State          string            `json:"state"`
 	File           int               `json:"file"`
+	FileName       string            `json:"file_name,omitempty"`
+	FileCount      int               `json:"file_count,string,omitempty"`
 	Bytes          int64             `json:"downloaded_bytes"`
 	Total          int64             `json:"total_bytes"`
+	BytesPerSecond int64             `json:"bytes_per_second,string,omitempty"`
+	ProgressText   string            `json:"progress_text,omitempty"`
 	UpdatedAt      time.Time         `json:"updated_at"`
 	Detail         string            `json:"detail,omitempty"`
 	InvalidFile    string            `json:"invalid_file,omitempty"`
@@ -110,13 +114,14 @@ func (c Controller) Status(ctx context.Context, id string) (Snapshot, error) {
 		return Snapshot{Set: id, State: "unsupported", UpdatedAt: time.Now().UTC(), Detail: err.Error()}, err
 	}
 	s, err := c.resourceStatus(ctx, id, cfg, token)
+	s.ProgressText = resourceProgressText(s)
 	s.Message = ResourceStatusSummary(s)
 	s.Guidance = resourceStatusGuidance(s)
 	return s, err
 }
 
 func (c Controller) resourceStatus(ctx context.Context, id string, cfg *Config, token string) (Snapshot, error) {
-	s := Snapshot{Set: id, Token: token, State: "misconfigured", UpdatedAt: time.Now().UTC()}
+	s := Snapshot{Set: id, Token: token, State: "misconfigured", FileCount: len(cfg.Files), UpdatedAt: time.Now().UTC()}
 	var saved Snapshot
 	path := c.statePath(token)
 	if data, err := os.ReadFile(path); err == nil {
@@ -164,9 +169,12 @@ func (c Controller) resourceStatus(ctx context.Context, id string, cfg *Config, 
 	}
 	if active {
 		s.State = "preparing"
-		if resourceTransferActive(saved.State) {
+		if ResourceTransferActive(saved.State) {
 			s.State = saved.State
-			s.File, s.Bytes, s.Total, s.UpdatedAt = saved.File, saved.Bytes, saved.Total, saved.UpdatedAt
+			s.resourceRestoreTransfer(saved, cfg.Files)
+			if age := time.Since(saved.UpdatedAt); age >= 0 && age < 3*time.Second {
+				s.BytesPerSecond = saved.BytesPerSecond
+			}
 		}
 		return s, nil
 	}
@@ -187,20 +195,31 @@ func (c Controller) resourceStatus(ctx context.Context, id string, cfg *Config, 
 		}
 		s.CanPrepare = true
 		s.State = "awaiting_confirmation"
-		if resourceTransferActive(saved.State) || saved.State == "failed" || saved.State == "cancelled" {
+		if ResourceTransferActive(saved.State) || saved.State == "failed" || saved.State == "cancelled" {
 			s.State = saved.State
-			if resourceTransferActive(saved.State) {
+			if ResourceTransferActive(saved.State) {
 				s.State = "interrupted"
 			}
-			s.File, s.Bytes, s.Total, s.UpdatedAt = saved.File, saved.Bytes, saved.Total, saved.UpdatedAt
+			s.resourceRestoreTransfer(saved, cfg.Files)
 		}
 	}
 	return s, nil
 }
 
+func (s *Snapshot) resourceRestoreTransfer(saved Snapshot, files []File) {
+	s.File, s.Bytes, s.Total, s.UpdatedAt = saved.File, saved.Bytes, saved.Total, saved.UpdatedAt
+	if saved.File >= 0 && saved.File < len(files) && (saved.FileName != "" || saved.Total > 0) {
+		s.FileName = filepath.Base(files[saved.File].Path)
+	}
+}
+
 // Prepare only confirms this exact configured set fingerprint. A changed URL,
 // digest, destination (including symlink target) or options requires reconfirmation.
 func (c Controller) Prepare(ctx context.Context, id, confirmation string) (Snapshot, error) {
+	return c.resourcePrepare(ctx, id, confirmation, nil)
+}
+
+func (c Controller) resourcePrepare(ctx context.Context, id, confirmation string, observe func(Snapshot)) (Snapshot, error) {
 	cfg, token, err := c.selected(id)
 	s := Snapshot{Set: id, Token: token, State: "awaiting_confirmation", UpdatedAt: time.Now().UTC()}
 	if err != nil {
@@ -209,6 +228,7 @@ func (c Controller) Prepare(ctx context.Context, id, confirmation string) (Snaps
 	if confirmation == "" || confirmation != token {
 		return s, ErrConfirmationRequired
 	}
+	s.FileCount = len(cfg.Files)
 	// 在第一个网络请求前复核整个集合。状态查询与实际准备共用判断。
 	status, err := c.resourceStatus(ctx, id, cfg, token)
 	if err != nil {
@@ -254,17 +274,29 @@ func (c Controller) Prepare(ctx context.Context, id, confirmation string) (Snaps
 	o := cfg.Download
 	o.Confirmed = true
 	var writeErr error
-	var last time.Time
+	var last, rateAt time.Time
+	var rateBytes int64
 	o.Progress = func(p Progress) {
 		if writeErr != nil {
 			return
 		}
 		now := time.Now()
-		if p.Phase == s.State && now.Sub(last) < 100*time.Millisecond && (s.Bytes > 0 || p.Bytes == 0) {
+		phase := p.Phase
+		if phase == "ready" {
+			phase = "file_ready"
+		}
+		sameTransfer := !last.IsZero() && phase == s.State && p.Bytes >= s.Bytes
+		if sameTransfer && now.Sub(last) < 100*time.Millisecond && (s.Bytes > 0 || p.Bytes == 0) && p.Bytes != p.Total {
 			return
 		}
+		if !sameTransfer || (phase != "downloading" && phase != "archive_downloading") {
+			rateAt, rateBytes, s.BytesPerSecond = now, p.Bytes, 0
+		} else if elapsed := now.Sub(rateAt); elapsed >= time.Second {
+			s.BytesPerSecond = int64(float64(p.Bytes-rateBytes) / elapsed.Seconds())
+			rateAt, rateBytes = now, p.Bytes
+		}
 		last = now
-		s.State = p.Phase
+		s.State = phase
 		s.Bytes = p.Bytes
 		s.Total = p.Total
 		s.UpdatedAt = now.UTC()
@@ -273,7 +305,10 @@ func (c Controller) Prepare(ctx context.Context, id, confirmation string) (Snaps
 			cancel()
 			return
 		}
-		if cfg.Download.Progress != nil {
+		if observe != nil {
+			observe(s)
+		}
+		if cfg.Download.Progress != nil && p.Phase != "preparing" {
 			cfg.Download.Progress(p)
 		}
 	}
@@ -284,13 +319,14 @@ func (c Controller) Prepare(ctx context.Context, id, confirmation string) (Snaps
 	p := Preparer{Root: c.Root}
 	for i, f := range cfg.Files {
 		s.File = i
-		s.Bytes = 0
-		s.Total = f.Size
-		if err = p.Prepare(workCtx, f, o); err != nil {
-			break
-		}
+		s.FileName = filepath.Base(f.Path)
+		last = time.Time{}
+		o.Progress(Progress{Phase: "preparing"})
 		if writeErr != nil {
 			err = writeErr
+			break
+		}
+		if err = p.Prepare(workCtx, f, o); err != nil {
 			break
 		}
 	}
@@ -298,6 +334,7 @@ func (c Controller) Prepare(ctx context.Context, id, confirmation string) (Snaps
 		err = writeErr
 	}
 	s.UpdatedAt = time.Now().UTC()
+	s.BytesPerSecond = 0
 	if err != nil {
 		s.State = "failed"
 		if ctx.Err() != nil {

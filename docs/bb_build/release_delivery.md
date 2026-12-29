@@ -63,11 +63,13 @@ PROTENIX_DATA_ROOT_DIR=
 /bb_service/bb_service resource verify pxdesign.preview
 ```
 
-`status/prepare=ready` 表示按所选内容pin通过资源完整性校验；`verify` 还要求已安装受管runtime/source/venv，不等于GPU业务验收。默认缺文件返回 `download_disabled`/失败，摘要不匹配拒绝覆盖；不读stdin、不触发上游Python。已有文件不copy、不联网。Protenix v1的5项已有公开URL与明确本地内容pin；PXDesign的9项有公开URL，另2项AF2必须先复用既有文件。选择这些来源并确认接受其本地内容基准后，显式打开所选集合download_enabled，先status取得确认令牌，经原CLI交互或API确认再prepare；确认不落盘，不可从systemd环境隐式取得。下载/恢复/状态/ready到启动的唯一owner仍是Go，禁止同时启动历史Python自动下载器。
+`status/prepare=ready` 表示按所选内容pin通过资源完整性校验；`verify` 还要求已安装受管runtime/source/venv，不等于GPU业务验收。默认缺文件返回 `download_disabled`/失败，摘要不匹配拒绝覆盖；不读stdin、不触发上游Python。已有文件不copy、不联网。Protenix v1 的 5 项和 PXDesign 的 9 项使用直接下载地址。PXDesign 的另外 2 项 AF2 共用一个固定版本的归档，已有成员校验通过即可复用。选择这些来源并确认接受其本地内容基准后，显式打开所选集合download_enabled，先status取得确认令牌，经原CLI交互或API确认再prepare；确认不落盘，不可从systemd环境隐式取得。下载/恢复/状态/ready到启动的唯一owner仍是Go，禁止同时启动历史Python自动下载器。
 
 4. 业务调用必须显式选择用户已授权的模式，不在代码中暗改科学选项：Protenix arguments 包含 `version: "v1", use_msa: false`（默认模型 `protenix_base_default_v1.0.0`）；PXDesign 包含 `preset: "preview", use_msa: false`。其他正常输入/输出参数照原协议提供。MSA/template/RNA-MSA/ESM/v2/extended等未协调分支不因本清单而受支持，缺显式false仍拒绝。
 
-### 全新联网机器仍缺什么
+### 2026-11-23 的联网来源核对
+
+下列记录保留当时的 AF2 来源缺口。2026-12-29 已读取并校验官方整包及两个成员，现行配置使用同一个固定版本的归档。[归档与成员校验记录](../bb_upstream/resource_final_review.md#2026-12-29-pxdesign-af2)
 
 2026-11-23 17:38 UTC+8 再次只读HEAD公开TOS v1/PXDesign模型、两种CCD及Google AF2 tar：均200，body读取0字节；TOS给出CRC64/multipart ETag，GCS给出MD5及generation，未提供完整所需SHA256。公开出处：
 
