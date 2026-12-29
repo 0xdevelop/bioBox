@@ -36,6 +36,10 @@ if [[ $# -gt 2 || ( "$1" == --upload && -z "${2:-}" ) ]]; then
 fi
 if [[ "$1" == "--upload" ]]; then
   upload="$2"
+  if [[ ! -r "$upload" || -d "$upload" ]]; then
+    printf '无法读取上传文件 %s\n' "$upload" >&2
+    exit 1
+  fi
   method="file.upload"
 else
   method="$1"
@@ -48,7 +52,8 @@ build_body() {
     return
   fi
   if [[ -n "$upload" ]]; then
-    base64 -w0 "$upload" | jq -Rsc --arg name "$(basename "$upload")" '{name:$name, content:.}'
+    base64 < "$upload" | tr -d '\r\n' |
+      jq -Rsc --arg name "${upload##*/}" '{name:$name, content:.}'
   elif [[ $# -ge 2 && "$2" == @* ]]; then
     cat -- "${2#@}"
   elif [[ $# == 1 ]]; then

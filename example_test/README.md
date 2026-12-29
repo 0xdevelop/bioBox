@@ -117,18 +117,22 @@ printf 'Authorization: Bearer %s\n' "${BIOBOX_TOKEN:?请先设置 BIOBOX_TOKEN}"
 
 ### 流程 1：行业文件上传（file.*）
 
-```
-./bbcall.sh --upload files/5o45.cif
-./bbcall.sh --proto mcp file.list
-./bbcall.sh file.get '{"file_id":"<file_id>"}'
+用当前普通账号上传文件，保存返回的编号，再用同一凭证查询。可将 `sample` 换成自己的文件路径。
+
+```bash
+set -o pipefail
+sample=files/5o45.cif
+file_args=$(./bbcall.sh --upload "$sample" | jq -ce 'select(.file_id) | {file_id}') &&
+  ./bbcall.sh file.get "$file_args" &&
+  ./bbcall.sh --proto mcp file.list |
+    jq -e --argjson saved "$file_args" '.files[] | select(.file_id == $saved.file_id)'
 ```
 
-清理时，确认该文件确实可以删除，再单独执行 `./bbcall.sh file.delete '{"file_id":"<file_id>"}'`。
+`file.get` 返回文件名、字节数和 `sha256` 等元数据，可与本地原文件核对。清理本次上传时，用同一账号单独执行 `./bbcall.sh file.delete "$file_args"`。成功后返回 `deleted: true`，再次查询该编号返回 `10003 file not found`。
 
-预期：
 - 上传返回 `file_id` 与 `ref`（`bbfile:<file_id>`），业务参数用 `ref` 引用。
 - 只收 pdb/cif/sdf/mol/mol2/a3m；扩展名与内容不符、base64 损坏、原文超过 3141632 字节（3 MiB − 4 KiB）均返回 `error_code 10003`。
-- 他人的 `file_id` 与不存在的一样返回 `10003 file not found`。
+- 另一个普通账号的列表只包含自己的文件。用该账号查询或删除上一步的编号，均返回 `10003 file not found`，脚本退出码为 2。
 - 文件落在二进制所在目录 `data/files/<user_id>/<file_id>/`。
 
 ### 流程 2：输入校验（*.input.validate）
